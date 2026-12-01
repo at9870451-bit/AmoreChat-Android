@@ -173,7 +173,9 @@ class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
     }
     override suspend fun publicConfig(): PublicConfig {
         val o = request("/api/v1/public/config")
-        return PublicConfig(requiredLong(o, "signupTokenBonus"), requiredLong(o, "inviteTokenBonus"))
+        val image=o.optString("adImageUrl").takeIf { it.matches(Regex("/api/v1/public/(ad-image|help-image)/[0-9a-f-]{36}\\.(png|jpg)")) }.orEmpty()
+        return PublicConfig(requiredLong(o, "signupTokenBonus"), requiredLong(o, "inviteTokenBonus"),o.optBoolean("adEnabled",false),
+            o.optString("adTitle").take(120),safeSourceUrl(o.optString("adLink")).orEmpty(),if(image.isEmpty())"" else BACKEND_ORIGIN+image)
     }
     override suspend fun help(): HelpPage {
         val o = request("/api/v1/public/help")
@@ -216,6 +218,7 @@ private fun auth(o: JSONObject): AuthSession {
 
 class HttpChatEngine(context: Context) : ChatEngine {
     private val media = File(context.applicationContext.noBackupFilesDir, "amore-local/media")
+    private val persona = context.applicationContext.resources.openRawResource(R.raw.persona).bufferedReader(Charsets.UTF_8).use { it.readText() }
     private val server = isolatedClient()
     private val provider = isolatedClient()
     private class Active(val job: Job) { val call = AtomicReference<Call?>(null) }
@@ -228,7 +231,7 @@ class HttpChatEngine(context: Context) : ChatEngine {
             val running = Active(currentCoroutineContext()[Job] ?: throw localFailure("protocol"))
             if (!active.compareAndSet(null, running)) throw localFailure("validation")
             try {
-                val body = chatBody(request, media)
+                val body = chatBody(request, media,persona)
                 val outgoing = if (request.model.server) {
                     serverRequest("/api/v1/ai/chat/completions", credential, body)
                 } else {
@@ -271,14 +274,15 @@ class HttpChatEngine(context: Context) : ChatEngine {
     }
 }
 
-internal suspend fun chatBody(request: ChatRequest, media: File): JSONObject {
+internal suspend fun chatBody(request: ChatRequest, media: File,persona:String=""): JSONObject {
     val model = request.model
     if (model.maxOutput !in 1..32768 || model.model.isBlank() || model.model.length > 200) throw localFailure("validation")
     if (model.server && (model.model.toLongOrNull()?.let { it > 0 } != true ||
             model.id != "server:${model.model}" || model.baseUrl != "$BACKEND_ORIGIN/api/v1/ai")) throw localFailure("validation")
     if (!model.server) ProviderUrls.endpoint(model.baseUrl, "chat/completions")
     val messages = JSONArray()
-    var chars = 0L
+    if(persona.isNotEmpty())messages.put(JSONObject().put("role","system").put("content",persona))
+    var chars = persona.length.toLong()
     var totalImageBytes = 0L
     if (request.messages.size > 200) throw localFailure("validation")
     for (message in request.messages) {
@@ -318,7 +322,16 @@ internal suspend fun chatBody(request: ChatRequest, media: File): JSONObject {
             if (text.isNotEmpty()) it.put(JSONObject().put("type", "text").put("text", text.toString()))
             for (i in 0 until images.length()) it.put(images.get(i))
         }
-        messages.put(JSONObject().put("role", message.role).put("content", content))
+        val previous=messages.optJSONObject(messages.length()-1)
+        if(previous?.optString("role")==message.role) {
+            val old=previous.get("content")
+            if(old is String && content is String)previous.put("content",old+"\n\n"+content)
+            else {
+                val parts=JSONArray()
+                fun add(value:Any) { if(value is String)parts.put(JSONObject().put("type","text").put("text",value)) else if(value is JSONArray)for(i in 0 until value.length())parts.put(value.get(i)) }
+                add(old);add(content);previous.put("content",parts)
+            }
+        }else messages.put(JSONObject().put("role", message.role).put("content", content))
     }
     if (messages.length() == 0) throw localFailure("validation")
     val body = JSONObject().put("model", if (model.server) model.model.toLong() else model.model)

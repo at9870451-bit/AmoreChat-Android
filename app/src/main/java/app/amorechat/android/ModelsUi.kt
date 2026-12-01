@@ -78,7 +78,7 @@ fun ModelsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
             ActionIcon(Icons.Outlined.Add, tr("添加本机模型"), enabled = !state.generating) { editing = null; editor = true }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            item(key = "intro") { MutedNote(tr("选择一个真实模型后才可发送。服务端模型使用账户额度；本机配置直接请求你填写的 HTTPS 接口。")) }
+            item(key = "intro") { AdBanner(state.config);MutedNote(tr("选择一个真实模型后才可发送。服务端模型使用账户额度；本机配置直接请求你填写的 HTTPS 接口。")) }
             item(key = "server-title") { Text(tr("服务端模型"), style = MaterialTheme.typography.titleSmall) }
             if (state.serverModels.isEmpty()) item(key = "server-empty") { MutedNote(if (state.account == null) tr("请在设置 → 账号管理中登录；也可以无需登录添加自己的 API。") else tr("暂无服务端模型，请在账号管理中刷新。")) }
             items(state.serverModels, key = { "server-${it.id}" }) { profile ->

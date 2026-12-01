@@ -284,11 +284,12 @@ class AmoreViewModel private constructor(application: Application,
         chatJob=viewModelScope.launch {
             val content=StringBuilder(answer.content);val reasoning=StringBuilder(answer.reasoning)
             var exposed=false;var completed=false;var lastPublish=0L;var sources=answer.sources
+            var thinkingStarted=0L;var thinkingElapsed=answer.reasoningMillis
             fun publish(force:Boolean=false) {
                 val now=System.currentTimeMillis()
                 if(ticket==liveGeneration && (force||now-lastPublish>=60)) {
                     lastPublish=now
-                    message(sessionId,answer.id) { it.copy(content=content.toString(),reasoning=reasoning.toString(),sources=sources) }
+                    message(sessionId,answer.id) { it.copy(content=content.toString(),reasoning=reasoning.toString(),sources=sources,reasoningMillis=thinkingElapsed+if(thinkingStarted>0)now-thinkingStarted else 0L) }
                 }
             }
             try {
@@ -305,8 +306,11 @@ class AmoreViewModel private constructor(application: Application,
                             currentCoroutineContext().ensureActive()
                             if(ticket!=liveGeneration)throw CancellationException()
                             when(event) {
-                                is ChatEvent.Text -> { exposed=true;content.append(event.value);publish() }
-                                is ChatEvent.Reasoning -> { exposed=true;reasoning.append(event.value);publish() }
+                                is ChatEvent.Text -> {
+                                    if(thinkingStarted>0){thinkingElapsed+=System.currentTimeMillis()-thinkingStarted;thinkingStarted=0}
+                                    exposed=true;content.append(event.value);publish()
+                                }
+                                is ChatEvent.Reasoning -> { if(thinkingStarted==0L)thinkingStarted=System.currentTimeMillis();exposed=true;reasoning.append(event.value);publish() }
                                 is ChatEvent.Sources -> { exposed=true;sources=(sources+event.value).distinctBy { it.url }.take(64);publish() }
                                 is ChatEvent.Completed -> {
                                     publish(true)
@@ -335,6 +339,8 @@ class AmoreViewModel private constructor(application: Application,
                 if(ticket==liveGeneration)message(sessionId,answer.id) { it.copy(status="failed",content=content.toString(),reasoning=reasoning.toString(),failure=safe(e,"网络请求未完成，已有内容已保留。"),sources=sources) }
             }finally {
                 if(ticket==liveGeneration) {
+                    if(thinkingStarted>0){thinkingElapsed+=System.currentTimeMillis()-thinkingStarted;thinkingStarted=0}
+                    message(sessionId,answer.id) { it.copy(reasoningMillis=thinkingElapsed) }
                     leaseEnd()
                     mutable.update { it.copy(generating=false) };persist()
                     if(model.server)refreshAccount()

@@ -69,13 +69,17 @@ object BackgroundRefresh {
             require(value is Byte || value is Short || value is Int || value is Long)
             return (value as Number).toLong().also { require(it >= 0) }
         }
-        return PublicConfig(signupBonus = number("signupTokenBonus"), inviteBonus = number("inviteTokenBonus"))
+        val image=root.optString("adImageUrl").takeIf { allowsPublicHelpImage(it) }.orEmpty()
+        return PublicConfig(signupBonus = number("signupTokenBonus"), inviteBonus = number("inviteTokenBonus"),
+            adEnabled=root.optBoolean("adEnabled",false),adTitle=root.optString("adTitle").take(120),
+            adLink=safeSourceUrl(root.optString("adLink")).orEmpty(),adImageUrl=image)
     }
 
     internal fun store(context: Context, value: PublicConfig) = synchronized(lock) {
         // Whitelist public fields. Never persist raw responses, headers, cookies or account state.
         val json = JSONObject().put("origin", BACKEND_ORIGIN).put("fetchedAt", System.currentTimeMillis())
-            .put("config", JSONObject().put("signupTokenBonus", value.signupBonus).put("inviteTokenBonus", value.inviteBonus))
+            .put("config", JSONObject().put("signupTokenBonus", value.signupBonus).put("inviteTokenBonus", value.inviteBonus)
+                .put("adEnabled",value.adEnabled).put("adTitle",value.adTitle).put("adLink",value.adLink).put("adImageUrl",value.adImageUrl))
         val file = cache(context)
         val out = file.startWrite()
         try {

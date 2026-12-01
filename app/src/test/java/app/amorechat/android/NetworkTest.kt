@@ -71,8 +71,8 @@ class NetworkTest {
         val body = chatBody(ChatRequest(model, messages, true, true), File("unused-synthetic-media"))
         assertTrue(body.get("model") is Number); assertEquals(42, body.getInt("model"))
         assertTrue(body.getBoolean("amore_thinking")); assertFalse(body.getBoolean("amore_web_search")); assertFalse(body.has("amore_search"))
-        assertEquals(3, body.getJSONArray("messages").length())
-        assertEquals("partial",body.getJSONArray("messages").getJSONObject(2).getString("content"))
+        assertEquals(2, body.getJSONArray("messages").length())
+        assertEquals("old\n\npartial",body.getJSONArray("messages").getJSONObject(1).getString("content"))
         assertTrue(body.getJSONArray("messages").getJSONObject(0).getString("content").contains("synthetic text"))
         for (key in listOf("DO_NOT_SEND", "localPath", "createdAt", "userId", "userID", "reasoning")) assertFalse(body.toString().contains(key))
     }

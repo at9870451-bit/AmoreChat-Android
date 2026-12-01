@@ -95,11 +95,11 @@ internal fun PrivacyUi() {
         tr("聊天与本机数据") to tr("聊天正文、草稿、附件和本机头像保存在当前设备。登录不等于云备份，退出账号仍保留本机聊天；卸载或清除应用数据可能删除本机记录。请在数据管理中自行备份。"),
         tr("模型与数据发送") to tr("只有你点击发送、继续、重新生成或从用户消息重新执行时，才会请求所选模型。相关对话上下文、已选附件及思考或搜索选项会发给所选接口。服务端模型使用账号额度；自备 API 直连所配置的 HTTPS 服务商。服务商的数据处理和计费以其规则为准。"),
         tr("账号与凭据") to tr("注册、登录、账户刷新和手动反馈会连接账号服务。登录凭据及模型 API Key 由本机安全存储管理，不在模型编辑器回显。更换接口或模型必须重新输入密钥。不要向反馈或聊天粘贴密码和 API Key。"),
-        tr("系统选择器与语音") to tr("附件与头像由 Android 文件选择器或照片选择器授权读取，不请求整个媒体库。系统语音识别由设备所安装的识别服务提供，可能按其设置联网；识别结果仅追加到草稿，绝不自动发送。此版未提供相机拍摄或独立录音。"),
+        tr("系统选择器与语音") to tr("附件与头像由系统选择器授权读取；拍照由你主动打开系统相机，只读取本次返回的照片。系统语音识别由已安装服务提供，可能按其设置联网；结果只追加草稿，绝不自动发送。PDF仅在本机提取文字，扫描件不假装OCR成功。"),
         tr("复制、分享与导出") to tr("文本选择由 Android 原生选择系统提供。只有你点击复制、分享或导出才将相应内容交给剪贴板、分享目标或所选文件位置。JSON 备份可能包含私人正文，不含账号登录凭据和 API Key；本机附件路径不能当作完整附件迁移。"),
         tr("帮助、链接与网络验证") to tr("帮助来自服务端；反馈只发送手动填写且经确认的内容和联系方式，不附聊天或日志。帮助链接仅在点击后由系统浏览器打开 HTTPS；图片仅在点击预览后匿名获取官方公开图片路径，不携带凭据、不跟随重定向。帮助页可经你确认打开受限 WebView，仅访问官方 HTTPS 健康检查及同源验证；禁止第三方请求、文件访问、原生桥接与 SSL 忽略，不提供自动验证码处理或 CDN 绕过。验证后需你点击保存，仅在当前进程内保留 guard / guarddata 和对应浏览器标识，不自动重试任何账号或聊天请求。"),
         tr("生成与后台限制") to tr("Android 不保证应用退到后台后持续生成。可随时点击停止；网络中断或进程终止后保留已存内容并标为中断。继续回复和重试均需你主动点击，可能重新计费。"),
-        tr("文本显示与服务边界") to tr("0.1.0 使用原生可选择文本及基础围栏代码块展示，不宣称完整 Markdown、公式或 LaTeX 支持。AI 输出由真实接口提供，可能有误；请核实重要信息。本版不包含 Skills、外部媒体管理或上下文设置面板。"),
+        tr("文本显示与服务边界") to tr("消息支持原生选择、Markdown、代码高亮、表格和有限LaTeX；无法解析时保留原文。超长上下文会进行一次有界模型摘要，可能额外计费；摘要是有损、不可信背景，原文仍在本机。已撤下的本地Skills、外部生成媒体和上下文设置卡不会恢复。"),
     )
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -120,7 +120,7 @@ internal fun allowsPublicHelpImage(value: String): Boolean = runCatching {
 }.getOrDefault(false)
 
 @Composable
-private fun PublicHelpImageDialog(url: String, onClose: () -> Unit) {
+internal fun PublicHelpImageDialog(url: String, onClose: () -> Unit) {
     var image by remember(url) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var failed by remember(url) { mutableStateOf(false) }
     DisposableEffect(url) { onDispose { image?.recycle(); image = null } }

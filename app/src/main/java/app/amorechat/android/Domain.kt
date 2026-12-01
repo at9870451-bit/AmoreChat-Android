@@ -41,7 +41,8 @@ data class AuthSession(
 )
 data class LedgerEntry(val id: Long, val delta: Long, val balanceAfter: Long, val reason: String, val createdAt: String)
 data class LedgerPage(val balance: Long, val items: List<LedgerEntry>)
-data class PublicConfig(val signupBonus: Long = 0, val inviteBonus: Long = 0)
+data class PublicConfig(val signupBonus: Long = 0, val inviteBonus: Long = 0,
+    val adEnabled:Boolean=false,val adTitle:String="",val adLink:String="",val adImageUrl:String="")
 data class HelpPage(val title: String = "帮助与反馈", val body: String = "", val images: List<String> = emptyList(), val qqGroup: String = "", val qqLink: String = "")
 data class Preferences(
     val appearance: String = "system", val fontScale: Float = 1f,

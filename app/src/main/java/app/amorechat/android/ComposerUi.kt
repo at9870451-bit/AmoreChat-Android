@@ -40,6 +40,7 @@ import java.util.Locale
 @Composable
 internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit) {
     var attachments by remember { mutableStateOf(false) }
+    var voiceMode by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var searchConsent by remember { mutableStateOf(false) }
     var feeConsent by remember { mutableStateOf(false) }
@@ -127,7 +128,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
                 }
             }
         }
-        BasicTextField(value = draft, onValueChange = vm::updateDraft,
+        if(voiceMode)HoldToTalkInput(vm,state) else BasicTextField(value = draft, onValueChange = vm::updateDraft,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(top = 4.dp)
                 .semantics { contentDescription = tr("消息草稿") },
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
@@ -177,7 +178,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
                     }, leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, null) })
                     DropdownMenuItem(text = { Text(tr("图片 / 文本文件")) }, onClick = {
                         attachments = false
-                        runCatching { filePicker.launch(arrayOf("image/*", "text/*", "application/json")) }
+                        runCatching { filePicker.launch(arrayOf("image/*", "text/*", "application/json", "application/pdf")) }
                             .onFailure { error = tr("设备没有可用的文件选择器。") }
                     }, leadingIcon = { Icon(Icons.Outlined.AttachFile, null) })
                     DropdownMenuItem(text = { Text(tr("系统语音转文字")) }, onClick = {
@@ -190,6 +191,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
                     }, leadingIcon = { Icon(Icons.Outlined.Mic, null) })
                 }
             }
+            ActionIcon(if(voiceMode)Icons.Outlined.Keyboard else Icons.Outlined.Mic,tr(if(voiceMode)"键盘输入" else "按住说话"),enabled=!state.loading&&!state.generating) { voiceMode=!voiceMode }
             FilledIconButton(onClick = { if (state.generating) vm.stop() else vm.send() },
                 enabled = state.generating || canSend, modifier = Modifier.size(48.dp), shape = CircleShape) {
                 Icon(if (state.generating) Icons.Outlined.Stop else Icons.Outlined.ArrowUpward,
