@@ -53,6 +53,7 @@ internal fun MarkdownUi(content: String, modifier: Modifier = Modifier) {
     val textSize = with(density) { MaterialTheme.typography.bodyLarge.fontSize.toPx() }
     val renderer = remember(context, textSize, color, link, code) {
         Markwon.builder(context)
+            .usePlugin(io.noties.markwon.inlineparser.MarkwonInlineParserPlugin.create())
             .usePlugin(TablePlugin.create(context))
             .usePlugin(StrikethroughPlugin.create())
             .usePlugin(SyntaxHighlightPlugin.create(Prism4j(LocalCodeGrammar()), Prism4jThemeDefault.create()))

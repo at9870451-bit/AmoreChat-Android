@@ -55,6 +55,54 @@ class AndroidRuntimeSmokeTest {
             assertEquals("設定",tr("设置"))
         }finally { Localization.applyLanguage("system");controller.pause().stop().destroy() }
     }
+    @Test fun nativeGuestChatRootRendersWithoutLoginGateOrProductionNetwork() {
+        val app=RuntimeEnvironment.getApplication()
+        val model=ModelProfile(id="runtime",name="Synthetic runtime",baseUrl="https://example.invalid/v1",model="synthetic")
+        val initial=Archive(sessions=listOf(ChatSession(id="runtime",messages=listOf(ChatMessage(role="user",content="synthetic question"),ChatMessage(role="assistant",content="synthetic answer")))),models=listOf(model),selectedSessionId="runtime",preferences=Preferences(selectedModelId="runtime"))
+        val repository=object:ArchiveRepository {
+            override suspend fun load()=initial
+            override suspend fun save(archive:Archive)=Unit
+            override suspend fun prepareImport(bytes:ByteArray,name:String,existing:List<ChatSession>)=ImportPreview(emptyList())
+            override suspend fun export(archive:Archive)=byteArrayOf()
+            override suspend fun attachment(uri:android.net.Uri)=error("not used")
+            override suspend fun avatar(uri:android.net.Uri)=""
+        }
+        val secrets=object:SecretStore {
+            override fun loadSession():AuthSession?=null
+            override fun saveSession(value:AuthSession?)=Unit
+            override fun modelKey(id:String):String?=null
+            override fun saveModelKey(id:String,key:String?)=Unit
+            override fun clearCdnCookies()=Unit
+        }
+        val api=object:AmoreApi {
+            override suspend fun publicConfig()=PublicConfig()
+            override suspend fun login(username:String,password:String):AuthSession=error("not called")
+            override suspend fun register(username:String,password:String,inviteCode:String):AuthSession=error("not called")
+            override suspend fun me(token:String):Account=error("not called")
+            override suspend fun refresh(refreshToken:String):AuthSession=error("not called")
+            override suspend fun logout(token:String)=Unit
+            override suspend fun serverModels(token:String)=emptyList<ModelProfile>()
+            override suspend fun ledger(token:String)=LedgerPage(0,emptyList())
+            override suspend fun help()=HelpPage()
+            override suspend fun feedback(token:String,content:String,contact:String,requestId:String)=""
+            override suspend fun discover(baseUrl:String,apiKey:String)=emptyList<String>()
+        }
+        val engine=object:ChatEngine {
+            override suspend fun stream(request:ChatRequest,credential:String,onEvent:suspend(ChatEvent)->Unit)=error("not called")
+            override fun cancel()=Unit
+        }
+        val vm=AmoreViewModel(app,repository,secrets,api,engine)
+        val store=ViewModelStore().apply{put("runtime",vm)}
+        val controller=Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            controller.get().setContent { AmoreApp(vm) }
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            val root=controller.get().findViewById<android.view.ViewGroup>(android.R.id.content)
+            assertTrue(root.childCount>0)
+            assertNull(vm.state.value.account)
+            assertEquals("runtime",vm.state.value.currentSessionId)
+        }finally { controller.pause().stop().destroy();store.clear() }
+    }
     @Test fun releaseManifestHasNoBackupAndNoExportedSecretProvider() {
         val app=RuntimeEnvironment.getApplication()
         val info=app.packageManager.getApplicationInfo(app.packageName,0)
