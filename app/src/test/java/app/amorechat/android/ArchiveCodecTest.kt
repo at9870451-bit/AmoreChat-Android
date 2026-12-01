@@ -101,6 +101,19 @@ class ArchiveCodecTest {
         assertTrue(s.pinned)
     }
 
+    @Test fun draftsAndSemanticModelIdentityAreDurableAndPortable() {
+        val file=Attachment(name="draft.txt",mime="text/plain",localPath="/private/draft.txt",text="full draft")
+        val a=Archive(sessions=listOf(ChatSession(id="draft",draft="unsent",draftAttachments=listOf(file))),
+            models=listOf(ModelProfile(name="local",baseUrl="https://example.invalid/v1",model="x",thinkingProtocol="openrouter",stableModel="semantic")),
+            preferences=Preferences(language="zh-Hant",selectedServerModel="semantic"))
+        assertEquals(a,ArchiveCodec.decode(ArchiveCodec.encode(a)))
+        val portable=ArchiveCodec.decode(ArchiveCodec.encode(a,portable=true))
+        assertEquals("",portable.sessions.single().draftAttachments.single().localPath)
+        assertTrue(portable.sessions.single().draftAttachments.single().missing)
+        assertEquals("full draft",portable.sessions.single().draftAttachments.single().text)
+        assertEquals("semantic",portable.preferences.selectedServerModel)
+        assertEquals("semantic",portable.models.single().stableModel)
+    }
     private fun failure(json: String) {
         try { ArchiveCodec.decode(json.toByteArray(Charsets.UTF_8)); fail("expected AppFailure") }
         catch (e: AppFailure) {

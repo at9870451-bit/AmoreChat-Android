@@ -83,7 +83,13 @@ object ArchiveCodec {
             }
             Wire.unique(messages.map { it.id })
             ChatSession(Wire.id(s), Wire.string(s, "title", "新对话"), messages,
-                Wire.long(s, "updatedAt", 0), Wire.string(s, "draft"), Wire.bool(s, "pinned", false), readCompaction(s))
+                Wire.long(s, "updatedAt", 0), Wire.string(s, "draft"), Wire.bool(s, "pinned", false),
+                runCatching { readCompaction(s) }.getOrNull(),
+                Wire.list(s,"draftAttachments").also { if(it.size>1024)Wire.fail("archive_too_large") }.map { raw ->
+                    val a=Wire.obj(raw)
+                    Attachment(Wire.id(a),Wire.string(a,"name","附件"),Wire.string(a,"mime","application/octet-stream"),
+                        Wire.string(a,"localPath"),Wire.string(a,"text"),Wire.bool(a,"missing",false),Wire.bool(a,"localOnly",false))
+                })
         }
         Wire.unique(sessions.map { it.id })
         return sessions
@@ -167,6 +173,11 @@ object ArchiveCodec {
     private fun session(s: ChatSession, portable: Boolean, includeCompaction: Boolean): JSONObject = JSONObject().put("id", s.id)
         .apply { if (includeCompaction) s.compaction?.let { put("compaction", compaction(it)) } }
         .put("title", s.title).put("updatedAt", s.updatedAt).put("draft", s.draft).put("pinned", s.pinned)
+        .put("draftAttachments",Wire.array(s.draftAttachments.map { a ->
+            JSONObject().put("id",a.id).put("name",a.name).put("mime",a.mime).put("text",a.text)
+                .put("localPath",if(portable)"" else a.localPath).put("localOnly",a.localOnly)
+                .put("missing",a.missing || (portable && a.localPath.isNotEmpty()))
+        }))
         .put("messages", Wire.array(s.messages.map { m ->
             JSONObject().put("id", m.id).put("role", m.role).put("content", m.content).put("reasoning", m.reasoning)
                 .put("createdAt", m.createdAt).put("status", m.status).put("failure", m.failure)

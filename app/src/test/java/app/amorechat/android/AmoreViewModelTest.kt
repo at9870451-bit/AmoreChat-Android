@@ -1,0 +1,104 @@
+package app.amorechat.android
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.*
+import kotlinx.coroutines.test.*
+import org.junit.*
+import org.junit.Assert.*
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AmoreViewModelTest {
+    private val stores=mutableListOf<ViewModelStore>()
+    @Before fun setup() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+    @After fun cleanup() { stores.forEach { it.clear() };Dispatchers.resetMain() }
+    private val local=ModelProfile(id="local",name="Synthetic",baseUrl="https://example.invalid/v1",model="synthetic",thinking=false)
+    private val account=Account(1,"synthetic",10000,"SYNTHETIC1",0)
+    private class Repo(var value:Archive):ArchiveRepository {
+        val saves=mutableListOf<Archive>()
+        override suspend fun load()=value
+        override suspend fun save(archive:Archive) { value=archive;saves+=archive }
+        override suspend fun prepareImport(bytes:ByteArray,name:String,existing:List<ChatSession>)=ImportPreview(emptyList())
+        override suspend fun export(archive:Archive)=byteArrayOf()
+        override suspend fun attachment(uri:Uri)=Attachment(name="synthetic.txt",mime="text/plain",text="file")
+        override suspend fun avatar(uri:Uri)=""
+    }
+    private class Secrets(var auth:AuthSession?=null):SecretStore {
+        override fun loadSession()=auth
+        override fun saveSession(value:AuthSession?) {auth=value}
+        override fun modelKey(id:String)="SYNTHETIC-NOT-A-REAL-KEY"
+        override fun saveModelKey(id:String,key:String?)=Unit
+        override fun clearCdnCookies()=Unit
+    }
+    private class Api(val profile:Account):AmoreApi {
+        var rotations=0
+        override suspend fun login(username:String,password:String)=AuthSession("synthetic",null,Long.MAX_VALUE,profile)
+        override suspend fun register(username:String,password:String,inviteCode:String)=login(username,password)
+        override suspend fun me(token:String)=profile
+        override suspend fun refresh(refreshToken:String):AuthSession { rotations++;return AuthSession("replacement","next",Long.MAX_VALUE,profile) }
+        override suspend fun logout(token:String)=Unit
+        override suspend fun serverModels(token:String)=listOf(ModelProfile(id="server:1",name="Synthetic server",baseUrl="$BACKEND_ORIGIN/api/v1/ai",model="1",server=true,stableModel="semantic"))
+        override suspend fun ledger(token:String)=LedgerPage(profile.balance,emptyList())
+        override suspend fun publicConfig()=PublicConfig(100,50)
+        override suspend fun help()=HelpPage()
+        override suspend fun feedback(token:String,content:String,contact:String,requestId:String)="1"
+        override suspend fun discover(baseUrl:String,apiKey:String)=emptyList<String>()
+    }
+    private class Engine:ChatEngine {
+        var calls=0;var cancelled=false;var requests=mutableListOf<ChatRequest>()
+        var action:suspend(Int,suspend(ChatEvent)->Unit)->Unit={_,emit->emit(ChatEvent.Text("synthetic answer"));emit(ChatEvent.Completed("stop"))}
+        override suspend fun stream(request:ChatRequest,credential:String,onEvent:suspend(ChatEvent)->Unit) {requests+=request;calls++;action(calls,onEvent)}
+        override fun cancel(){cancelled=true}
+    }
+    private fun vm(repo:Repo,secrets:Secrets=Secrets(),api:Api=Api(account),engine:Engine=Engine()):AmoreViewModel {
+        val vm=AmoreViewModel(Application(),repo,secrets,api,engine)
+        val store=ViewModelStore();store.put("synthetic",vm);stores+=store;return vm
+    }
+    @Test fun guestStartupAndDraftRestoreNeverInventAnswerOrRequireLogin()=runTest {
+        val file=Attachment(name="draft.txt",mime="text/plain",text="draft file")
+        val repo=Repo(Archive(sessions=listOf(ChatSession(id="s",draft="unsent",draftAttachments=listOf(file))),selectedSessionId="s"))
+        val engine=Engine();val vm=vm(repo,engine=engine)
+        advanceUntilIdle()
+        assertFalse(vm.state.value.loading);assertNull(vm.state.value.account)
+        assertEquals("unsent",vm.state.value.current!!.draft);assertEquals(listOf(file),vm.state.value.pendingAttachments)
+        assertEquals(0,engine.calls)
+        vm.updateDraft("changed");advanceUntilIdle()
+        assertEquals("changed",repo.value.sessions.single().draft)
+        vm.newSession();vm.selectSession("s");assertEquals(listOf(file),vm.state.value.pendingAttachments)
+    }
+    @Test fun successfulSendIsRealAndPersistsBothMessages()=runTest {
+        val repo=Repo(Archive(sessions=listOf(ChatSession(id="s")),models=listOf(local),selectedSessionId="s",preferences=Preferences(selectedModelId="local")))
+        val engine=Engine();val vm=vm(repo,engine=engine);advanceUntilIdle()
+        vm.updateDraft("question");vm.send();advanceUntilIdle()
+        val messages=vm.state.value.current!!.messages
+        assertEquals(1,engine.calls);assertEquals(listOf("user","assistant"),messages.map{it.role})
+        assertEquals("synthetic answer",messages.last().content);assertEquals("done",messages.last().status)
+        assertFalse(vm.state.value.generating);assertEquals("",vm.state.value.current!!.draft)
+        assertEquals(messages,repo.value.sessions.single().messages)
+    }
+    @Test fun filteredOutputRetainsPrefixAndNeverChangesAccountOrReplays()=runTest {
+        val repo=Repo(Archive(sessions=listOf(ChatSession(id="s")),models=listOf(local),selectedSessionId="s",preferences=Preferences(selectedModelId="local")))
+        val secrets=Secrets(AuthSession("synthetic","refresh",Long.MAX_VALUE,account))
+        val engine=Engine().apply { action={_,emit->emit(ChatEvent.Text("partial"));emit(ChatEvent.Completed("content_filter"))} }
+        val vm=vm(repo,secrets,engine=engine);advanceUntilIdle()
+        vm.selectModel("local");vm.updateDraft("question");vm.send();advanceUntilIdle()
+        assertEquals(1,engine.calls);assertEquals("failed",vm.state.value.current!!.messages.last().status)
+        assertEquals("partial",vm.state.value.current!!.messages.last().content)
+        assertTrue(vm.state.value.account!!.enabled);assertTrue(secrets.auth!!.account.enabled)
+    }
+    @Test fun trustedAuthFailureBeforeOutputRetriesOnceButPartialFailureDoesNot()=runTest {
+        val repo=Repo(Archive(sessions=listOf(ChatSession(id="s")),selectedSessionId="s"))
+        val api=Api(account);val secrets=Secrets(AuthSession("synthetic","refresh",Long.MAX_VALUE,account))
+        val engine=Engine().apply { action={call,emit->if(call==1)throw AppFailure("unauthorized","synthetic auth");emit(ChatEvent.Text("ok"));emit(ChatEvent.Completed("stop"))} }
+        val vm=vm(repo,secrets,api,engine);advanceUntilIdle()
+        vm.updateDraft("question");vm.send();advanceUntilIdle()
+        assertEquals(2,engine.calls);assertEquals(1,api.rotations)
+        assertEquals("done",vm.state.value.current!!.messages.last().status)
+        engine.action={_,emit->emit(ChatEvent.Text("already received"));throw AppFailure("unauthorized","synthetic auth")}
+        vm.updateDraft("next");vm.send();advanceUntilIdle()
+        assertEquals(3,engine.calls);assertEquals(1,api.rotations)
+        assertEquals("already received",vm.state.value.current!!.messages.last().content)
+        assertEquals("failed",vm.state.value.current!!.messages.last().status)
+    }
+}

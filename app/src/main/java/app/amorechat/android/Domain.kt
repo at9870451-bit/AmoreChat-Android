@@ -23,7 +23,7 @@ data class ChatSession(
     val id: String = newId(), val title: String = "新对话",
     val messages: List<ChatMessage> = emptyList(), val updatedAt: Long = System.currentTimeMillis(),
     val draft: String = "", val pinned: Boolean = false,
-    val compaction: CompactionState? = null,
+    val compaction: CompactionState? = null, val draftAttachments: List<Attachment> = emptyList(),
 )
 data class CompactionState(val summary: String, val coveredIds: List<String>, val digest: String, val lastUserId: String)
 data class ModelProfile(

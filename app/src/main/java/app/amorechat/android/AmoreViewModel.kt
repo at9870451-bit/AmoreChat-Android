@@ -11,11 +11,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.Locale
 
-class AmoreViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository: ArchiveRepository = LocalArchiveRepository(application)
-    private val secrets: SecretStore = AndroidSecretStore(application)
-    private val api: AmoreApi = HttpAmoreApi(application)
-    private val engine: ChatEngine = HttpChatEngine(application)
+class AmoreViewModel private constructor(application: Application,
+    private val repository:ArchiveRepository,private val secrets:SecretStore,
+    private val api:AmoreApi,private val engine:ChatEngine,
+    private val leaseBegin:((()->Unit)->Unit),private val leaseEnd:()->Unit,
+    private val io:kotlin.coroutines.CoroutineContext,
+) : AndroidViewModel(application) {
+    constructor(application:Application):this(application,LocalArchiveRepository(application),AndroidSecretStore(application),HttpAmoreApi(application),HttpChatEngine(application),
+        { stop->ChatLeaseService.begin(application,stop) },{ ChatLeaseService.end(application) },Dispatchers.IO)
+    internal constructor(application:Application,repository:ArchiveRepository,secrets:SecretStore,api:AmoreApi,engine:ChatEngine):
+        this(application,repository,secrets,api,engine,{ _-> },{},kotlin.coroutines.EmptyCoroutineContext)
     private val mutable = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = mutable.asStateFlow()
     private val saves = Channel<Archive>(Channel.CONFLATED)
@@ -29,7 +34,7 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
     private var lastForeground = 0L
 
     init {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(io) {
             for (initial in saves) {
                 delay(200)
                 var latest = initial
@@ -40,9 +45,10 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             try {
-                val archive = withContext(Dispatchers.IO) { repository.load() }
+                val archive = withContext(io) { repository.load() }
                 mutable.value = mutable.value.copy(sessions = archive.sessions, models = archive.models,
-                    preferences = archive.preferences, currentSessionId = archive.selectedSessionId, loading = false)
+                    preferences = archive.preferences, currentSessionId = archive.selectedSessionId, loading = false,
+                    pendingAttachments=archive.sessions.firstOrNull { it.id==archive.selectedSessionId }?.draftAttachments.orEmpty())
                 archiveReady = true
                 if (mutable.value.current == null) newSession()
             } catch (e: Exception) {
@@ -50,7 +56,7 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch // Never overwrite a corrupt original archive with an empty one.
             }
             try {
-                auth = withContext(Dispatchers.IO) { secrets.loadSession() }
+                auth = withContext(io) { secrets.loadSession() }
                 auth?.let { a -> mutable.update { it.copy(account = a.account, accountStatus = if (a.renewalRequired || a.refreshPending) "需要重新登录；本机内容保留" else "本机账户快照，正在连接…") } }
             } catch (_: Exception) { notice("无法读取安全登录状态，请解锁设备后重新登录。") }
             launch { try { val config = api.publicConfig(); mutable.update { it.copy(config = config) } } catch (_: Exception) {} }
@@ -77,7 +83,9 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun selectSession(id: String) {
         if (mutable.value.generating) { notice("请先停止当前回复。");return }
-        if (mutable.value.sessions.any { it.id==id }) { mutable.update { it.copy(currentSessionId=id,pendingAttachments=emptyList()) };persist() }
+        if (mutable.value.sessions.any { it.id==id }) {
+            mutable.update { it.copy(currentSessionId=id,pendingAttachments=it.sessions.first { s->s.id==id }.draftAttachments,searchTargetMessageId=null) };persist()
+        }
     }
     fun selectSearchResult(sessionId:String,messageId:String) {
         selectSession(sessionId)
@@ -87,10 +95,16 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
         val session=mutable.value.current ?: return
         message(session.id,messageId) { it.copy(vote=if(it.vote==value)0 else value.coerceIn(-1,1)) }
     }
+    private fun setDraftAttachments(sessionId:String,files:List<Attachment>) {
+        updateSession(sessionId) { it.copy(draftAttachments=files) }
+        if(mutable.value.currentSessionId==sessionId)mutable.update { it.copy(pendingAttachments=files) }
+    }
     fun importFolder(uri:Uri) {
+        val sessionId=mutable.value.currentSessionId
         viewModelScope.launch { try {
             val attachments=repository.importFolder(uri)
-            mutable.update { it.copy(pendingAttachments=(it.pendingAttachments+attachments).take(8)) }
+            val old=mutable.value.sessions.firstOrNull { it.id==sessionId }?.draftAttachments.orEmpty()
+            setDraftAttachments(sessionId,(old+attachments).take(8))
             if(attachments.size>8)notice("文件夹含多个附件；本次仅加入前8项，文件仍保留在原处。")
         }catch(e:Exception){notice(safe(e,"文件夹无法读取。"))} }
     }
@@ -118,16 +132,16 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
                 validateBase(profile.baseUrl)
                 if(profile.name.isBlank() || profile.model.isBlank())throw AppFailure("config","请填写配置名称和模型 ID。")
                 val old=mutable.value.models.firstOrNull { it.id==profile.id }
-                val previous=withContext(Dispatchers.IO) { secrets.modelKey(profile.id) }
+                val previous=withContext(io) { secrets.modelKey(profile.id) }
                 if(key.isBlank()&&(old==null || old.baseUrl!=profile.baseUrl || previous.isNullOrBlank()))throw AppFailure("config","新模型或更换接口地址时必须重新填写 API Key。")
-                if(key.isNotBlank())withContext(Dispatchers.IO) { secrets.saveModelKey(profile.id,key.trim()) }
+                if(key.isNotBlank())withContext(io) { secrets.saveModelKey(profile.id,key.trim()) }
                 mutable.update { s -> s.copy(models=s.models.filterNot { it.id==profile.id }+profile.copy(server=false)) };selectModel(profile.id);persist()
             }catch(e:Exception){notice(safe(e,"模型保存失败。"))}
         }
     }
     fun deleteModel(id:String) {
         if(mutable.value.generating)return
-        viewModelScope.launch { withContext(Dispatchers.IO) { secrets.saveModelKey(id,null) };mutable.update { it.copy(models=it.models.filterNot { m->m.id==id }) };if(mutable.value.preferences.selectedModelId==id)preferences { it.copy(selectedModelId="") };persist() }
+        viewModelScope.launch { withContext(io) { secrets.saveModelKey(id,null) };mutable.update { it.copy(models=it.models.filterNot { m->m.id==id }) };if(mutable.value.preferences.selectedModelId==id)preferences { it.copy(selectedModelId="") };persist() }
     }
     suspend fun discover(base:String,key:String):List<String> = api.discover(base,key)
     private fun validateBase(raw:String) {
@@ -137,7 +151,7 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun commitAuthLocked(value:AuthSession?,epoch:Long) {
         if(epoch!=accountGeneration)throw CancellationException()
-        withContext(Dispatchers.IO) { secrets.saveSession(value) }
+        withContext(io) { secrets.saveSession(value) }
         if(epoch!=accountGeneration)throw CancellationException()
         auth=value
     }
@@ -232,7 +246,7 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
         if(mutable.value.preferences.selectedModelId.startsWith("server:"))preferences { it.copy(selectedModelId="") }
         viewModelScope.launch {
             authMutex.withLock {
-                if(epoch==accountGeneration)withContext(Dispatchers.IO) { secrets.saveSession(null);secrets.clearCdnCookies() }
+                if(epoch==accountGeneration)withContext(io) { secrets.saveSession(null);secrets.clearCdnCookies() }
             }
             if(old!=null)try { api.logout(old.token) } catch(_:Exception){}
         }
@@ -251,7 +265,7 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
         if(model==null) { notice("请先在设置中添加模型，或登录并选择服务器模型。");return }
         val user=ChatMessage(role="user",content=draft,attachments=files)
         val history=s.messages+user
-        updateSession(s.id) { it.copy(messages=history,draft="",title=if(it.messages.isEmpty())draft.ifBlank { files.firstOrNull()?.name ?: "新对话" }.take(36) else it.title) }
+        updateSession(s.id) { it.copy(messages=history,draft="",draftAttachments=emptyList(),title=if(it.messages.isEmpty())draft.ifBlank { files.firstOrNull()?.name ?: "新对话" }.take(36) else it.title) }
         mutable.update { it.copy(pendingAttachments=emptyList()) }
         generate(s.id,history)
     }
@@ -266,7 +280,7 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
         val opts=mutable.value.preferences
         val identity=auth?.account?.id
         mutable.update { it.copy(generating=true) }
-        ChatLeaseService.begin(getApplication()) { stop() }
+        leaseBegin { stop() }
         chatJob=viewModelScope.launch {
             val content=StringBuilder(answer.content);val reasoning=StringBuilder(answer.reasoning)
             var exposed=false;var completed=false;var lastPublish=0L;var sources=answer.sources
@@ -278,7 +292,7 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             try {
-                var credential=if(model.server)token() else withContext(Dispatchers.IO) { secrets.modelKey(model.id) }.orEmpty()
+                var credential=if(model.server)token() else withContext(io) { secrets.modelKey(model.id) }.orEmpty()
                 if(credential.isBlank())throw AppFailure("config","此模型没有已保存的 API Key，请在设置中填写。")
                 val compacted=compactHistory(sessionId,outgoing,model,credential,ticket)
                 val requestHistory=if(resume==null)compacted else compacted+ChatMessage(role="user",content="请从上一条未完成回复的末尾继续，不要重复已有内容。")
@@ -321,7 +335,7 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
                 if(ticket==liveGeneration)message(sessionId,answer.id) { it.copy(status="failed",content=content.toString(),reasoning=reasoning.toString(),failure=safe(e,"网络请求未完成，已有内容已保留。"),sources=sources) }
             }finally {
                 if(ticket==liveGeneration) {
-                    ChatLeaseService.end(getApplication())
+                    leaseEnd()
                     mutable.update { it.copy(generating=false) };persist()
                     if(model.server)refreshAccount()
                 }
@@ -382,14 +396,20 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
 
     fun addAttachment(uri:Uri) {
         if(mutable.value.pendingAttachments.size>=8) { notice("每次最多选择 8 个附件。");return }
-        viewModelScope.launch { try { val file=repository.attachment(uri);mutable.update { it.copy(pendingAttachments=it.pendingAttachments+file) } }catch(e:Exception){notice(safe(e,"附件无法读取，请使用图片或 UTF-8 文本。"))} }
+        val sessionId=mutable.value.currentSessionId
+        viewModelScope.launch { try {
+            val file=repository.attachment(uri)
+            val old=mutable.value.sessions.firstOrNull { it.id==sessionId }?.draftAttachments ?: return@launch
+            if(old.size>=8) { notice("每次最多选择 8 个附件。");return@launch }
+            setDraftAttachments(sessionId,old+file)
+        }catch(e:Exception){notice(safe(e,"附件无法读取，请使用图片、PDF或UTF-8文本。"))} }
     }
-    fun removeAttachment(id:String) { mutable.update { it.copy(pendingAttachments=it.pendingAttachments.filterNot { a->a.id==id }) } }
+    fun removeAttachment(id:String) { setDraftAttachments(mutable.value.currentSessionId,mutable.value.pendingAttachments.filterNot { it.id==id }) }
     fun setAvatar(uri:Uri) { viewModelScope.launch { try { val path=repository.avatar(uri);preferences { it.copy(avatarPath=path) } }catch(e:Exception){notice(safe(e,"无法设置头像。"))} } }
     fun prepareImport(uri:Uri) {
         viewModelScope.launch {
             try {
-                val bytes=withContext(Dispatchers.IO) {
+                val bytes=withContext(io) {
                     getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
                         val out=java.io.ByteArrayOutputStream();val buffer=ByteArray(8192)
                         while(true){val n=input.read(buffer);if(n<0)break;if(out.size()+n>64*1024*1024)throw AppFailure("size","导入文件超过 64 MiB。");out.write(buffer,0,n)}
@@ -424,7 +444,7 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
         val snapshot=archive()
         viewModelScope.launch {try {
             val bytes=repository.export(snapshot)
-            withContext(Dispatchers.IO) { getApplication<Application>().contentResolver.openOutputStream(uri,"wt")?.use { it.write(bytes) } ?: throw AppFailure("file","无法写入导出位置。") }
+            withContext(io) { getApplication<Application>().contentResolver.openOutputStream(uri,"wt")?.use { it.write(bytes) } ?: throw AppFailure("file","无法写入导出位置。") }
             notice("已导出本机聊天文字。不会导出登录凭据或 API Key；附件原文件不包含在导出中。")
         }catch(e:Exception){notice(safe(e,"导出失败，请检查文件位置。"))} }
     }

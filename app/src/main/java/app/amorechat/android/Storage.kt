@@ -264,9 +264,11 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
     }
 
     private fun referenced(archive: Archive): Set<String> = buildSet {
-        archive.sessions.forEach { s -> s.messages.forEach { m -> m.attachments.forEach { a ->
-            if (a.localPath.isNotEmpty()) add(File(a.localPath).canonicalPath)
-        } } }
+        archive.sessions.forEach { s ->
+            (s.draftAttachments+s.messages.flatMap { it.attachments }).forEach { a ->
+                if (a.localPath.isNotEmpty()) add(File(a.localPath).canonicalPath)
+            }
+        }
         if (archive.preferences.avatarPath.isNotEmpty()) add(File(archive.preferences.avatarPath).canonicalPath)
     }
     private fun durableReferences(): Set<String> = readAtomic(archiveFile(), ArchiveCodec.MAX_BYTES)
@@ -310,7 +312,10 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
                 f.canonicalFile.parentFile == directory && f.isFile) f.canonicalPath else ""
         }
         return archive.copy(sessions = archive.sessions.map { s ->
-            s.copy(messages = s.messages.map { m -> m.copy(attachments = m.attachments.map { a ->
+            s.copy(draftAttachments=s.draftAttachments.map { a ->
+                val own=path(a.localPath)
+                a.copy(localPath=own,missing=a.missing||(own.isEmpty()&&a.localPath.isNotEmpty()))
+            }, messages = s.messages.map { m -> m.copy(attachments = m.attachments.map { a ->
                 val own = path(a.localPath)
                 a.copy(localPath = own, missing = a.missing || (own.isEmpty() && (a.localPath.isNotEmpty() || (!a.localOnly && a.text.isEmpty()))))
             }) })

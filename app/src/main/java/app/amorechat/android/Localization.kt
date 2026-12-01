@@ -24,8 +24,8 @@ object Localization {
         else -> text
     }
     // Maps below are static UI catalogues. Chat/server/model/user text must not be passed to tr().
-    internal val english: Map<String, String> = baseEnglish + AndroidUiTranslations.english
-    internal val traditional: Map<String, String> = baseTraditional + AndroidUiTranslations.traditional
+    internal val english: Map<String, String> = baseEnglish + AndroidUiTranslations.english + UiTranslations.english
+    internal val traditional: Map<String, String> = baseTraditional + AndroidUiTranslations.traditional + UiTranslations.traditional
 }
 
 fun tr(text: String): String = Localization.translate(text, Localization.language)

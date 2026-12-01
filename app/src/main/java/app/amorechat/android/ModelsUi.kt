@@ -121,6 +121,8 @@ private fun ModelEditor(vm: AmoreViewModel, original: ModelProfile?, onClose: ()
     var model by remember { mutableStateOf(original?.model.orEmpty()) }
     // Never retrieve an existing secret into Compose, nor save entered secrets with rememberSaveable.
     var key by remember { mutableStateOf("") }
+    var showKey by remember { mutableStateOf(false) }
+    var thinkingProtocol by remember { mutableStateOf(original?.thinkingProtocol ?: "auto") }
     var thinking by remember { mutableStateOf(original?.thinking ?: true) }
     var search by remember { mutableStateOf(original?.search ?: false) }
     var output by remember { mutableStateOf((original?.maxOutput ?: 4096).toString()) }
@@ -141,13 +143,28 @@ private fun ModelEditor(vm: AmoreViewModel, original: ModelProfile?, onClose: ()
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             MutedNote(tr("OpenAI 兼容 API。请填写接口的基础地址（例如 https://api.example.com/v1）。只允许 HTTPS，不接受 URL 中的账号密码、查询参数或片段。"))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                listOf("DeepSeek" to "https://api.deepseek.com/v1","OpenAI" to "https://api.openai.com/v1","OpenRouter" to "https://openrouter.ai/api/v1").forEach { (label,url)->
+                    AssistChip(onClick={base=url;key="";discovered=emptyList();if(name.isBlank())name=label;thinkingProtocol=if(label=="OpenRouter")"openrouter" else if(label=="DeepSeek")"thinking" else "reasoning_effort"},label={Text(label)})
+                }
+            }
+            var protocols by remember { mutableStateOf(false) }
+            Box {
+                OutlinedButton(onClick={protocols=true}) { Text(tr("思考协议")+": "+thinkingProtocol) }
+                DropdownMenu(protocols,{protocols=false}) {
+                    listOf("auto","none","thinking","reasoning_effort","openrouter","enable_thinking","anthropic").forEach { value->
+                        DropdownMenuItem(text={Text(value)},onClick={thinkingProtocol=value;protocols=false})
+                    }
+                }
+            }
             OutlinedTextField(name, { name = it }, label = { Text(tr("显示名称")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(base, { base = it; discovered = emptyList(); error = "" }, label = { Text("HTTPS Base URL") },
                 placeholder = { Text("https://api.example.com/v1") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 isError = base.isNotBlank() && !validUrl, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(key, { key = it; error = "" }, label = { Text("API Key") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
+                visualTransformation = if(showKey)androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = { IconButton(onClick={showKey=!showKey}) { Icon(if(showKey)Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,if(showKey)tr("隐藏密码") else tr("显示密码")) } },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
             MutedNote(if (original == null) tr("密钥只保存到本机加密存储，不在界面回显。")
                 else tr("密钥始终留空显示。相同接口与模型留空可保留旧密钥；更换接口或模型必须重新输入密钥。自动发现需要手动输入密钥。"))
@@ -190,7 +207,7 @@ private fun ModelEditor(vm: AmoreViewModel, original: ModelProfile?, onClose: ()
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             Button(onClick = {
                 vm.saveModel(ModelProfile(id = id, name = name.trim(), baseUrl = base.trim().trimEnd('/'),
-                    model = model.trim(), server = false, thinking = thinking, search = search, maxOutput = output.toInt()), key.trim())
+                    model = model.trim(), server = false, thinking = thinking, search = search, maxOutput = output.toInt(),thinkingProtocol=thinkingProtocol), key.trim())
                 key = ""; onClose()
             }, enabled = valid && !discovering, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(tr("保存模型")) }
             MutedNote(tr("能力开关是接口声明，不会为不支持的模型虚构搜索或思考结果。模型响应由所选接口提供。"))
