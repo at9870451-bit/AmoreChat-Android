@@ -143,7 +143,7 @@ class AmoreViewModel private constructor(application: Application,
         if(mutable.value.generating)return
         viewModelScope.launch { withContext(io) { secrets.saveModelKey(id,null) };mutable.update { it.copy(models=it.models.filterNot { m->m.id==id }) };if(mutable.value.preferences.selectedModelId==id)preferences { it.copy(selectedModelId="") };persist() }
     }
-    suspend fun discover(base:String,key:String):List<String> = api.discover(base,key)
+    suspend fun discover(base:String,key:String,appendV1:Boolean=true):List<String> = api.discover(base,key,appendV1)
     private fun validateBase(raw:String) {
         val uri=java.net.URI(raw.trim())
         if(uri.scheme!="https" || uri.host.isNullOrBlank() || uri.userInfo!=null || uri.query!=null || uri.fragment!=null || uri.rawPath.contains('%') || raw.contains('\\'))throw AppFailure("config","接口必须是无用户名、查询参数或片段的 HTTPS 地址。")

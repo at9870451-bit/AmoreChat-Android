@@ -119,13 +119,13 @@ object ArchiveCodec {
         return ModelProfile(Wire.id(m), Wire.string(m, "name"), url, Wire.string(m, "model"),
             Wire.bool(m, "server", false), Wire.bool(m, "thinking", true), Wire.bool(m, "search", false), max.toInt(),
             thinkingProtocol = Wire.string(m, "thinkingProtocol", "auto"),
-            stableModel = Wire.string(m, "stableModel", ""))
+            stableModel = Wire.string(m, "stableModel", ""),appendV1=Wire.bool(m,"appendV1",true))
     }
 
     private fun model(m: ModelProfile) = JSONObject().put("id", m.id).put("name", m.name)
         .put("baseUrl", m.baseUrl).put("model", m.model).put("server", m.server)
         .put("thinking", m.thinking).put("search", m.search).put("maxOutput", m.maxOutput)
-        .put("thinkingProtocol", m.thinkingProtocol).put("stableModel",m.stableModel)
+        .put("thinkingProtocol", m.thinkingProtocol).put("stableModel",m.stableModel).put("appendV1",m.appendV1)
 
     /** Swift Codable session-array flavour; the default Android envelope remains unchanged. */
     fun encodeIos(archive: Archive, includeCompaction: Boolean = false): ByteArray = Wire.safe("archive_invalid") {

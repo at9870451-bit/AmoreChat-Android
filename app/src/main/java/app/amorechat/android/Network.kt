@@ -65,7 +65,7 @@ private suspend fun <T> useCall(call: Call, block: suspend (Response) -> T): T =
 }
 
 internal object ProviderUrls {
-    fun endpoint(base: String, resource: String): String {
+    fun endpoint(base: String, resource: String,appendV1:Boolean=true): String {
         try {
             if (base.length !in 1..2048 || base.any { it.isWhitespace() || it.isISOControl() || it == '\\' }) throw localFailure("validation")
             val u = URI(base)
@@ -78,7 +78,7 @@ internal object ProviderUrls {
             val path = u.rawPath.orEmpty().trimEnd('/')
             if (path.contains('%') || path.contains("//") || path.split('/').any { it == "." || it == ".." } ||
                 path.contains("/chat/completions") || path.endsWith("/models")) throw localFailure("validation")
-            val apiPath = if (path.endsWith("/v1")) path else "$path/v1"
+            val apiPath = if (!appendV1||path.endsWith("/v1")) path else "$path/v1"
             if (resource !in listOf("models", "chat/completions")) throw localFailure("validation")
             return "https://$host$apiPath/$resource"
         } catch (e: AppFailure) { throw e } catch (_: Exception) { throw localFailure("validation") }
@@ -192,8 +192,9 @@ class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
         val o = request("/api/v1/feedback", token, JSONObject().put("content", content).put("contact", contact).put("requestId", requestId).put("appVersion", APP_VERSION))
         return positiveId(o.opt("id")).toString()
     }
-    override suspend fun discover(baseUrl: String, apiKey: String): List<String> = networkBoundary(true) {
-        val url = ProviderUrls.endpoint(baseUrl, "models")
+    override suspend fun discover(baseUrl:String,apiKey:String)=discover(baseUrl,apiKey,true)
+    override suspend fun discover(baseUrl: String, apiKey: String,appendV1:Boolean): List<String> = networkBoundary(true) {
+        val url = ProviderUrls.endpoint(baseUrl, "models",appendV1)
         val o = useCall(provider.newCall(providerRequest(url, apiKey))) { responseJson(it, false) }
         val a = o.optJSONArray("data") ?: throw localFailure("provider")
         if (a.length() > 5000) throw localFailure("too_large")
@@ -235,7 +236,7 @@ class HttpChatEngine(context: Context) : ChatEngine {
                 val outgoing = if (request.model.server) {
                     serverRequest("/api/v1/ai/chat/completions", credential, body)
                 } else {
-                    providerRequest(ProviderUrls.endpoint(request.model.baseUrl, "chat/completions"), credential, body)
+                    providerRequest(ProviderUrls.endpoint(request.model.baseUrl, "chat/completions",request.model.appendV1), credential, body)
                 }.newBuilder().header("Accept", "text/event-stream, application/json").build()
                 currentCoroutineContext().ensureActive()
                 val call = (if (request.model.server) server else provider).newCall(outgoing)
@@ -279,7 +280,7 @@ internal suspend fun chatBody(request: ChatRequest, media: File,persona:String="
     if (model.maxOutput !in 1..32768 || model.model.isBlank() || model.model.length > 200) throw localFailure("validation")
     if (model.server && (model.model.toLongOrNull()?.let { it > 0 } != true ||
             model.id != "server:${model.model}" || model.baseUrl != "$BACKEND_ORIGIN/api/v1/ai")) throw localFailure("validation")
-    if (!model.server) ProviderUrls.endpoint(model.baseUrl, "chat/completions")
+    if (!model.server) ProviderUrls.endpoint(model.baseUrl, "chat/completions",model.appendV1)
     val messages = JSONArray()
     if(persona.isNotEmpty())messages.put(JSONObject().put("role","system").put("content",persona))
     var chars = persona.length.toLong()

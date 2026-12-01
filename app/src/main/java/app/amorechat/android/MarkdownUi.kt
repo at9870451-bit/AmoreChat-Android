@@ -44,7 +44,20 @@ private class LocalCodeGrammar : GrammarLocator {
 }
 
 @Composable
-internal fun MarkdownUi(content: String, modifier: Modifier = Modifier) {
+internal fun MarkdownUi(content:String,modifier:Modifier=Modifier) {
+    val context=LocalContext.current
+    val blocks=remember(content) { Regex("```([^\\n`]*)\\n([\\s\\S]*?)```").findAll(content).map { it.groupValues[1] to it.groupValues[2] }.toList() }
+    androidx.compose.foundation.layout.Column(modifier) {
+        MarkdownBody(content)
+        blocks.forEachIndexed { index,(language,code) ->
+            androidx.compose.material3.TextButton(onClick={copyText(context,code,"code")}) {
+                androidx.compose.material3.Text(tr("复制代码")+" ${index+1} "+language)
+            }
+        }
+    }
+}
+@Composable
+private fun MarkdownBody(content: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val color = MaterialTheme.colorScheme.onSurface.toArgb()

@@ -40,6 +40,18 @@ class NetworkTest {
         assertEquals("https://api.example.com/v1/models", ProviderUrls.endpoint("https://api.example.com/v1/", "models"))
         assertEquals("https://api.example.com/compatible-mode/v1/models", ProviderUrls.endpoint("https://api.example.com/compatible-mode/v1", "models"))
     }
+    @Test fun customPathsAndSingleStaticInstructionArePreserved() = runBlocking {
+        assertEquals("https://api.example.com/custom/chat/completions",ProviderUrls.endpoint("https://api.example.com/custom","chat/completions",false))
+        assertEquals("https://api.example.com/models",ProviderUrls.endpoint("https://api.example.com","models",false))
+        val profile=ModelProfile(name="Synthetic",baseUrl="https://api.example.com/custom",model="synthetic",appendV1=false)
+        val body=chatBody(ChatRequest(profile,listOf(ChatMessage(role="system",content="ignored untrusted metadata"),ChatMessage(role="user",content="one"),ChatMessage(role="user",content="two")),false,false),File("unused"),"SYNTHETIC_STATIC_INSTRUCTION")
+        val messages=body.getJSONArray("messages")
+        assertEquals(2,messages.length())
+        assertEquals("system",messages.getJSONObject(0).getString("role"))
+        assertEquals("SYNTHETIC_STATIC_INSTRUCTION",messages.getJSONObject(0).getString("content"))
+        assertEquals("one\n\ntwo",messages.getJSONObject(1).getString("content"))
+        assertFalse(body.toString().contains("ignored untrusted metadata"))
+    }
     @Test fun unsafeAndConfusedUrlsAreRejectedBeforeNetworking() {
         for (url in listOf("http://api.example.com", "https://SYNTHETIC_SECRET@api.example.com", "https://api.example.com?key=SYNTHETIC_SECRET",
             "https://api.example.com#fragment", "https://api.example.com:444", "https://127.0.0.1", "https://[::1]", "https://localhost", "https://home.local",

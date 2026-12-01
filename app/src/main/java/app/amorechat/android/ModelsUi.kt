@@ -124,6 +124,7 @@ private fun ModelEditor(vm: AmoreViewModel, original: ModelProfile?, onClose: ()
     var key by remember { mutableStateOf("") }
     var showKey by remember { mutableStateOf(false) }
     var thinkingProtocol by remember { mutableStateOf(original?.thinkingProtocol ?: "auto") }
+    var appendV1 by remember { mutableStateOf(original?.appendV1 ?: true) }
     var thinking by remember { mutableStateOf(original?.thinking ?: true) }
     var search by remember { mutableStateOf(original?.search ?: false) }
     var output by remember { mutableStateOf((original?.maxOutput ?: 4096).toString()) }
@@ -163,6 +164,7 @@ private fun ModelEditor(vm: AmoreViewModel, original: ModelProfile?, onClose: ()
                 placeholder = { Text("https://api.example.com/v1") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 isError = base.isNotBlank() && !validUrl, modifier = Modifier.fillMaxWidth())
+            CapabilitySwitch("追加 /v1","关闭后保持基础地址原路径；不会重复添加 /v1。",appendV1) { appendV1=it }
             OutlinedTextField(key, { key = it; error = "" }, label = { Text("API Key") }, singleLine = true,
                 visualTransformation = if(showKey)androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = { IconButton(onClick={showKey=!showKey}) { Icon(if(showKey)Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,if(showKey)tr("隐藏密码") else tr("显示密码")) } },
@@ -175,7 +177,7 @@ private fun ModelEditor(vm: AmoreViewModel, original: ModelProfile?, onClose: ()
                 discovering = true; error = ""
                 scope.launch {
                     try {
-                        discovered = vm.discover(base.trim(), key.trim()).distinct()
+                        discovered = vm.discover(base.trim(), key.trim(),appendV1).distinct()
                         if (discovered.isEmpty()) error = tr("接口未返回可用模型；仍可手动填写模型 ID。")
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) { error = tr("发现失败，请检查 HTTPS 地址、密钥和网络；可手动填写模型 ID。") }
@@ -208,7 +210,7 @@ private fun ModelEditor(vm: AmoreViewModel, original: ModelProfile?, onClose: ()
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             Button(onClick = {
                 vm.saveModel(ModelProfile(id = id, name = name.trim(), baseUrl = base.trim().trimEnd('/'),
-                    model = model.trim(), server = false, thinking = thinking, search = search, maxOutput = output.toInt(),thinkingProtocol=thinkingProtocol), key.trim())
+                    model = model.trim(), server = false, thinking = thinking, search = search, maxOutput = output.toInt(),thinkingProtocol=thinkingProtocol,appendV1=appendV1), key.trim())
                 key = ""; onClose()
             }, enabled = valid && !discovering, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(tr("保存模型")) }
             MutedNote(tr("能力开关是接口声明，不会为不支持的模型虚构搜索或思考结果。模型响应由所选接口提供。"))

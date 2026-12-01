@@ -29,7 +29,7 @@ data class CompactionState(val summary: String, val coveredIds: List<String>, va
 data class ModelProfile(
     val id: String = newId(), val name: String, val baseUrl: String, val model: String,
     val server: Boolean = false, val thinking: Boolean = true, val search: Boolean = false,
-    val maxOutput: Int = 4096, val thinkingProtocol: String = "auto", val stableModel: String = "",
+    val maxOutput: Int = 4096, val thinkingProtocol: String = "auto", val stableModel: String = "", val appendV1:Boolean=true,
 )
 data class Account(
     val id: Long, val username: String, val balance: Long, val inviteCode: String,
@@ -94,6 +94,7 @@ interface AmoreApi {
     suspend fun publicConfig(): PublicConfig
     suspend fun help(): HelpPage
     suspend fun feedback(token: String, content: String, contact: String, requestId: String): String
+    suspend fun discover(baseUrl:String,apiKey:String,appendV1:Boolean):List<String> = discover(baseUrl,apiKey)
     suspend fun discover(baseUrl: String, apiKey: String): List<String>
 }
 interface ChatEngine {
