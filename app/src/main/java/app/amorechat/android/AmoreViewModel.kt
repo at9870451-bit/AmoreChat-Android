@@ -1,0 +1,368 @@
+package app.amorechat.android
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.Locale
+
+class AmoreViewModel(application: Application) : AndroidViewModel(application) {
+    private val repository: ArchiveRepository = LocalArchiveRepository(application)
+    private val secrets: SecretStore = AndroidSecretStore(application)
+    private val api: AmoreApi = HttpAmoreApi(application)
+    private val engine: ChatEngine = HttpChatEngine(application)
+    private val mutable = MutableStateFlow(AppState())
+    val state: StateFlow<AppState> = mutable.asStateFlow()
+    private val saves = Channel<Archive>(Channel.CONFLATED)
+    private val authMutex = Mutex()
+    private var auth: AuthSession? = null
+    private var accountGeneration = 0L
+    private var chatJob: Job? = null
+    private var liveGeneration = 0L
+    private var accountJob: Job? = null
+    private var archiveReady = false
+    private var lastForeground = 0L
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            for (initial in saves) {
+                delay(200)
+                var latest = initial
+                while (true) latest = saves.tryReceive().getOrNull() ?: break
+                try { repository.save(latest) }
+                catch (_: Exception) { withContext(Dispatchers.Main) { notice("本机保存失败，请先导出记录并检查存储空间。") } }
+            }
+        }
+        viewModelScope.launch {
+            try {
+                val archive = withContext(Dispatchers.IO) { repository.load() }
+                mutable.value = mutable.value.copy(sessions = archive.sessions, models = archive.models,
+                    preferences = archive.preferences, currentSessionId = archive.selectedSessionId, loading = false)
+                archiveReady = true
+                if (mutable.value.current == null) newSession()
+            } catch (e: Exception) {
+                mutable.update { it.copy(loading = false, notice = safe(e, "本机归档无法读取；原文件未覆盖，请先备份。")) }
+                return@launch // Never overwrite a corrupt original archive with an empty one.
+            }
+            try {
+                auth = withContext(Dispatchers.IO) { secrets.loadSession() }
+                auth?.let { a -> mutable.update { it.copy(account = a.account, accountStatus = if (a.renewalRequired || a.refreshPending) "需要重新登录；本机内容保留" else "本机账户快照，正在连接…") } }
+            } catch (_: Exception) { notice("无法读取安全登录状态，请解锁设备后重新登录。") }
+            launch { try { val config = api.publicConfig(); mutable.update { it.copy(config = config) } } catch (_: Exception) {} }
+            if (auth != null) refreshAccount()
+        }
+    }
+
+    private fun safe(error: Throwable, fallback: String): String = (error as? AppFailure)?.message ?: fallback
+    private fun notice(text: String) { mutable.update { it.copy(notice = text) } }
+    fun dismissNotice() { mutable.update { it.copy(notice = "") } }
+    private fun archive(): Archive = mutable.value.let { Archive(it.sessions,it.models,it.currentSessionId,it.preferences) }
+    private fun persist() { if (archiveReady) saves.trySend(archive()) }
+    private fun updateSession(id: String, change: (ChatSession) -> ChatSession) {
+        mutable.update { s -> s.copy(sessions = s.sessions.map { if (it.id == id) change(it) else it }) }; persist()
+    }
+    private fun message(session: String,id: String,change:(ChatMessage)->ChatMessage) = updateSession(session) { s ->
+        s.copy(messages=s.messages.map { if (it.id==id) change(it) else it },updatedAt=System.currentTimeMillis())
+    }
+    fun updateDraft(text: String) { mutable.value.current?.let { c -> updateSession(c.id) { it.copy(draft=text) } } }
+    fun newSession() {
+        if (mutable.value.generating) { notice("请先停止当前回复。") ; return }
+        val session=ChatSession()
+        mutable.update { it.copy(sessions=listOf(session)+it.sessions,currentSessionId=session.id,pendingAttachments=emptyList()) };persist()
+    }
+    fun selectSession(id: String) {
+        if (mutable.value.generating) { notice("请先停止当前回复。");return }
+        if (mutable.value.sessions.any { it.id==id }) { mutable.update { it.copy(currentSessionId=id,pendingAttachments=emptyList()) };persist() }
+    }
+    fun renameSession(id: String,title: String) { if(title.isNotBlank())updateSession(id) { it.copy(title=title.trim().take(120)) } }
+    fun pinSession(id: String) { updateSession(id) { it.copy(pinned=!it.pinned) } }
+    fun deleteSession(id: String) {
+        if(mutable.value.generating)return
+        mutable.update { it.copy(sessions=it.sessions.filterNot { s->s.id==id }) }
+        if(mutable.value.current==null) { mutable.value.sessions.firstOrNull()?.let { selectSession(it.id) } ?: newSession() };persist()
+    }
+    fun clearChats() {
+        if(mutable.value.generating)return
+        mutable.update { it.copy(sessions=emptyList(),currentSessionId="",pendingAttachments=emptyList()) };newSession();persist()
+    }
+    fun preferences(change:(Preferences)->Preferences) { mutable.update { it.copy(preferences=change(it.preferences)) };persist() }
+    fun selectModel(id:String) {
+        if(mutable.value.generating)return
+        val model=mutable.value.allModels.firstOrNull { it.id==id } ?: return
+        preferences { it.copy(selectedModelId=id,thinking=it.thinking&&model.thinking,search=it.search&&model.search) }
+    }
+    fun saveModel(profile:ModelProfile,key:String) {
+        if(mutable.value.generating)return
+        viewModelScope.launch {
+            try {
+                validateBase(profile.baseUrl)
+                if(profile.name.isBlank() || profile.model.isBlank())throw AppFailure("config","请填写配置名称和模型 ID。")
+                val old=mutable.value.models.firstOrNull { it.id==profile.id }
+                val previous=withContext(Dispatchers.IO) { secrets.modelKey(profile.id) }
+                if(key.isBlank()&&(old==null || old.baseUrl!=profile.baseUrl || previous.isNullOrBlank()))throw AppFailure("config","新模型或更换接口地址时必须重新填写 API Key。")
+                if(key.isNotBlank())withContext(Dispatchers.IO) { secrets.saveModelKey(profile.id,key.trim()) }
+                mutable.update { s -> s.copy(models=s.models.filterNot { it.id==profile.id }+profile.copy(server=false)) };selectModel(profile.id);persist()
+            }catch(e:Exception){notice(safe(e,"模型保存失败。"))}
+        }
+    }
+    fun deleteModel(id:String) {
+        if(mutable.value.generating)return
+        viewModelScope.launch { withContext(Dispatchers.IO) { secrets.saveModelKey(id,null) };mutable.update { it.copy(models=it.models.filterNot { m->m.id==id }) };if(mutable.value.preferences.selectedModelId==id)preferences { it.copy(selectedModelId="") };persist() }
+    }
+    suspend fun discover(base:String,key:String):List<String> = api.discover(base,key)
+    private fun validateBase(raw:String) {
+        val uri=java.net.URI(raw.trim())
+        if(uri.scheme!="https" || uri.host.isNullOrBlank() || uri.userInfo!=null || uri.query!=null || uri.fragment!=null || uri.rawPath.contains('%') || raw.contains('\\'))throw AppFailure("config","接口必须是无用户名、查询参数或片段的 HTTPS 地址。")
+    }
+
+    private suspend fun token():String = authMutex.withLock {
+        val saved=auth ?: throw AppFailure("unauthorized","请在设置中的账号管理登录。")
+        if(saved.renewalRequired || saved.refreshPending)throw AppFailure("session","登录续期未确认，请重新登录；这不表示账号停用。")
+        if(saved.expiresAt-System.currentTimeMillis()>45_000)return@withLock saved.token
+        val refresh=saved.refreshToken ?: throw AppFailure("session","登录已到期，请重新登录。")
+        val epoch=accountGeneration
+        auth=saved.copy(refreshPending=true)
+        withContext(Dispatchers.IO) { secrets.saveSession(auth) }
+        try {
+            val result=api.refresh(refresh)
+            if(epoch!=accountGeneration)throw CancellationException()
+            if(result.account.id!=saved.account.id)throw AppFailure("session","登录身份已改变，请重新登录。")
+            withContext(Dispatchers.IO) { secrets.saveSession(result) };auth=result
+            mutable.update { it.copy(account=result.account) };result.token
+        }catch(e:Exception) {
+            if(epoch==accountGeneration) {
+                auth=auth?.copy(renewalRequired=true)
+                withContext(Dispatchers.IO) { secrets.saveSession(auth) }
+                mutable.update { it.copy(accountStatus="需要重新登录；本机内容保留") }
+            }
+            throw e
+        }
+    }
+    private suspend fun <T> read(operation:suspend(String)->T):T {
+        val epoch=accountGeneration
+        val first=token()
+        try { val result=operation(first);if(epoch!=accountGeneration)throw CancellationException();return result }
+        catch(e:AppFailure) {
+            if(e.kind!="unauthorized" || epoch!=accountGeneration)throw e
+            authMutex.withLock {
+                if(auth?.token==first)auth=auth?.copy(expiresAt=0)
+            }
+            val result=operation(token());if(epoch!=accountGeneration)throw CancellationException();return result
+        }
+    }
+    fun login(username:String,password:String,inviteCode:String="",register:Boolean=false) {
+        if(mutable.value.accountBusy || mutable.value.generating)return
+        if(username.trim().length !in 3..64 || password.toByteArray().size !in 8..72 || (register&&!username.matches(Regex("[A-Za-z0-9_]{3,32}")))) { notice("用户名须为 3–32 位字母数字下划线（登录可使用既有用户名），密码须为 8–72 UTF-8 字节。");return }
+        if(register&&inviteCode.trim().length<6) { notice("请填写有效邀请码。");return }
+        val epoch=++accountGeneration
+        mutable.update { it.copy(accountBusy=true) }
+        viewModelScope.launch {
+            try {
+                val result=if(register)api.register(username.trim(),password,inviteCode.trim().uppercase(Locale.ROOT)) else api.login(username.trim(),password)
+                if(epoch!=accountGeneration)throw CancellationException()
+                withContext(Dispatchers.IO) { secrets.saveSession(result) };auth=result
+                mutable.update { it.copy(account=result.account,accountStatus="已连接",accountBusy=false) };refreshAccount()
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){if(epoch==accountGeneration)mutable.update { it.copy(accountBusy=false,notice=safe(e,"登录未完成，请检查网络。")) }}
+        }
+    }
+    fun refreshAccount() {
+        if(auth==null || accountJob?.isActive==true)return
+        val epoch=accountGeneration
+        accountJob=viewModelScope.launch {
+            mutable.update { it.copy(accountBusy=true) }
+            try {
+                val profile=read { api.me(it) }
+                if(epoch!=accountGeneration)return@launch
+                if(!profile.enabled)throw AppFailure("disabled","服务器确认账号已停用，请联系管理员；本机内容保留。")
+                auth=auth?.copy(account=profile)
+                withContext(Dispatchers.IO) { secrets.saveSession(auth) }
+                mutable.update { it.copy(account=profile,accountStatus="已连接",lastAccountSync=System.currentTimeMillis()) }
+                try {
+                    val models=read { api.serverModels(it) }
+                    if(epoch!=accountGeneration)return@launch
+                    mutable.update { it.copy(serverModels=models) }
+                    if(mutable.value.selectedModel==null && models.isNotEmpty())selectModel(models.first().id)
+                }catch(_:Exception){}
+                try { val page=read { api.ledger(it) };if(epoch==accountGeneration)mutable.update { it.copy(ledger=page.items) } }catch(_:Exception){}
+                try { val config=api.publicConfig();mutable.update { it.copy(config=config) } }catch(_:Exception){}
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){if(epoch==accountGeneration)mutable.update { it.copy(accountStatus=safe(e,"无法连接，当前显示上次同步资料。")) }}
+            finally {if(epoch==accountGeneration)mutable.update { it.copy(accountBusy=false) }}
+        }
+    }
+    fun foreground() {
+        if(!archiveReady || mutable.value.generating)return
+        if(System.currentTimeMillis()-lastForeground<15_000)return
+        lastForeground=System.currentTimeMillis();refreshAccount()
+    }
+    fun logout() {
+        if(mutable.value.generating) { notice("请先停止正在生成的回复再退出。");return }
+        val old=auth;accountGeneration++;accountJob?.cancel();auth=null
+        mutable.update { it.copy(account=null,serverModels=emptyList(),ledger=emptyList(),accountBusy=false,accountStatus="访客 · 聊天只保存在本机") }
+        if(mutable.value.preferences.selectedModelId.startsWith("server:"))preferences { it.copy(selectedModelId="") }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { secrets.saveSession(null);secrets.clearCdnCookies() }
+            if(old!=null)try { api.logout(old.token) } catch(_:Exception){}
+        }
+    }
+    fun loadHelp() { viewModelScope.launch { try { val h=api.help();mutable.update { it.copy(help=h) } }catch(e:Exception){notice(safe(e,"暂时无法读取帮助。"))} } }
+    fun submitFeedback(content:String,contact:String) {
+        if(content.isBlank())return
+        viewModelScope.launch {try { val receipt=api.feedback(token(),content.trim(),contact.trim(),newId());notice("反馈已提交：$receipt") }catch(e:Exception){notice(safe(e,"反馈提交未确认，请先核对结果，不要反复提交。"))} }
+    }
+
+    fun send() {
+        val s=mutable.value.current ?: return
+        val draft=s.draft.trim();val files=mutable.value.pendingAttachments
+        if(mutable.value.generating || (draft.isEmpty()&&files.isEmpty()))return
+        val model=mutable.value.selectedModel
+        if(model==null) { notice("请先在设置中添加模型，或登录并选择服务器模型。");return }
+        val user=ChatMessage(role="user",content=draft,attachments=files)
+        val history=s.messages+user
+        updateSession(s.id) { it.copy(messages=history,draft="",title=if(it.messages.isEmpty())draft.ifBlank { files.firstOrNull()?.name ?: "新对话" }.take(36) else it.title) }
+        mutable.update { it.copy(pendingAttachments=emptyList()) }
+        generate(s.id,history)
+    }
+    private fun generate(sessionId:String,history:List<ChatMessage>,resume:ChatMessage?=null) {
+        val model=mutable.value.selectedModel ?: run { notice("请先选择可用模型。");return }
+        if(mutable.value.generating)return
+        val outgoing=ChatPolicy.outgoing(history)
+        if(!ChatPolicy.validContext(outgoing)) { notice("当前完整上下文超出首版发送范围，请新建对话或手动整理。原文没有被裁剪或删除。");return }
+        val answer=resume?.copy(status="streaming",failure="") ?: ChatMessage(role="assistant",status="streaming")
+        if(resume==null)updateSession(sessionId) { it.copy(messages=history+answer) }
+        else message(sessionId,answer.id) { answer }
+        val ticket=++liveGeneration
+        val opts=mutable.value.preferences
+        val identity=auth?.account?.id
+        mutable.update { it.copy(generating=true) }
+        chatJob=viewModelScope.launch {
+            val content=StringBuilder(answer.content);val reasoning=StringBuilder(answer.reasoning)
+            var exposed=false;var completed=false;var lastPublish=0L;var sources=answer.sources
+            fun publish(force:Boolean=false) {
+                val now=System.currentTimeMillis()
+                if(ticket==liveGeneration && (force||now-lastPublish>=60)) {
+                    lastPublish=now
+                    message(sessionId,answer.id) { it.copy(content=content.toString(),reasoning=reasoning.toString(),sources=sources) }
+                }
+            }
+            try {
+                val requestHistory=if(resume==null)outgoing else outgoing+ChatMessage(role="user",content="请从上一条未完成回复的末尾继续，不要重复已有内容。")
+                val request=ChatRequest(model,requestHistory,opts.thinking&&model.thinking,opts.search&&model.search)
+                var credential=if(model.server)token() else withContext(Dispatchers.IO) { secrets.modelKey(model.id) }.orEmpty()
+                if(credential.isBlank())throw AppFailure("config","此模型没有已保存的 API Key，请在设置中填写。")
+                var retried=false
+                while(true) {
+                    try {
+                        engine.stream(request,credential) { event ->
+                            currentCoroutineContext().ensureActive()
+                            if(ticket!=liveGeneration)throw CancellationException()
+                            when(event) {
+                                is ChatEvent.Text -> { exposed=true;content.append(event.value);publish() }
+                                is ChatEvent.Reasoning -> { exposed=true;reasoning.append(event.value);publish() }
+                                is ChatEvent.Sources -> { exposed=true;sources=(sources+event.value).distinctBy { it.url }.take(64);publish() }
+                                is ChatEvent.Completed -> {
+                                    publish(true)
+                                    if(event.finish!="stop")throw AppFailure(event.finish,when(event.finish) {
+                                        "length"->"模型达到输出长度限制，可手动继续。"
+                                        "content_filter"->"上游模型过滤了回复；不代表账号停用。"
+                                        else->"模型回复尚未正常结束，已有内容已保留。"
+                                    })
+                                    completed=true
+                                }
+                            }
+                        }
+                        break
+                    }catch(e:AppFailure) {
+                        if(!ChatPolicy.mayRecover(model.server,e.kind,exposed,retried,identity==auth?.account?.id))throw e
+                        retried=true
+                        authMutex.withLock { if(auth?.token==credential)auth=auth?.copy(expiresAt=0) }
+                        credential=token()
+                    }
+                }
+                if(!completed)throw AppFailure("incomplete","连接在回复完成前结束，已有内容已保留，可手动继续。")
+                message(sessionId,answer.id) { it.copy(status="done",content=content.toString(),reasoning=reasoning.toString(),failure="",sources=sources) }
+            }catch(e:CancellationException) {
+                if(ticket==liveGeneration)message(sessionId,answer.id) { it.copy(status="failed",content=content.toString(),reasoning=reasoning.toString(),failure="已停止；已有内容保存在本机。",sources=sources) }
+            }catch(e:Exception) {
+                if(ticket==liveGeneration)message(sessionId,answer.id) { it.copy(status="failed",content=content.toString(),reasoning=reasoning.toString(),failure=safe(e,"网络请求未完成，已有内容已保留。"),sources=sources) }
+            }finally {
+                if(ticket==liveGeneration) {
+                    mutable.update { it.copy(generating=false) };persist()
+                    if(model.server)refreshAccount()
+                }
+            }
+        }
+    }
+    fun stop() { engine.cancel();chatJob?.cancel() }
+    fun regenerate(messageId:String) {
+        val s=mutable.value.current ?: return
+        if(mutable.value.generating)return
+        val index=s.messages.indexOfFirst { it.id==messageId&&it.role=="assistant" }
+        if(index<0)return
+        val history=s.messages.take(index)
+        updateSession(s.id) { it.copy(messages=history) };generate(s.id,history)
+    }
+    fun continueReply(messageId:String) {
+        val s=mutable.value.current ?: return
+        val last=s.messages.lastOrNull() ?: return
+        if(last.id!=messageId||last.role!="assistant"||last.status!="failed"||mutable.value.generating)return
+        if(last.content.isBlank())regenerate(messageId) else generate(s.id,s.messages,last)
+    }
+    fun reexecute(messageId:String) {
+        val s=mutable.value.current ?: return
+        if(mutable.value.generating)return
+        val branch=ChatPolicy.branch(s,messageId) ?: return
+        mutable.update { it.copy(sessions=listOf(branch)+it.sessions,currentSessionId=branch.id) };persist();generate(branch.id,branch.messages)
+    }
+    fun deleteFrom(messageId:String) {
+        if(mutable.value.generating)return
+        val s=mutable.value.current ?: return
+        val index=s.messages.indexOfFirst { it.id==messageId };if(index>=0)updateSession(s.id) { it.copy(messages=it.messages.take(index)) }
+    }
+
+    fun addAttachment(uri:Uri) {
+        if(mutable.value.pendingAttachments.size>=8) { notice("每次最多选择 8 个附件。");return }
+        viewModelScope.launch { try { val file=repository.attachment(uri);mutable.update { it.copy(pendingAttachments=it.pendingAttachments+file) } }catch(e:Exception){notice(safe(e,"附件无法读取，请使用图片或 UTF-8 文本。"))} }
+    }
+    fun removeAttachment(id:String) { mutable.update { it.copy(pendingAttachments=it.pendingAttachments.filterNot { a->a.id==id }) } }
+    fun setAvatar(uri:Uri) { viewModelScope.launch { try { val path=repository.avatar(uri);preferences { it.copy(avatarPath=path) } }catch(e:Exception){notice(safe(e,"无法设置头像。"))} } }
+    fun prepareImport(uri:Uri) {
+        viewModelScope.launch {
+            try {
+                val bytes=withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                        val out=java.io.ByteArrayOutputStream();val buffer=ByteArray(8192)
+                        while(true){val n=input.read(buffer);if(n<0)break;if(out.size()+n>64*1024*1024)throw AppFailure("size","导入文件超过 64 MiB。");out.write(buffer,0,n)}
+                        out.toByteArray()
+                    } ?: throw AppFailure("file","无法打开导入文件。")
+                }
+                val preview=repository.prepareImport(bytes,uri.lastPathSegment.orEmpty(),mutable.value.sessions)
+                mutable.update { it.copy(importPreview=preview) }
+            }catch(e:Exception){notice(safe(e,"导入格式无法识别，原有聊天没有改变。"))}
+        }
+    }
+    fun commitImport() {
+        if(mutable.value.generating)return
+        val preview=mutable.value.importPreview ?: return
+        val known=mutable.value.sessions.map { it.id }.toSet()
+        val added=preview.sessions.filterNot { it.id in known }
+        mutable.update { it.copy(sessions=added+it.sessions,importPreview=null) };persist()
+        notice("已导入 ${added.size} 个会话；重复记录未重复添加。")
+    }
+    fun dismissImport() { mutable.update { it.copy(importPreview=null) } }
+    fun exportTo(uri:Uri) {
+        val snapshot=archive()
+        viewModelScope.launch {try {
+            val bytes=repository.export(snapshot)
+            withContext(Dispatchers.IO) { getApplication<Application>().contentResolver.openOutputStream(uri,"wt")?.use { it.write(bytes) } ?: throw AppFailure("file","无法写入导出位置。") }
+            notice("已导出本机聊天文字。不会导出登录凭据或 API Key；附件原文件不包含在导出中。")
+        }catch(e:Exception){notice(safe(e,"导出失败，请检查文件位置。"))} }
+    }
+    override fun onCleared() { engine.cancel();saves.close();super.onCleared() }
+}

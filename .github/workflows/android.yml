@@ -1,0 +1,58 @@
+name: Android APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Restore private signing identity
+        env:
+          SIGNING_STORE_BASE64: ${{ secrets.SIGNING_STORE_BASE64 }}
+        run: |
+          umask 077
+          printf '%s' "$SIGNING_STORE_BASE64" | base64 -d > "$RUNNER_TEMP/amorechat-release.p12"
+          test -s "$RUNNER_TEMP/amorechat-release.p12"
+      - name: Unit tests, lint and installable release
+        env:
+          SIGNING_STORE_PATH: ${{ runner.temp }}/amorechat-release.p12
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+        run: ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease
+      - name: Verify APK signature and manifest
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > signature.txt
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > manifest-summary.txt
+          sha256sum "$APK" > SHA256SUMS
+          git rev-parse HEAD > SOURCE-COMMIT.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: AmoreChat-Android
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/reports/tests/
+            app/build/test-results/
+            app/build/reports/lint-results-release.*
+            signature.txt
+            manifest-summary.txt
+            SHA256SUMS
+            SOURCE-COMMIT.txt
+          retention-days: 14
+      - name: Remove signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/amorechat-release.p12"

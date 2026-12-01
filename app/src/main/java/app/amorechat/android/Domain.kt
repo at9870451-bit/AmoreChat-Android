@@ -1,0 +1,109 @@
+package app.amorechat.android
+
+import java.util.UUID
+
+const val BACKEND_ORIGIN = "https://www.daykai.asia"
+const val APP_VERSION = "0.1.0"
+fun newId(): String = UUID.randomUUID().toString()
+
+data class Attachment(
+    val id: String = newId(), val name: String, val mime: String,
+    val localPath: String = "", val text: String = "", val missing: Boolean = false,
+)
+data class ChatMessage(
+    val id: String = newId(), val role: String, val content: String = "",
+    val reasoning: String = "", val createdAt: Long = System.currentTimeMillis(),
+    val status: String = "done", val failure: String = "",
+    val attachments: List<Attachment> = emptyList(), val sources: List<WebSource> = emptyList(),
+)
+data class WebSource(val title: String, val url: String)
+data class ChatSession(
+    val id: String = newId(), val title: String = "新对话",
+    val messages: List<ChatMessage> = emptyList(), val updatedAt: Long = System.currentTimeMillis(),
+    val draft: String = "", val pinned: Boolean = false,
+)
+data class ModelProfile(
+    val id: String = newId(), val name: String, val baseUrl: String, val model: String,
+    val server: Boolean = false, val thinking: Boolean = true, val search: Boolean = false,
+    val maxOutput: Int = 4096,
+)
+data class Account(
+    val id: Long, val username: String, val balance: Long, val inviteCode: String,
+    val inviteCount: Int, val enabled: Boolean = true,
+)
+data class AuthSession(
+    val token: String, val refreshToken: String?, val expiresAt: Long, val account: Account,
+    val renewalRequired: Boolean = false, val refreshPending: Boolean = false,
+)
+data class LedgerEntry(val id: Long, val delta: Long, val balanceAfter: Long, val reason: String, val createdAt: String)
+data class LedgerPage(val balance: Long, val items: List<LedgerEntry>)
+data class PublicConfig(val signupBonus: Long = 0, val inviteBonus: Long = 0)
+data class HelpPage(val title: String = "帮助与反馈", val body: String = "", val images: List<String> = emptyList(), val qqGroup: String = "", val qqLink: String = "")
+data class Preferences(
+    val appearance: String = "system", val fontScale: Float = 1f,
+    val foldReasoning: Boolean = true, val thinking: Boolean = false,
+    val search: Boolean = false, val selectedModelId: String = "",
+    val avatarPath: String = "",
+)
+data class Archive(
+    val sessions: List<ChatSession> = emptyList(), val models: List<ModelProfile> = emptyList(),
+    val selectedSessionId: String = "", val preferences: Preferences = Preferences(),
+)
+data class ImportPreview(val sessions: List<ChatSession>, val duplicates: Int = 0, val warnings: List<String> = emptyList())
+data class AppState(
+    val sessions: List<ChatSession> = emptyList(), val currentSessionId: String = "",
+    val models: List<ModelProfile> = emptyList(), val serverModels: List<ModelProfile> = emptyList(),
+    val preferences: Preferences = Preferences(), val account: Account? = null,
+    val accountStatus: String = "访客 · 聊天只保存在本机", val ledger: List<LedgerEntry> = emptyList(),
+    val config: PublicConfig = PublicConfig(), val help: HelpPage = HelpPage(),
+    val generating: Boolean = false, val loading: Boolean = true, val accountBusy: Boolean = false,
+    val notice: String = "", val importPreview: ImportPreview? = null,
+    val pendingAttachments: List<Attachment> = emptyList(), val lastAccountSync: Long = 0L,
+) {
+    val current: ChatSession? get() = sessions.firstOrNull { it.id == currentSessionId }
+    val allModels: List<ModelProfile> get() = serverModels + models
+    val selectedModel: ModelProfile? get() = allModels.firstOrNull { it.id == preferences.selectedModelId }
+}
+
+sealed interface ChatEvent {
+    data class Text(val value: String) : ChatEvent
+    data class Reasoning(val value: String) : ChatEvent
+    data class Sources(val value: List<WebSource>) : ChatEvent
+    data class Completed(val finish: String, val balance: Long? = null) : ChatEvent
+}
+data class ChatRequest(val model: ModelProfile, val messages: List<ChatMessage>, val thinking: Boolean, val search: Boolean)
+class AppFailure(val kind: String, override val message: String) : Exception(message)
+
+// No response bodies, passwords, tokens or chat contents belong in exception messages/logs.
+interface AmoreApi {
+    suspend fun login(username: String, password: String): AuthSession
+    suspend fun register(username: String, password: String, inviteCode: String): AuthSession
+    suspend fun me(token: String): Account
+    suspend fun refresh(refreshToken: String): AuthSession
+    suspend fun logout(token: String)
+    suspend fun serverModels(token: String): List<ModelProfile>
+    suspend fun ledger(token: String): LedgerPage
+    suspend fun publicConfig(): PublicConfig
+    suspend fun help(): HelpPage
+    suspend fun feedback(token: String, content: String, contact: String, requestId: String): String
+    suspend fun discover(baseUrl: String, apiKey: String): List<String>
+}
+interface ChatEngine {
+    suspend fun stream(request: ChatRequest, credential: String, onEvent: suspend (ChatEvent) -> Unit)
+    fun cancel()
+}
+interface SecretStore {
+    fun loadSession(): AuthSession?
+    fun saveSession(value: AuthSession?)
+    fun modelKey(id: String): String?
+    fun saveModelKey(id: String, key: String?)
+    fun clearCdnCookies()
+}
+interface ArchiveRepository {
+    suspend fun load(): Archive
+    suspend fun save(archive: Archive)
+    suspend fun prepareImport(bytes: ByteArray, name: String, existing: List<ChatSession>): ImportPreview
+    suspend fun export(archive: Archive): ByteArray
+    suspend fun attachment(uri: android.net.Uri): Attachment
+    suspend fun avatar(uri: android.net.Uri): String
+}

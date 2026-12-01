@@ -1,0 +1,362 @@
+package app.amorechat.android
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.system.Os
+import android.util.AtomicFile
+import android.webkit.CookieManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.roundToInt
+
+private const val SECRET_LIMIT = 1024 * 1024
+private const val ATTACHMENT_LIMIT = 8 * 1024 * 1024
+private const val TEXT_LIMIT = 1024 * 1024
+private val diskLock = Any() // One process-wide lock also serializes separately constructed repositories.
+private val blockedArchives = HashSet<String>()
+
+private inline fun <T> storageBoundary(kind: String, block: () -> T): T = try { block() }
+    catch (e: CancellationException) { throw e }
+    catch (e: AppFailure) { throw e }
+    catch (_: Exception) { throw AppFailure(kind, when (kind) {
+        "secret_unavailable" -> "本机加密凭据不可用；未删除原文件，请重新连接账号或重新配置密钥。"
+        "attachment_invalid" -> "附件无法安全读取或超过限制；未上传任何内容。"
+        else -> "本机存储不可用，原文件未主动删除；请释放空间后重试。"
+    }) }
+
+private fun privateDirectory(file: File): File {
+    if (!file.isDirectory && !file.mkdirs()) throw java.io.IOException()
+    Os.chmod(file.path, 448) // 0700; noBackupFilesDir is already application-private.
+    return file
+}
+
+private fun readBounded(input: InputStream, limit: Int): ByteArray {
+    val output = ByteArrayOutputStream(minOf(limit, 64 * 1024))
+    val buffer = ByteArray(16 * 1024)
+    var total = 0
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) break
+        if (count == 0) throw java.io.IOException()
+        if (count > limit - total) throw AppFailure("file_limit", "文件超过本机安全大小限制；未导入。")
+        total += count
+        output.write(buffer, 0, count)
+    }
+    return output.toByteArray()
+}
+
+private fun readAtomic(file: File, limit: Int): ByteArray? {
+    if (!file.exists() && !File(file.path + ".bak").exists()) return null
+    return AtomicFile(file).openRead().use { readBounded(it, limit) }
+}
+
+private fun writeAtomic(file: File, bytes: ByteArray) {
+    privateDirectory(file.parentFile!!)
+    val atomic = AtomicFile(file)
+    val output = atomic.startWrite()
+    try {
+        Os.fchmod(output.fd, 384) // 0600, including the temporary file before writing any bytes.
+        output.write(bytes)
+        output.fd.sync()
+        atomic.finishWrite(output)
+        Os.chmod(file.path, 384)
+    } catch (e: Exception) {
+        atomic.failWrite(output)
+        throw e
+    }
+}
+
+/** Synchronous contract; work is dispatched to IO, never SharedPreferences or backup storage. */
+class AndroidSecretStore(context: Context) : SecretStore {
+    private val context = context.applicationContext
+    private fun <T> io(block: () -> T): T = runBlocking(Dispatchers.IO) {
+        synchronized(diskLock) { storageBoundary("secret_unavailable", block) }
+    }
+    private fun file() = File(privateDirectory(File(context.noBackupFilesDir, "amore-secrets")), "credentials.aesgcm")
+    private fun key(create: Boolean): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        if (!create) throw java.security.KeyStoreException()
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+            init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256).setRandomizedEncryptionRequired(true).build())
+        }.generateKey()
+    }
+    private fun read(): JSONObject {
+        val envelope = readAtomic(file(), SECRET_LIMIT + 32) ?: return JSONObject().put("version", 1).put("keys", JSONObject())
+        if (envelope.size < 32 || !envelope.copyOfRange(0, 4).contentEquals(MAGIC)) throw java.security.GeneralSecurityException()
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, envelope.copyOfRange(4, 16)))
+        cipher.updateAAD(aad())
+        val plain = cipher.doFinal(envelope, 16, envelope.size - 16)
+        try {
+            val root = Wire.obj(Wire.parse(plain, SECRET_LIMIT))
+            if (Wire.long(root, "version", 0) != 1L) throw java.security.GeneralSecurityException()
+            return root
+        } finally { plain.fill(0) }
+    }
+    private fun write(root: JSONObject) {
+        val plain = root.toString().toByteArray(Charsets.UTF_8)
+        try {
+            if (plain.size > SECRET_LIMIT) throw java.security.GeneralSecurityException()
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key(true)) // Provider chooses a fresh unpredictable 96-bit IV.
+            val iv = cipher.iv
+            if (iv.size != 12) throw java.security.GeneralSecurityException()
+            cipher.updateAAD(aad())
+            writeAtomic(file(), MAGIC + iv + cipher.doFinal(plain))
+        } finally { plain.fill(0) }
+    }
+    private fun aad() = (context.packageName + ":amore-credentials:v1").toByteArray(Charsets.UTF_8)
+    override fun loadSession(): AuthSession? = io {
+        val root = read()
+        if (!root.has("auth") || root.isNull("auth")) null else SecretCodec.decode(Wire.obj(root.get("auth")))
+    }
+    override fun saveSession(value: AuthSession?) = io {
+        val root = read()
+        if (value == null) root.remove("auth") else root.put("auth", SecretCodec.encode(value))
+        write(root)
+    }
+    override fun modelKey(id: String): String? = io {
+        validateID(id)
+        val keys = Wire.objectOrEmpty(read(), "keys")
+        if (keys.has(id)) Wire.string(keys, id) else null
+    }
+    override fun saveModelKey(id: String, key: String?) = io {
+        validateID(id)
+        if (key != null && key.length > 65536) throw java.security.GeneralSecurityException()
+        val root = read()
+        val keys = Wire.objectOrEmpty(root, "keys")
+        if (key.isNullOrEmpty()) keys.remove(id) else keys.put(id, key)
+        if (keys.length() > 4096) throw java.security.GeneralSecurityException()
+        root.put("keys", keys)
+        write(root)
+    }
+    /** Clear the app's WebView cookie jar, not an HTTP request; no cookie values are read. */
+    override fun clearCdnCookies() {
+        fun clear() = storageBoundary("secret_unavailable") { CookieManager.getInstance().apply { removeAllCookies(null); flush() }; Unit }
+        if (Looper.myLooper() == Looper.getMainLooper()) clear()
+        else runBlocking(Dispatchers.Main) { clear() }
+    }
+    private fun validateID(id: String) { if (id.isBlank() || id.length > 512 || id.any { it.code < 32 }) throw java.security.GeneralSecurityException() }
+    private companion object {
+        const val ALIAS = "app.amorechat.android.credentials.v1"
+        val MAGIC = byteArrayOf(0x41, 0x43, 0x53, 1)
+    }
+}
+
+/** Account caches belong only inside the encrypted envelope; there is deliberately no password field. */
+internal object SecretCodec {
+    fun encode(s: AuthSession): JSONObject {
+        if (s.token.isEmpty() || s.token.length > 65536 || (s.refreshToken?.length ?: 0) > 65536) Wire.fail("secret_unavailable")
+        val a = s.account
+        return JSONObject().put("token", s.token).put("refreshToken", s.refreshToken ?: JSONObject.NULL)
+            .put("expiresAt", s.expiresAt).put("renewalRequired", s.renewalRequired).put("refreshPending", s.refreshPending)
+            .put("account", JSONObject().put("id", a.id).put("username", a.username).put("balance", a.balance)
+                .put("inviteCode", a.inviteCode).put("inviteCount", a.inviteCount).put("enabled", a.enabled))
+    }
+    fun decode(o: JSONObject): AuthSession {
+        val a = Wire.obj(o.get("account"))
+        val count = Wire.long(a, "inviteCount", 0)
+        if (count !in 0..Int.MAX_VALUE.toLong()) Wire.fail("secret_unavailable")
+        val value = AuthSession(Wire.string(o, "token"), if (o.isNull("refreshToken")) null else Wire.string(o, "refreshToken"),
+            Wire.long(o, "expiresAt", 0), Account(Wire.long(a, "id", 0), Wire.string(a, "username"), Wire.long(a, "balance", 0),
+                Wire.string(a, "inviteCode"), count.toInt(), Wire.bool(a, "enabled", true)),
+            Wire.bool(o, "renewalRequired", false), Wire.bool(o, "refreshPending", false))
+        encode(value)
+        return value
+    }
+}
+
+/** Local-only. prepareImport is a preview: the caller must explicitly merge and save after consent. */
+class LocalArchiveRepository(context: Context) : ArchiveRepository {
+    private val context = context.applicationContext
+    private fun root() = privateDirectory(File(context.noBackupFilesDir, "amore-local"))
+    private fun archiveFile() = File(root(), "archive.json")
+    private fun media() = privateDirectory(File(root(), "media"))
+
+    override suspend fun load(): Archive = withContext(Dispatchers.IO) {
+        synchronized(diskLock) {
+            storageBoundary("archive_io") {
+                val file = archiveFile()
+                try {
+                    val bytes = readAtomic(file, ArchiveCodec.MAX_BYTES)
+                    val archive = if (bytes == null) Archive() else ArchiveCodec.decode(bytes)
+                    blockedArchives.remove(file.path)
+                    owned(archive)
+                } catch (e: Exception) {
+                    blockedArchives.add(file.path) // Never replace unreadable history with an empty snapshot.
+                    if (e is CancellationException) throw e
+                    throw AppFailure("archive_recovery_required", "本机归档无法读取；原文件已保留且已阻止覆盖，请重试或从备份恢复。")
+                }
+            }
+        }
+    }
+    override suspend fun save(archive: Archive): Unit = withContext(Dispatchers.IO) {
+        synchronized(diskLock) {
+            storageBoundary("archive_io") {
+                val file = archiveFile()
+                if (file.path in blockedArchives) throw AppFailure("archive_recovery_required", "归档仍需恢复，已阻止覆盖原文件。")
+                // Even callers that have not loaded first cannot overwrite a damaged archive.
+                try { readAtomic(file, ArchiveCodec.MAX_BYTES)?.let { ArchiveCodec.decode(it) } }
+                catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    blockedArchives.add(file.path)
+                    throw AppFailure("archive_recovery_required", "原归档无法读取，已阻止覆盖；请先恢复。")
+                }
+                writeAtomic(file, ArchiveCodec.encode(owned(archive)))
+            }
+        }
+    }
+    override suspend fun prepareImport(bytes: ByteArray, name: String, existing: List<ChatSession>): ImportPreview =
+        withContext(Dispatchers.IO) { ImportCodec.prepare(bytes, name, existing) }
+    override suspend fun export(archive: Archive): ByteArray = withContext(Dispatchers.IO) {
+        ArchiveCodec.encode(archive, portable = true)
+    }
+
+    /** No imported absolute/file/content/network URI is ever treated as an owned media file. */
+    private fun owned(archive: Archive): Archive {
+        val directory = media().canonicalFile
+        fun path(raw: String): String {
+            if (raw.isEmpty()) return ""
+            val f = File(raw)
+            return if (f.name.matches(Regex("[0-9a-fA-F-]{36}\\.(jpg|pdf|txt)")) &&
+                f.canonicalFile.parentFile == directory && f.isFile) f.canonicalPath else ""
+        }
+        return archive.copy(sessions = archive.sessions.map { s ->
+            s.copy(messages = s.messages.map { m -> m.copy(attachments = m.attachments.map { a ->
+                val own = path(a.localPath)
+                a.copy(localPath = own, missing = a.missing || own.isEmpty())
+            }) })
+        }, preferences = archive.preferences.copy(avatarPath = path(archive.preferences.avatarPath)))
+    }
+
+    override suspend fun attachment(uri: Uri): Attachment = withContext(Dispatchers.IO) {
+        synchronized(diskLock) {
+            storageBoundary("attachment_invalid") {
+                val (name, declared, bytes) = picked(uri)
+                val id = newId()
+                when {
+                    imageSignature(bytes) -> {
+                        if (declared.isNotEmpty() && !declared.startsWith("image/") && declared != "application/octet-stream") invalidAttachment()
+                        val jpeg = jpeg(bytes, 1600)
+                        val target = File(media(), "$id.jpg")
+                        writeAtomic(target, jpeg)
+                        Attachment(id, name.substringBeforeLast('.', name) + ".jpg", "image/jpeg", target.path)
+                    }
+                    bytes.size >= 5 && bytes.copyOfRange(0, 5).contentEquals(byteArrayOf(37, 80, 68, 70, 45)) -> {
+                        if (declared !in setOf("", "application/pdf", "application/octet-stream")) invalidAttachment()
+                        val target = File(media(), "$id.pdf")
+                        writeAtomic(target, bytes)
+                        Attachment(id, name, "application/pdf", target.path,
+                            "[PDF 已仅存本机；此版本未集成 PDF 文本提取，不能将此提示视为文档内容。]", missing = true)
+                    }
+                    else -> {
+                        val ext = name.substringAfterLast('.', "").lowercase()
+                        if (ext in setOf("html", "htm", "svg", "js", "exe", "apk", "zip") ||
+                            declared !in setOf("", "text/plain", "text/markdown", "text/csv", "application/json", "application/octet-stream") ||
+                            (declared in setOf("", "application/octet-stream") && ext !in setOf("txt", "md", "csv", "json", "log"))) invalidAttachment()
+                        if (bytes.size > TEXT_LIMIT) throw AppFailure("attachment_limit", "纯文本附件不能超过 1 MiB。")
+                        val text = Wire.utf8(bytes).removePrefix("\uFEFF")
+                        if (text.any { it.code < 32 && it !in "\r\n\t" }) invalidAttachment()
+                        val target = File(media(), "$id.txt")
+                        writeAtomic(target, text.toByteArray(Charsets.UTF_8))
+                        Attachment(id, name, "text/plain", target.path, text)
+                    }
+                }
+            }
+        }
+    }
+    override suspend fun avatar(uri: Uri): String = withContext(Dispatchers.IO) {
+        synchronized(diskLock) {
+            storageBoundary("attachment_invalid") {
+                val (_, declared, bytes) = picked(uri)
+                if (!imageSignature(bytes) || (declared.isNotEmpty() && !declared.startsWith("image/") && declared != "application/octet-stream")) invalidAttachment()
+                val target = File(media(), "${newId()}.jpg")
+                writeAtomic(target, jpeg(bytes, 256))
+                target.path
+            }
+        }
+    }
+
+    private data class Picked(val name: String, val mime: String, val bytes: ByteArray)
+    private fun picked(uri: Uri): Picked {
+        // content:// only: callers must provide a URI from an explicit SAF/photo-picker selection.
+        // ContentResolver has no way to prove the selection gesture; the UI owns that consent.
+        if (uri.scheme != "content" || uri.authority.isNullOrBlank()) invalidAttachment()
+        val resolver = context.contentResolver
+        var name = "附件"
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val size = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (size >= 0 && !cursor.isNull(size) && cursor.getLong(size) > ATTACHMENT_LIMIT) invalidAttachment()
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0 && !cursor.isNull(index)) name = cursor.getString(index)
+            }
+        }
+        name = name.filter { it.code >= 32 && it != '/' && it != '\\' }.take(240).ifBlank { "附件" }
+        val mime = resolver.getType(uri)?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        val bytes = resolver.openInputStream(uri)?.use { readBounded(it, ATTACHMENT_LIMIT) } ?: invalidAttachment()
+        if (bytes.isEmpty()) invalidAttachment()
+        return Picked(name, mime, bytes)
+    }
+
+    private fun invalidAttachment(): Nothing = throw AppFailure("attachment_invalid", "仅支持安全的图片、UTF-8 纯文本和本机 PDF；未上传任何内容。")
+}
+
+private fun imageSignature(b: ByteArray): Boolean {
+    fun starts(vararg bytes: Int) = b.size >= bytes.size && bytes.indices.all { (b[it].toInt() and 255) == bytes[it] }
+    return starts(0xff, 0xd8, 0xff) || starts(137, 80, 78, 71, 13, 10, 26, 10) ||
+        starts(71, 73, 70, 56, 55, 97) || starts(71, 73, 70, 56, 57, 97) ||
+        (b.size >= 12 && starts(82, 73, 70, 70) && b.copyOfRange(8, 12).contentEquals(byteArrayOf(87, 69, 66, 80)))
+}
+
+private fun jpeg(bytes: ByteArray, maxEdge: Int): ByteArray {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    val width = options.outWidth
+    val height = options.outHeight
+    if (width <= 0 || height <= 0 || width > 32768 || height > 32768 || width.toLong() * height > 80_000_000) {
+        throw AppFailure("attachment_invalid", "图片尺寸无效或超过安全解码上限。")
+    }
+    var sample = 1
+    while (maxOf(width, height) / sample > maxEdge * 2) sample *= 2
+    options.inJustDecodeBounds = false
+    options.inSampleSize = sample
+    options.inPreferredConfig = Bitmap.Config.ARGB_8888
+    val original = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        ?: throw AppFailure("attachment_invalid", "图片无法解码。")
+    var scaled: Bitmap? = null
+    try {
+        val ratio = minOf(1.0, maxEdge.toDouble() / maxOf(original.width, original.height))
+        scaled = if (ratio < 1.0) Bitmap.createScaledBitmap(original,
+            maxOf(1, (original.width * ratio).roundToInt()), maxOf(1, (original.height * ratio).roundToInt()), true) else original
+        val output = ByteArrayOutputStream()
+        if (!scaled.compress(Bitmap.CompressFormat.JPEG, 88, output)) throw java.io.IOException()
+        return output.toByteArray().also {
+            if (it.size > ATTACHMENT_LIMIT) throw AppFailure("attachment_limit", "转换后的图片超过 8 MiB。")
+        }
+    } finally {
+        if (scaled !== original) scaled?.recycle()
+        original.recycle()
+    }
+}
