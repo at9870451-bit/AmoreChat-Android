@@ -93,7 +93,7 @@ internal fun MarkdownUi(content: String, modifier: Modifier = Modifier) {
         view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSize)
         val next = rendered ?: content
         if (view.tag !== next) {
-            if (rendered == null) view.text = content else renderer.setParsedMarkdown(view, next)
+            if (next is android.text.Spanned) renderer.setParsedMarkdown(view, next) else view.text = next
             view.tag = next
         }
     })

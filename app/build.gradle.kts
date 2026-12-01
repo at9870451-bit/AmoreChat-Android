@@ -20,6 +20,7 @@ android {
     lint { abortOnError = true; checkReleaseBuilds = true }
     testOptions { unitTests.isReturnDefaultValues = true }
 }
+configurations.configureEach { exclude(group = "org.jetbrains", module = "annotations-java5") }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.04.01"))
     implementation("androidx.activity:activity-compose:1.10.1")

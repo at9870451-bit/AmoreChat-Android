@@ -27,6 +27,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
@@ -52,35 +62,51 @@ fun AmoreApp(vm: AmoreViewModel) {
     var settings by rememberSaveable { mutableStateOf(false) }
     var models by rememberSaveable { mutableStateOf(false) }
     var picker by remember { mutableStateOf(false) }
-    val drawer = rememberDrawerState(DrawerValue.Closed)
+    var drawerOpen by rememberSaveable { mutableStateOf(false) }
+    val keyboard=LocalSoftwareKeyboardController.current
+    val focus=LocalFocusManager.current
+    val density=LocalDensity.current
     val scope = rememberCoroutineScope()
     val width = minOf(340.dp, LocalConfiguration.current.screenWidthDp.dp * 0.783f)
-    BackHandler(enabled = models || (!settings && drawer.isOpen)) {
-        if (models) models = false else scope.launch { drawer.close() }
+    BackHandler(enabled = models || (!settings && drawerOpen)) {
+        if (models) models = false else drawerOpen=false
     }
+    LaunchedEffect(drawerOpen,settings,models) { if(drawerOpen||settings||models) { keyboard?.hide();focus.clearFocus() } }
     AmoreTheme(state.preferences) {
+      AppLanguage(state.preferences.language) {
+       val speech=rememberSpeechController(state.preferences,state.currentSessionId)
+       LaunchedEffect(drawerOpen,settings,models) { if(drawerOpen||settings||models)speech.stop() }
+       CompositionLocalProvider(LocalSpeechController provides speech) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 when {
                     models -> ModelsUi(vm, state) { models = false }
                     settings -> SettingsUi(vm, state, onClose = { settings = false })
-                    else -> ModalNavigationDrawer(
-                        drawerState = drawer,
-                        drawerContent = {
-                            ModalDrawerSheet(modifier = Modifier.width(width),
-                                drawerContainerColor = MaterialTheme.colorScheme.background,
-                                windowInsets = WindowInsets(0, 0, 0, 0)) {
-                                HistoryDrawer(vm, state,
-                                    onSelect = { scope.launch { drawer.close() } },
-                                    onSettings = { settings = true; scope.launch { drawer.close() } })
+                    else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val full=maxWidth
+                        val offset by animateDpAsState(if(drawerOpen)width else 0.dp,tween(270),label="drawer")
+                        Box(Modifier.width(width).fillMaxHeight()) {
+                            HistoryDrawer(vm,state,onSelect={drawerOpen=false},onSettings={settings=true;drawerOpen=false})
+                        }
+                        var drag by remember { mutableFloatStateOf(0f) }
+                        var allowed by remember { mutableStateOf(false) }
+                        Surface(color=MaterialTheme.colorScheme.background,
+                            shape=RoundedCornerShape(if(drawerOpen)38.dp else 0.dp),
+                            modifier=Modifier.offset(x=offset).requiredWidth(full).fillMaxHeight()
+                                .padding(vertical=if(drawerOpen)20.dp else 0.dp)
+                                .pointerInput(drawerOpen) {
+                                    detectHorizontalDragGestures(
+                                        onDragStart={ allowed=drawerOpen||it.x<with(density){32.dp.toPx()};drag=0f },
+                                        onDragEnd={if(allowed) { if(drag>with(density){80.dp.toPx()})drawerOpen=true; if(drag< -with(density){72.dp.toPx()})drawerOpen=false }},
+                                        onHorizontalDrag={change,amount->if(allowed){drag+=amount;change.consume()}})
+                                }) {
+                            Column(Modifier.fillMaxSize()) {
+                                ChatHeader(state,onHistory={drawerOpen=true},onModel={picker=true},onNew=vm::newSession,
+                                    onMute={vm.preferences { it.copy(muted=!it.muted) }})
+                                Transcript(vm,state,Modifier.weight(1f))
+                                Composer(vm,state,onModels={models=true})
                             }
-                        },
-                    ) {
-                        Column(Modifier.fillMaxSize()) {
-                            ChatHeader(state, onHistory = { scope.launch { drawer.open() } },
-                                onModel = { picker = true }, onNew = vm::newSession)
-                            Transcript(vm, state, Modifier.weight(1f))
-                            Composer(vm, state, onModels = { models = true })
+                            if(drawerOpen)Box(Modifier.fillMaxSize().clickable { drawerOpen=false })
                         }
                     }
                 }
@@ -112,11 +138,13 @@ fun AmoreApp(vm: AmoreViewModel) {
                 }
             }
         }
+       }
+      }
     }
 }
 
 @Composable
-private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Unit, onNew: () -> Unit) {
+private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Unit, onNew: () -> Unit, onMute:()->Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         ActionIcon(Icons.Outlined.Menu, "打开历史对话", onClick = onHistory)
@@ -126,6 +154,7 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
             Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.padding(start = 4.dp).size(18.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        ActionIcon(if(state.preferences.muted)Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, if(state.preferences.muted)"开启朗读" else "静音朗读",onClick=onMute)
         ActionIcon(Icons.Outlined.Edit, "新建对话", enabled = !state.loading && !state.generating, onClick = onNew)
     }
 }
@@ -158,7 +187,7 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                 val active = session.id == state.currentSessionId
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                     .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                    .combinedClickable(enabled = !state.generating, onClick = { vm.selectSession(session.id); onSelect() },
+                    .combinedClickable(enabled = !state.generating, onClick = { val match=session.messages.lastOrNull { it.content.contains(query,true)||it.reasoning.contains(query,true) }; if(query.isNotBlank()&&match!=null)vm.selectSearchResult(session.id,match.id) else vm.selectSession(session.id); onSelect() },
                         onLongClick = { menu = true }).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (session.pinned) Icon(Icons.Outlined.PushPin, "已置顶", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
                     Column(Modifier.weight(1f).padding(vertical = 10.dp, horizontal = 4.dp)) {
