@@ -55,6 +55,9 @@ fun AmoreApp(vm: AmoreViewModel) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val width = minOf(340.dp, LocalConfiguration.current.screenWidthDp.dp * 0.783f)
+    BackHandler(enabled = models || (!settings && drawer.isOpen)) {
+        if (models) models = false else scope.launch { drawer.close() }
+    }
     AmoreTheme(state.preferences) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
@@ -123,7 +126,7 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
             Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.padding(start = 4.dp).size(18.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        ActionIcon(Icons.Outlined.EditSquare, "新建对话", enabled = !state.loading && !state.generating, onClick = onNew)
+        ActionIcon(Icons.Outlined.Edit, "新建对话", enabled = !state.loading && !state.generating, onClick = onNew)
     }
 }
 

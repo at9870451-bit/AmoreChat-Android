@@ -99,7 +99,7 @@ private fun MessageUi(vm: AmoreViewModel, state: AppState, message: ChatMessage,
     }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
         Column(Modifier.widthIn(max = if (user) 300.dp else 780.dp).then(
-            if (user) Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+            if (user) Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(22.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh).combinedClickable(
                     onClick = {}, onLongClick = { menu = true }).padding(horizontal = 16.dp, vertical = 12.dp)
             else Modifier.fillMaxWidth()
@@ -117,7 +117,10 @@ private fun MessageUi(vm: AmoreViewModel, state: AppState, message: ChatMessage,
                             color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(8.dp)).padding(12.dp))
                 }
             }
-            if (message.content.isNotBlank()) MessageText(message.content)
+            if (message.content.isNotBlank()) {
+                if (user) Text(message.content, style = MaterialTheme.typography.bodyLarge)
+                else MessageText(message.content)
+            }
             message.attachments.forEach { attachment ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(if (attachment.mime.startsWith("image/")) Icons.Outlined.Image else Icons.Outlined.Description,

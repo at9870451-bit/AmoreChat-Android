@@ -36,6 +36,11 @@ private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 internal fun isolatedClient(): OkHttpClient = OkHttpClient.Builder()
     .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
     .cookieJar(CookieJar.NO_COOKIES).cache(null)
+    // OkHttp may replay 503 + Retry-After: 0 even with connection retries disabled.
+    .addNetworkInterceptor { chain ->
+        val response = chain.proceed(chain.request())
+        if (response.code == 503) response.newBuilder().removeHeader("Retry-After").build() else response
+    }
     .connectTimeout(20, TimeUnit.SECONDS).readTimeout(180, TimeUnit.SECONDS)
     .writeTimeout(30, TimeUnit.SECONDS).callTimeout(180, TimeUnit.SECONDS).build()
 
@@ -267,7 +272,7 @@ internal suspend fun chatBody(request: ChatRequest, media: File): JSONObject {
     if (!model.server) ProviderUrls.endpoint(model.baseUrl, "chat/completions")
     val messages = JSONArray()
     var chars = 0L
-    var imageBytes = 0L
+    var totalImageBytes = 0L
     if (request.messages.size > 200) throw localFailure("validation")
     for (message in request.messages) {
         currentCoroutineContext().ensureActive()
@@ -283,8 +288,8 @@ internal suspend fun chatBody(request: ChatRequest, media: File): JSONObject {
             when {
                 attachment.mime.startsWith("image/") -> {
                     val bytes = imageBytes(attachment, media)
-                    imageBytes += bytes.size
-                    if (imageBytes > 16L * 1024 * 1024) throw localFailure("attachment")
+                    totalImageBytes += bytes.size
+                    if (totalImageBytes > 16L * 1024 * 1024) throw localFailure("attachment")
                     val uri = "data:${attachment.mime};base64,${Base64.getEncoder().encodeToString(bytes)}"
                     images.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", uri)))
                 }

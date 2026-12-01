@@ -120,6 +120,7 @@ internal class SseParser(private val emit: suspend (SseFrame) -> Unit) {
             }
             data.setLength(0); hasData = false; event = "message"; return
         }
+        if (s.trimStart().startsWith('<')) throw localFailure("gateway")
         if (s.startsWith(':')) return
         val at = s.indexOf(':')
         val field = if (at < 0) s else s.substring(0, at)
@@ -160,7 +161,6 @@ internal fun responseFailure(status: Int, type: String?, body: String?, server: 
     return localFailure(when {
         status == 401 && code == "UNAUTHORIZED" -> "unauthorized"
         status == 403 && code == "ACCOUNT_DISABLED" -> "disabled"
-        status == 401 && code == "INVALID_CREDENTIALS" -> "credentials"
         status == 401 || status == 403 -> "permission"
         code == "QUOTA_EXCEEDED" -> "quota"
         status == 429 || code == "RATE_LIMITED" || code == "UPSTREAM_BUSY" -> "rate_limit"

@@ -120,7 +120,7 @@ internal fun shareText(context: Context, text: String) {
 
 internal fun openHttps(context: Context, url: String) {
     val uri = runCatching { Uri.parse(url) }.getOrNull()
-    if (uri?.scheme != "https" || uri.host.isNullOrBlank() || uri.userInfo != null) {
+    if (uri == null || uri.scheme != "https" || uri.host.isNullOrBlank() || uri.userInfo != null) {
         Toast.makeText(context, "只打开有效的 HTTPS 链接", Toast.LENGTH_SHORT).show()
         return
     }
