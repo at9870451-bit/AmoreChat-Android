@@ -15,15 +15,17 @@ object ArchiveCodec {
     const val INTERRUPTED = "回复中断，已保留部分内容"
 
     /** Portable exports intentionally omit every local path (including the avatar). */
-    fun encode(archive: Archive, portable: Boolean = false): ByteArray = Wire.safe("archive_invalid") {
+    fun encode(archive: Archive, portable: Boolean = false, includeCompaction: Boolean = !portable): ByteArray = Wire.safe("archive_invalid") {
         val root = JSONObject().put("format", FORMAT)
-            .put("sessions", Wire.array(archive.sessions.map { session(it, portable) }))
+            .put("sessions", Wire.array(archive.sessions.map { session(it, portable, includeCompaction) }))
             .put("models", Wire.array(archive.models.map { model(it) }))
             .put("selectedSessionId", archive.selectedSessionId)
         val p = archive.preferences
         root.put("preferences", JSONObject().put("appearance", p.appearance).put("fontScale", p.fontScale)
             .put("foldReasoning", p.foldReasoning).put("thinking", p.thinking).put("search", p.search)
-            .put("selectedModelId", p.selectedModelId).put("avatarPath", if (portable) "" else p.avatarPath))
+            .put("selectedModelId", p.selectedModelId).put("avatarPath", if (portable) "" else p.avatarPath)
+            .put("language", p.language).put("voiceName", p.voiceName).put("muted", p.muted)
+            .put("backgroundRefresh", p.backgroundRefresh).put("selectedServerModel",p.selectedServerModel))
         if (portable) root.put("notice", "仅含文字与附件缺失标记，不含原图、附件原件、头像、账号缓存或凭据。")
         val bytes = root.toString().toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_BYTES) Wire.fail("archive_too_large")
@@ -44,7 +46,9 @@ object ArchiveCodec {
         if (!scale.isFinite() || scale !in 0.5f..3f) Wire.fail("archive_corrupt")
         val preferences = Preferences(Wire.string(p, "appearance", "system"), scale,
             Wire.bool(p, "foldReasoning", true), Wire.bool(p, "thinking", false),
-            Wire.bool(p, "search", false), Wire.string(p, "selectedModelId"), Wire.string(p, "avatarPath"))
+            Wire.bool(p, "search", false), Wire.string(p, "selectedModelId"), Wire.string(p, "avatarPath"),
+            Wire.string(p, "language", "system"), Wire.string(p, "voiceName"), Wire.bool(p, "muted", true),
+            Wire.bool(p, "backgroundRefresh", false),Wire.string(p,"selectedServerModel",""))
         Archive(sessions, models, Wire.string(root, "selectedSessionId"), preferences)
     }
 
@@ -68,21 +72,38 @@ object ArchiveCodec {
                     Wire.list(m, "attachments").also { if (it.size > 1024) Wire.fail("archive_too_large") }.map {
                         val a = Wire.obj(it)
                         Attachment(Wire.id(a), Wire.string(a, "name", "附件"), Wire.string(a, "mime", "application/octet-stream"),
-                            Wire.string(a, "localPath"), Wire.string(a, "text"), Wire.bool(a, "missing", false))
+                            Wire.string(a, "localPath"), Wire.string(a, "text"), Wire.bool(a, "missing", false),
+                            Wire.bool(a, "localOnly", false))
                     }, Wire.list(m, "sources").also { if (it.size > 256) Wire.fail("archive_too_large") }.map {
                         val source = Wire.obj(it)
                         val url = Wire.string(source, "url")
                         if (!Wire.safeLink(url)) Wire.fail("archive_url")
                         WebSource(Wire.string(source, "title"), url)
-                    })
+                    }, readVote(m), Wire.long(m, "reasoningMillis", 0).also { if (it < 0) Wire.fail("archive_corrupt") })
             }
             Wire.unique(messages.map { it.id })
             ChatSession(Wire.id(s), Wire.string(s, "title", "新对话"), messages,
-                Wire.long(s, "updatedAt", 0), Wire.string(s, "draft"), Wire.bool(s, "pinned", false))
+                Wire.long(s, "updatedAt", 0), Wire.string(s, "draft"), Wire.bool(s, "pinned", false), readCompaction(s))
         }
         Wire.unique(sessions.map { it.id })
         return sessions
     }
+
+    internal fun readVote(m: JSONObject): Int = Wire.long(m, "vote", 0).also {
+        if (it !in -1L..1L) Wire.fail("archive_corrupt")
+    }.toInt()
+
+    // Only structural validation here. The chat policy verifies digest/coverage before using a cache.
+    internal fun readCompaction(s: JSONObject): CompactionState? {
+        if (!s.has("compaction") || s.isNull("compaction")) return null
+        val c = Wire.obj(s.get("compaction"))
+        val ids = Wire.list(c, "coveredIds").map { it as? String ?: Wire.fail("archive_corrupt") }
+        if (ids.size > 50000 || ids.any { it.isBlank() || it.length > 512 }) Wire.fail("archive_corrupt")
+        Wire.unique(ids)
+        return CompactionState(Wire.string(c, "summary"), ids, Wire.string(c, "digest"), Wire.string(c, "lastUserId"))
+    }
+    internal fun compaction(c: CompactionState): JSONObject = JSONObject().put("summary", c.summary)
+        .put("coveredIds", Wire.array(c.coveredIds)).put("digest", c.digest).put("lastUserId", c.lastUserId)
 
     private fun readModel(m: JSONObject): ModelProfile {
         val url = Wire.string(m, "baseUrl")
@@ -90,23 +111,73 @@ object ArchiveCodec {
         val max = Wire.long(m, "maxOutput", 4096)
         if (max !in 1..1_000_000) Wire.fail("archive_corrupt")
         return ModelProfile(Wire.id(m), Wire.string(m, "name"), url, Wire.string(m, "model"),
-            Wire.bool(m, "server", false), Wire.bool(m, "thinking", true), Wire.bool(m, "search", false), max.toInt())
+            Wire.bool(m, "server", false), Wire.bool(m, "thinking", true), Wire.bool(m, "search", false), max.toInt(),
+            thinkingProtocol = Wire.string(m, "thinkingProtocol", "auto"),
+            stableModel = Wire.string(m, "stableModel", ""))
     }
 
     private fun model(m: ModelProfile) = JSONObject().put("id", m.id).put("name", m.name)
         .put("baseUrl", m.baseUrl).put("model", m.model).put("server", m.server)
         .put("thinking", m.thinking).put("search", m.search).put("maxOutput", m.maxOutput)
+        .put("thinkingProtocol", m.thinkingProtocol).put("stableModel",m.stableModel)
 
-    private fun session(s: ChatSession, portable: Boolean): JSONObject = JSONObject().put("id", s.id)
+    /** Swift Codable session-array flavour; the default Android envelope remains unchanged. */
+    fun encodeIos(archive: Archive, includeCompaction: Boolean = false): ByteArray = Wire.safe("archive_invalid") {
+        // Validate the common fields before translating millisecond dates to Swift reference seconds.
+        decode(encode(archive, portable = true, includeCompaction = includeCompaction))
+        fun date(ms: Long): BigDecimal = BigDecimal.valueOf(ms).subtract(BigDecimal(978307200000L)).movePointLeft(3)
+        val result = Wire.array(archive.sessions.map { s ->
+            session(s, true, includeCompaction).apply {
+                put("updatedAt", date(s.updatedAt)); put("isPinned", s.pinned); put("draftAttachments", JSONArray())
+                getJSONArray("messages").let { messages ->
+                    s.messages.forEachIndexed { i, m -> messages.getJSONObject(i).apply {
+                        put("createdAt", date(m.createdAt))
+                        put("status", if (m.status == "done") "complete" else m.status)
+                        put("failureReason", m.failure)
+                        getJSONArray("attachments").let { files ->
+                            m.attachments.forEachIndexed { j, a -> files.getJSONObject(j).put("type", a.mime) }
+                        }
+                    } }
+                }
+            }
+        }).toString().toByteArray(Charsets.UTF_8)
+        if (result.size > MAX_BYTES) Wire.fail("archive_too_large")
+        result
+    }
+
+    // Raw service metadata remains exact locally. Portable copies remove credential/path-bearing keys.
+    private fun portableMetadata(text: String): String = Wire.safe("archive_invalid") {
+        fun clean(value: Any): Any = when (value) {
+            is JSONObject -> JSONObject().also { out -> value.keys().forEach { key ->
+                val k = key.lowercase().filter { it.isLetterOrDigit() }
+                if (!(k.contains("token") || k.contains("password") || k.contains("secret") ||
+                    k.contains("credential") || k.contains("cookie") || k.contains("apikey") ||
+                    k.contains("authorization") || k.endsWith("path") || k in setOf("localurl", "fileurl"))) {
+                    out.put(key, clean(value.get(key)))
+                }
+            } }
+            is JSONArray -> Wire.array((0 until value.length()).map { clean(value.get(it)) })
+            is String -> if (value.startsWith("file:", true) || value.startsWith("content:", true) ||
+                value.startsWith('/') || value.matches(Regex("^[A-Za-z]:[\\\\/].*"))) "[local path omitted]" else value
+            else -> value
+        }
+        clean(Wire.parse(text.toByteArray(Charsets.UTF_8), MAX_BYTES)).toString()
+    }
+
+    private fun session(s: ChatSession, portable: Boolean, includeCompaction: Boolean): JSONObject = JSONObject().put("id", s.id)
+        .apply { if (includeCompaction) s.compaction?.let { put("compaction", compaction(it)) } }
         .put("title", s.title).put("updatedAt", s.updatedAt).put("draft", s.draft).put("pinned", s.pinned)
         .put("messages", Wire.array(s.messages.map { m ->
             JSONObject().put("id", m.id).put("role", m.role).put("content", m.content).put("reasoning", m.reasoning)
                 .put("createdAt", m.createdAt).put("status", m.status).put("failure", m.failure)
+                .put("vote", m.vote).put("reasoningMillis", m.reasoningMillis)
                 .put("sources", Wire.array(m.sources.map { JSONObject().put("title", it.title).put("url", it.url) }))
                 .put("attachments", Wire.array(m.attachments.map { a ->
                     JSONObject().put("id", a.id).put("name", a.name).put("mime", a.mime)
-                        .put("localPath", if (portable) "" else a.localPath).put("text", a.text)
-                        .put("missing", if (portable) true else a.missing)
+                        .put("localPath", if (portable) "" else a.localPath)
+                        .put("text", if (portable && a.localOnly && a.mime == "application/json") portableMetadata(a.text) else a.text)
+                        .put("localOnly", a.localOnly)
+                        .put("missing", if (portable) a.localPath.isNotEmpty() || a.missing || (!a.localOnly && a.text.isEmpty()) else a.missing)
                 }))
         }))
 }

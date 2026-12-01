@@ -2,6 +2,17 @@ package app.amorechat.android
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -31,6 +42,45 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     var attachments by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var searchConsent by remember { mutableStateOf(false) }
+    var feeConsent by remember { mutableStateOf(false) }
+    var approvedTarget by rememberSaveable { mutableStateOf("") }
+    var cameraPath by rememberSaveable { mutableStateOf("") }
+    var cameraBusy by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            vm.importFolder(uri)
+        }
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        val captured = localAttachmentFile(context, cameraPath)
+        cameraPath = ""
+        if (!success || captured == null || captured.length() == 0L) {
+            captured?.delete(); cameraBusy = false
+            if (success) error = "相机没有返回有效照片。"
+        } else {
+            val before = vm.state.value
+            val ids = before.pendingAttachments.map { it.id }.toSet()
+            // addAttachment is asynchronous. Deleting immediately here races its repository copy.
+            val uri = runCatching { localAttachmentUri(context, captured) }.getOrNull()
+            if (uri == null) { captured.delete(); cameraBusy = false; error = "相机文件无法访问，请检查 FileProvider 配置。" }
+            else {
+                vm.addAttachment(uri)
+                lifecycle.lifecycleScope.launch {
+                    val completed = withTimeoutOrNull(120_000L) {
+                        vm.state.first { next -> next.pendingAttachments.any { it.id !in ids && it.name == captured.name } ||
+                            next.notice != before.notice }
+                    }
+                    // On timeout retain for the next stale-cache sweep rather than breaking an active copy.
+                    if (completed != null) withContext(Dispatchers.IO) { captured.delete() }
+                    cameraBusy = false
+                }
+            }
+        }
+    }
     val draft = state.current?.draft.orEmpty()
     val latestDraft by rememberUpdatedState(draft)
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -46,8 +96,10 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
         }
     }
     val model = state.selectedModel
-    val ready = !state.loading && !state.generating
+    val ready = !state.loading && !state.generating && !cameraBusy
     val canSend = ready && model != null && (draft.isNotBlank() || state.pendingAttachments.isNotEmpty())
+    val costTarget = "${model?.id}:${state.account?.id}:${state.preferences.search}:${state.preferences.thinking}"
+    var previewAttachment by remember { mutableStateOf<Attachment?>(null) }
     LaunchedEffect(state.currentSessionId, model?.id, state.account?.id) { searchConsent = false; error = "" }
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
         .clip(RoundedCornerShape(29.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
@@ -62,12 +114,16 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
         if (state.pendingAttachments.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 state.pendingAttachments.forEach { item ->
-                    InputChip(selected = false, onClick = { vm.removeAttachment(item.id) },
-                        enabled = ready, modifier = Modifier.heightIn(min = 48.dp),
+                    InputChip(selected = false, onClick = { previewAttachment = item },
+                        enabled = !state.loading, modifier = Modifier.heightIn(min = 48.dp),
                         label = { Text(item.name.take(28)) }, leadingIcon = {
                             Icon(if (item.mime.startsWith("image/")) Icons.Outlined.Image else Icons.Outlined.Description,
                                 null, Modifier.size(18.dp))
-                        }, trailingIcon = { Icon(Icons.Outlined.Close, "移除 ${item.name}", Modifier.size(16.dp)) })
+                        }, trailingIcon = {
+                            IconButton(onClick = { vm.removeAttachment(item.id) }, enabled = ready, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Outlined.Close, "移除 ${item.name}", Modifier.size(16.dp))
+                            }
+                        })
                 }
             }
         }
@@ -84,17 +140,36 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(selected = state.preferences.thinking && model?.thinking == true,
                     onClick = { vm.preferences { it.copy(thinking = !it.thinking) } },
-                    enabled = ready && model?.thinking == true, modifier = Modifier.heightIn(min = 48.dp),
+                    enabled = !state.loading && model?.thinking == true, modifier = Modifier.heightIn(min = 48.dp),
                     label = { Text("深度思考") }, leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(16.dp)) })
                 FilterChip(selected = state.preferences.search && model?.search == true,
                     onClick = {
                         if (state.preferences.search) vm.preferences { it.copy(search = false) } else searchConsent = true
-                    }, enabled = ready && model?.search == true, modifier = Modifier.heightIn(min = 48.dp),
+                    }, enabled = !state.loading && model?.search == true, modifier = Modifier.heightIn(min = 48.dp),
                     label = { Text("智能搜索") }, leadingIcon = { Icon(Icons.Outlined.Language, null, Modifier.size(16.dp)) })
             }
             Box {
-                ActionIcon(Icons.Outlined.AddCircleOutline, "添加照片、文件或语音文字", enabled = ready) { attachments = true }
+                ActionIcon(Icons.Outlined.AddCircleOutline, "拍照、照片、文件夹或语音文字", enabled = ready) { attachments = true }
                 DropdownMenu(attachments, { attachments = false }) {
+                    DropdownMenuItem(text = { Text("拍照") }, onClick = {
+                        attachments = false; cameraBusy = true
+                        scope.launch {
+                            try {
+                                val file = withContext(Dispatchers.IO) { newCameraFile(context) }
+                                cameraPath = file.path
+                                camera.launch(localAttachmentUri(context, file))
+                            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                            catch (_: Exception) {
+                                if (cameraPath.isNotBlank()) File(cameraPath).delete()
+                                cameraPath = ""; cameraBusy = false
+                                error = "无法启动系统相机，请检查相机应用与 FileProvider 配置。"
+                            }
+                        }
+                    }, leadingIcon = { Icon(Icons.Outlined.PhotoCamera, null) })
+                    DropdownMenuItem(text = { Text("导入文件夹（系统授权）") }, onClick = {
+                        attachments = false
+                        runCatching { folderPicker.launch(null) }.onFailure { error = "设备没有可用的文件夹选择器。" }
+                    }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) })
                     DropdownMenuItem(text = { Text("照片选择器") }, onClick = {
                         attachments = false
                         runCatching { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }

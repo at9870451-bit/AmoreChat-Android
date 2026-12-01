@@ -28,12 +28,12 @@ class ImportCodecTest {
         } }
         return output.toByteArray()
     }
-    private fun official(s: JSONObject): ByteArray = zip(
+    private fun official(s: JSONObject, vararg media: Pair<String, ByteArray>): ByteArray = zip(
         "manifest.json" to """{"export_format_version":3}""".toByteArray(),
         "chat_session_index.json" to JSONArray().put(JSONObject().put("id", "synthetic-session")
             .put("inserted_at", whenText).put("updated_at", whenText).put("message_count", s.getJSONArray("messages").length())).toString().toByteArray(),
         "chat_sessions/synthetic-session.json" to s.toString().toByteArray(),
-        "user.json" to """{"token":"SYNTHETIC_ACCOUNT_NEVER_IMPORT"}""".toByteArray())
+        "user.json" to """{"token":"SYNTHETIC_ACCOUNT_NEVER_IMPORT"}""".toByteArray(), *media)
 
     @Test fun ownExportRebuildsMessagesAndIsIdempotent() {
         val a = Archive(listOf(ChatSession("s", messages = listOf(ChatMessage("m", "user", "合成消息", createdAt = 1,
@@ -54,8 +54,10 @@ class ImportCodecTest {
         assertEquals(978307201500L, s.messages.single().createdAt)
         assertEquals("failed", s.messages.single().status)
         assertEquals(ArchiveCodec.INTERRUPTED, s.messages.single().failure)
-        assertEquals("", s.messages.single().attachments.single().localPath)
-        assertTrue(s.messages.single().attachments.single().missing)
+        val image = s.messages.single().attachments.single { !it.localOnly }
+        assertEquals("", image.localPath)
+        assertTrue(image.missing)
+        assertTrue(s.messages.single().attachments.single { it.localOnly }.text.contains("localURL"))
     }
     @Test fun officialBranchesDeterministicAndInterruptedNotSuccessful() {
         val bytes = official(session(branch = true))
@@ -75,9 +77,13 @@ class ImportCodecTest {
         for (type in listOf("TOOL", "RISK", "TEMPLATE", "FUTURE")) fragments.put(JSONObject().put("type", type).put("content", "SYNTHETIC_NON_CONTEXT"))
         fragments.put(JSONObject().put("type", "FILE").put("url", "https://example.invalid/never-fetch"))
         val preview = ImportCodec.prepare(official(s), "test.zip")
-        assertEquals("部分回复", preview.sessions.single().messages.last().content)
-        assertFalse(preview.toString().contains("SYNTHETIC_NON_CONTEXT"))
-        assertTrue(preview.sessions.single().messages.last().attachments.single().missing)
+        val message = preview.sessions.single().messages.last()
+        assertEquals("部分回复", message.content)
+        assertFalse(message.reasoning.contains("SYNTHETIC_NON_CONTEXT"))
+        val metadata = message.attachments.single { it.localOnly }
+        assertEquals("application/json", metadata.mime)
+        assertEquals(s.getJSONArray("messages").getJSONObject(1).toString(), metadata.text)
+        assertTrue(message.attachments.single { !it.localOnly }.missing)
         assertTrue(preview.warnings.isNotEmpty())
     }
     @Test fun roleMismatchesAndInvalidParentAndHugeIDFailClosed() {
@@ -97,6 +103,31 @@ class ImportCodecTest {
         assertEquals("failed", preview.sessions.single().messages.last().status)
         assertFalse(preview.toString().contains("SYNTHETIC_NON_CONTEXT"))
     }
+    @Test fun officialMediaUsesExactExportPathAndSharedBranchesKeepStableAttachmentIds() {
+        val s = session(branch = true)
+        val path = "chat_sessions/synthetic-session_files/original.txt"
+        s.getJSONArray("messages").getJSONObject(0).getJSONArray("fragments").put(JSONObject()
+            .put("type", "FILE").put("file", JSONObject().put("name", "original.txt").put("mime_type", "text/plain").put("export_path", path)))
+        val original = "合成原件 UTF-8".toByteArray()
+        val bytes = official(s, path to original)
+        val plan = ImportCodec.plan(bytes, "fixture.zip")
+        assertEquals(1, plan.originals.size)
+        assertArrayEquals(original, plan.originals.single().bytes)
+        val ids = plan.preview.sessions.map { it.messages.first().attachments.single { a -> !a.localOnly }.id }
+        assertEquals(1, ids.distinct().size)
+        assertEquals(plan.originals.single().attachmentId, ids.first())
+        assertTrue(ImportCodec.plan(bytes, "renamed.zip", plan.preview.sessions).originals.isEmpty())
+        assertTrue(ImportCodec.plan(official(s, path.replace("original", "other") to original), "missing.zip").originals.isEmpty())
+    }
+    @Test fun exportPathsRejectTraversalForeignSessionAndNetworkEvenWhenEntryMissing() {
+        for (path in listOf("../secret", "/private/x", "https://example.invalid/x", "chat_sessions/foreign_files/a.png", "chat_sessions/synthetic-session_files/%2e%2e/a")) {
+            val s = session()
+            s.getJSONArray("messages").getJSONObject(0).getJSONArray("fragments").put(JSONObject()
+                .put("type", "IMAGE").put("export_path", path))
+            invalid(official(s))
+        }
+    }
+
     private fun invalid(bytes: ByteArray, name: String = "synthetic.zip") {
         try { ImportCodec.prepare(bytes, name); fail("expected AppFailure") }
         catch (e: AppFailure) { assertNull(e.cause); assertFalse(e.message.contains("synthetic-session")) }

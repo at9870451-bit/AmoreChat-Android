@@ -9,23 +9,27 @@ fun newId(): String = UUID.randomUUID().toString()
 data class Attachment(
     val id: String = newId(), val name: String, val mime: String,
     val localPath: String = "", val text: String = "", val missing: Boolean = false,
+    val localOnly: Boolean = false,
 )
 data class ChatMessage(
     val id: String = newId(), val role: String, val content: String = "",
     val reasoning: String = "", val createdAt: Long = System.currentTimeMillis(),
     val status: String = "done", val failure: String = "",
     val attachments: List<Attachment> = emptyList(), val sources: List<WebSource> = emptyList(),
+    val vote: Int = 0, val reasoningMillis: Long = 0L,
 )
 data class WebSource(val title: String, val url: String)
 data class ChatSession(
     val id: String = newId(), val title: String = "新对话",
     val messages: List<ChatMessage> = emptyList(), val updatedAt: Long = System.currentTimeMillis(),
     val draft: String = "", val pinned: Boolean = false,
+    val compaction: CompactionState? = null,
 )
+data class CompactionState(val summary: String, val coveredIds: List<String>, val digest: String, val lastUserId: String)
 data class ModelProfile(
     val id: String = newId(), val name: String, val baseUrl: String, val model: String,
     val server: Boolean = false, val thinking: Boolean = true, val search: Boolean = false,
-    val maxOutput: Int = 4096,
+    val maxOutput: Int = 4096, val thinkingProtocol: String = "auto", val stableModel: String = "",
 )
 data class Account(
     val id: Long, val username: String, val balance: Long, val inviteCode: String,
@@ -43,7 +47,9 @@ data class Preferences(
     val appearance: String = "system", val fontScale: Float = 1f,
     val foldReasoning: Boolean = true, val thinking: Boolean = false,
     val search: Boolean = false, val selectedModelId: String = "",
-    val avatarPath: String = "",
+    val avatarPath: String = "", val language: String = "system",
+    val voiceName: String = "", val muted: Boolean = true, val backgroundRefresh: Boolean = false,
+    val selectedServerModel: String = "",
 )
 data class Archive(
     val sessions: List<ChatSession> = emptyList(), val models: List<ModelProfile> = emptyList(),
@@ -59,6 +65,7 @@ data class AppState(
     val generating: Boolean = false, val loading: Boolean = true, val accountBusy: Boolean = false,
     val notice: String = "", val importPreview: ImportPreview? = null,
     val pendingAttachments: List<Attachment> = emptyList(), val lastAccountSync: Long = 0L,
+    val searchTargetMessageId: String? = null,
 ) {
     val current: ChatSession? get() = sessions.firstOrNull { it.id == currentSessionId }
     val allModels: List<ModelProfile> get() = serverModels + models
@@ -106,4 +113,7 @@ interface ArchiveRepository {
     suspend fun export(archive: Archive): ByteArray
     suspend fun attachment(uri: android.net.Uri): Attachment
     suspend fun avatar(uri: android.net.Uri): String
+    suspend fun discardImport(preview: ImportPreview) {}
+    suspend fun prune(archive: Archive) {}
+    suspend fun importFolder(uri: android.net.Uri): List<Attachment> = emptyList()
 }

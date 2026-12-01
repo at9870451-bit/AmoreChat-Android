@@ -73,7 +73,7 @@ internal object ProviderUrls {
             if (u.scheme != "https" || u.rawUserInfo != null || u.rawQuery != null || u.rawFragment != null ||
                 u.port !in listOf(-1, 443) || host == "localhost" || host.endsWith(".localhost") ||
                 host.endsWith(".local") || host == "daykai.asia" || host.endsWith(".daykai.asia") ||
-                host.contains(':') || host.matches(Regex("[0-9.]+")) || !host.contains('.') ||
+                host.endsWith('.') || host.contains("..") || host.contains(':') || host.matches(Regex("[0-9.]+")) || !host.contains('.') ||
                 host.any { it !in 'a'..'z' && it !in '0'..'9' && it != '-' && it != '.' }) throw localFailure("validation")
             val path = u.rawPath.orEmpty().trimEnd('/')
             if (path.contains('%') || path.contains("//") || path.split('/').any { it == "." || it == ".." } ||
@@ -157,7 +157,8 @@ class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
             val id = positiveId(o.opt("id"))
             ModelProfile(id = "server:$id", name = requiredString(o, "label", 200), baseUrl = "$BACKEND_ORIGIN/api/v1/ai",
                 model = id.toString(), server = true, thinking = o.optBoolean("supportsThinking", false),
-                search = o.optBoolean("supportsWebSearch", false), maxOutput = o.optInt("maxOutputTokens", 4096).coerceIn(1, 32768))
+                search = o.optBoolean("supportsWebSearch", false), maxOutput = o.optInt("maxOutputTokens", 4096).coerceIn(1, 32768),
+                stableModel = requiredString(o,"model",200))
         }
     }
     override suspend fun ledger(token: String): LedgerPage {
@@ -238,7 +239,10 @@ class HttpChatEngine(context: Context) : ChatEngine {
                 running.call.set(call)
                 currentCoroutineContext().ensureActive()
                 useCall(call) { response ->
-                    val parser = CompletionParser(request.model.server) { event -> currentCoroutineContext().ensureActive(); onEvent(event) }
+                    val parser = CompletionParser(request.model.server) { event ->
+                        currentCoroutineContext().ensureActive()
+                        withContext(Dispatchers.Main.immediate) { onEvent(event) }
+                    }
                     val type = response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase()
                     if (!response.isSuccessful || type != "text/event-stream") {
                         parser.json(responseJson(response, request.model.server))
@@ -282,12 +286,16 @@ internal suspend fun chatBody(request: ChatRequest, media: File): JSONObject {
         // Only conversation text goes on the wire: no user ID, system metadata, reasoning or local paths.
         if (message.role !in setOf("user", "assistant")) continue
         if (message.role == "assistant" && message.content.isBlank()) continue
-        if (message.role != "user" && message.attachments.isNotEmpty()) throw localFailure("attachment")
-        if (message.attachments.size > 8) throw localFailure("attachment")
+        if (message.role != "user" && message.attachments.any { !it.localOnly }) throw localFailure("attachment")
+        if (message.attachments.count { !it.localOnly } > 8) throw localFailure("attachment")
         val text = StringBuilder(message.content)
         val images = JSONArray()
         for (attachment in message.attachments) {
-            if (attachment.missing) throw localFailure("attachment")
+            if (attachment.localOnly) continue
+            if (attachment.missing && attachment.text.isEmpty()) {
+                text.append("\n[历史附件：").append(attachment.name.take(200)).append("；原件缺失，未发送附件内容。]")
+                continue
+            }
             when {
                 attachment.mime.startsWith("image/") -> {
                     val bytes = imageBytes(attachment, media)
@@ -296,7 +304,7 @@ internal suspend fun chatBody(request: ChatRequest, media: File): JSONObject {
                     val uri = "data:${attachment.mime};base64,${Base64.getEncoder().encodeToString(bytes)}"
                     images.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", uri)))
                 }
-                attachment.mime.startsWith("text/") || attachment.mime == "application/json" -> {
+                attachment.mime.startsWith("text/") || attachment.mime == "application/json" || (attachment.mime == "application/pdf" && attachment.text.isNotBlank() && !attachment.missing) -> {
                     if (attachment.text.length > 1_048_576 || attachment.text.indexOf('\u0000') >= 0) throw localFailure("attachment")
                     text.append("\n\n[附件：").append(attachment.name.take(200)).append("]\n").append(attachment.text)
                 }
@@ -321,16 +329,24 @@ internal suspend fun chatBody(request: ChatRequest, media: File): JSONObject {
         body.put("amore_thinking", thinking).put("amore_web_search", search)
     } else {
         val name = model.model.lowercase()
-        when {
-            "deepseek" in name || "glm" in name -> body.put("thinking", JSONObject().put("type", if (thinking) "enabled" else "disabled"))
-            "qwen" in name || "qwq" in name -> body.put("enable_thinking", thinking)
-            "claude" in name -> body.put("thinking", JSONObject().put("type", if (thinking) "enabled" else "disabled").also {
-                if (thinking) {
-                    if (model.maxOutput < 1025) throw localFailure("validation")
-                    it.put("budget_tokens", minOf(1024, model.maxOutput - 1))
-                }
+        val host = URI(model.baseUrl).host.lowercase()
+        val protocol = if(model.thinkingProtocol!="auto")model.thinkingProtocol else when {
+            host == "openrouter.ai" || host.endsWith(".openrouter.ai") -> "openrouter"
+            "deepseek" in name || "glm" in name || "kimi" in name -> "thinking"
+            "qwen" in name || "qwq" in name -> "enable_thinking"
+            "claude" in name -> "anthropic"
+            else -> "reasoning_effort"
+        }
+        when (protocol) {
+            "thinking" -> if(model.thinking) body.put("thinking",JSONObject().put("type",if(thinking)"enabled" else "disabled"))
+            "enable_thinking" -> if(model.thinking) body.put("enable_thinking",thinking)
+            "openrouter" -> if(model.thinking) body.put("reasoning",JSONObject().put("enabled",thinking))
+            "anthropic" -> if(model.thinking) body.put("thinking",JSONObject().put("type",if(thinking)"enabled" else "disabled").also {
+                if(thinking) { if(model.maxOutput<1025)throw localFailure("validation");it.put("budget_tokens",minOf(1024,model.maxOutput-1)) }
             })
-            else -> if (model.thinking) body.put("reasoning_effort", if (thinking) "high" else "none")
+            "reasoning_effort" -> if(model.thinking) body.put("reasoning_effort",if(thinking)"high" else "none")
+            "none" -> Unit
+            else -> throw localFailure("validation")
         }
         if (search) {
             val host = URI(model.baseUrl).host.lowercase()

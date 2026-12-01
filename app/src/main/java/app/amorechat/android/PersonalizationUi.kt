@@ -19,28 +19,28 @@ internal fun PersonalizationUi(vm: AmoreViewModel, state: AppState) {
     val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.setAvatar(uri) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        SectionCard("本机头像") {
+        SectionCard(tr("本机头像")) {
             Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 LocalAvatar(state.preferences.avatarPath, 76.dp)
                 Text(state.account?.username ?: "访客", style = MaterialTheme.typography.titleMedium)
-                MutedNote("头像只保存在当前设备，不上传到账号服务。")
+                MutedNote(tr("头像只保存在当前设备，不上传到账号服务。"))
                 OutlinedButton(onClick = {
                     runCatching { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                         .onFailure { error = "无法打开照片选择器，可改用图片文件。" }
-                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("从照片选择") }
+                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("从照片选择")) }
                 TextButton(onClick = {
                     runCatching { file.launch(arrayOf("image/*")) }.onFailure { error = "无法打开系统文件选择器。" }
-                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("选择图片文件") }
+                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("选择图片文件")) }
                 if (state.preferences.avatarPath.isNotBlank()) TextButton(onClick = { vm.preferences { it.copy(avatarPath = "") } },
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text("恢复默认头像") }
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("恢复默认头像")) }
             }
         }
-        SectionCard("阅读偏好") {
+        SectionCard(tr("阅读偏好")) {
             CapabilitySwitch("思考内容自动折叠", "回复结束后折叠思考过程；点击消息中的“思考过程”可重新展开。",
                 state.preferences.foldReasoning) { enabled -> vm.preferences { it.copy(foldReasoning = enabled) } }
         }
-        MutedNote("模型思考与搜索开关在聊天输入栏中控制；仅在当前模型声明支持时可用。")
+        MutedNote(tr("模型思考与搜索开关在聊天输入栏中控制；仅在当前模型声明支持时可用。"))
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
     }
 }

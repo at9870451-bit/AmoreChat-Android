@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.provider.DocumentsContract
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.system.Os
@@ -28,7 +29,10 @@ import kotlin.math.roundToInt
 
 private const val SECRET_LIMIT = 1024 * 1024
 private const val ATTACHMENT_LIMIT = 8 * 1024 * 1024
-private const val TEXT_LIMIT = 1024 * 1024
+private const val TEXT_LIMIT = ATTACHMENT_LIMIT
+private const val FOLDER_LIMIT = 32 * 1024 * 1024
+private val pendingImports = java.util.IdentityHashMap<ImportPreview, Set<String>>()
+private val ownedMediaName = Regex("[0-9a-fA-F-]{36}\\.(jpg|jpeg|png|gif|webp|pdf|txt|bin)")
 private val diskLock = Any() // One process-wide lock also serializes separately constructed repositories.
 private val blockedArchives = HashSet<String>()
 
@@ -222,14 +226,78 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
                     blockedArchives.add(file.path)
                     throw AppFailure("archive_recovery_required", "原归档无法读取，已阻止覆盖；请先恢复。")
                 }
-                writeAtomic(file, ArchiveCodec.encode(owned(archive)))
+                val snapshot = owned(archive)
+                writeAtomic(file, ArchiveCodec.encode(snapshot))
+                // A successful merge transfers preview files to durable archive ownership.
+                val committed = referenced(snapshot)
+                pendingImports.keys.toList().forEach { preview ->
+                    if (pendingImports.getValue(preview).all { it in committed }) pendingImports.remove(preview)
+                }
             }
         }
     }
     override suspend fun prepareImport(bytes: ByteArray, name: String, existing: List<ChatSession>): ImportPreview =
-        withContext(Dispatchers.IO) { ImportCodec.prepare(bytes, name, existing) }
+        withContext(Dispatchers.IO) {
+            synchronized(diskLock) {
+                storageBoundary("attachment_invalid") {
+                    val plan = ImportCodec.plan(bytes, name, existing)
+                    val created = linkedSetOf<String>()
+                    try {
+                        val warnings = plan.preview.warnings.toMutableSet()
+                        val files = plan.originals.associate { original ->
+                            original.attachmentId to imported(original, created, warnings)
+                        }
+                        val preview = plan.preview.copy(sessions = plan.preview.sessions.map { s ->
+                            s.copy(messages = s.messages.map { m -> m.copy(attachments = m.attachments.map { a -> files[a.id] ?: a }) })
+                        }, warnings = warnings.toList())
+                        if (created.isNotEmpty()) pendingImports[preview] = created
+                        preview
+                    } catch (e: Exception) {
+                        created.forEach { File(it).delete() }
+                        throw e
+                    }
+                }
+            }
+        }
     override suspend fun export(archive: Archive): ByteArray = withContext(Dispatchers.IO) {
         ArchiveCodec.encode(archive, portable = true)
+    }
+
+    private fun referenced(archive: Archive): Set<String> = buildSet {
+        archive.sessions.forEach { s -> s.messages.forEach { m -> m.attachments.forEach { a ->
+            if (a.localPath.isNotEmpty()) add(File(a.localPath).canonicalPath)
+        } } }
+        if (archive.preferences.avatarPath.isNotEmpty()) add(File(archive.preferences.avatarPath).canonicalPath)
+    }
+    private fun durableReferences(): Set<String> = readAtomic(archiveFile(), ArchiveCodec.MAX_BYTES)
+        ?.let { referenced(ArchiveCodec.decode(it)) } ?: emptySet()
+
+    /** Identity-bound lease: cancelling one preview cannot delete any pre-existing/shared image. */
+    override suspend fun discardImport(preview: ImportPreview): Unit = withContext(Dispatchers.IO) {
+        synchronized(diskLock) {
+            storageBoundary("archive_io") {
+                val created = pendingImports[preview] ?: return@storageBoundary
+                val keep = durableReferences()
+                created.filterNot { it in keep }.forEach { path ->
+                    val file = File(path)
+                    if (file.canonicalFile.parentFile == media().canonicalFile && ownedMediaName.matches(file.name)) file.delete()
+                }
+                pendingImports.remove(preview)
+                Unit
+            }
+        }
+    }
+    override suspend fun prune(archive: Archive): Unit = withContext(Dispatchers.IO) {
+        synchronized(diskLock) {
+            storageBoundary("archive_io") {
+                val keep = referenced(archive) + durableReferences() + pendingImports.values.flatten()
+                media().listFiles()?.forEach { file ->
+                    if (ownedMediaName.matches(file.name) && file.canonicalFile.parentFile == media().canonicalFile &&
+                        file.canonicalPath !in keep && file.lastModified() < System.currentTimeMillis() - 24L * 60 * 60 * 1000) file.delete()
+                }
+                Unit
+            }
+        }
     }
 
     /** No imported absolute/file/content/network URI is ever treated as an owned media file. */
@@ -238,23 +306,24 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
         fun path(raw: String): String {
             if (raw.isEmpty()) return ""
             val f = File(raw)
-            return if (f.name.matches(Regex("[0-9a-fA-F-]{36}\\.(jpg|pdf|txt)")) &&
+            return if (ownedMediaName.matches(f.name) &&
                 f.canonicalFile.parentFile == directory && f.isFile) f.canonicalPath else ""
         }
         return archive.copy(sessions = archive.sessions.map { s ->
             s.copy(messages = s.messages.map { m -> m.copy(attachments = m.attachments.map { a ->
                 val own = path(a.localPath)
-                a.copy(localPath = own, missing = a.missing || own.isEmpty())
+                a.copy(localPath = own, missing = a.missing || (own.isEmpty() && (a.localPath.isNotEmpty() || (!a.localOnly && a.text.isEmpty()))))
             }) })
         }, preferences = archive.preferences.copy(avatarPath = path(archive.preferences.avatarPath)))
     }
 
     override suspend fun attachment(uri: Uri): Attachment = withContext(Dispatchers.IO) {
-        synchronized(diskLock) {
-            storageBoundary("attachment_invalid") {
-                val (name, declared, bytes) = picked(uri)
+        synchronized(diskLock) { storageBoundary("attachment_invalid") { storePicked(picked(uri)) } }
+    }
+    private fun storePicked(picked: Picked): Attachment {
+                val (name, declared, bytes) = picked
                 val id = newId()
-                when {
+                return when {
                     imageSignature(bytes) -> {
                         if (declared.isNotEmpty() && !declared.startsWith("image/") && declared != "application/octet-stream") invalidAttachment()
                         val jpeg = jpeg(bytes, 1600)
@@ -264,17 +333,17 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
                     }
                     bytes.size >= 5 && bytes.copyOfRange(0, 5).contentEquals(byteArrayOf(37, 80, 68, 70, 45)) -> {
                         if (declared !in setOf("", "application/pdf", "application/octet-stream")) invalidAttachment()
+                        val text = PdfText.extract(bytes)
                         val target = File(media(), "$id.pdf")
                         writeAtomic(target, bytes)
-                        Attachment(id, name, "application/pdf", target.path,
-                            "[PDF 已仅存本机；此版本未集成 PDF 文本提取，不能将此提示视为文档内容。]", missing = true)
+                        Attachment(id, name, "application/pdf", target.path, text)
                     }
                     else -> {
                         val ext = name.substringAfterLast('.', "").lowercase()
                         if (ext in setOf("html", "htm", "svg", "js", "exe", "apk", "zip") ||
                             declared !in setOf("", "text/plain", "text/markdown", "text/csv", "application/json", "application/octet-stream") ||
                             (declared in setOf("", "application/octet-stream") && ext !in setOf("txt", "md", "csv", "json", "log"))) invalidAttachment()
-                        if (bytes.size > TEXT_LIMIT) throw AppFailure("attachment_limit", "纯文本附件不能超过 1 MiB。")
+                        if (bytes.size > TEXT_LIMIT) throw AppFailure("attachment_limit", "纯文本附件不能超过 8 MiB。")
                         val text = Wire.utf8(bytes).removePrefix("\uFEFF")
                         if (text.any { it.code < 32 && it !in "\r\n\t" }) invalidAttachment()
                         val target = File(media(), "$id.txt")
@@ -282,9 +351,100 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
                         Attachment(id, name, "text/plain", target.path, text)
                     }
                 }
+    }
+    private fun imported(original: ImportOriginal, created: MutableSet<String>, warnings: MutableSet<String>): Attachment {
+        val bytes = original.bytes
+        var mime = original.mime
+        var text = ""
+        var localOnly = false
+        val extension = when {
+            imageSignature(bytes) -> {
+                jpeg(bytes, 1600) // Bounded decode validation only; original bytes remain unchanged.
+                when {
+                    bytes[0] == 0xff.toByte() -> { mime = "image/jpeg"; "jpg" }
+                    bytes[0] == 137.toByte() -> { mime = "image/png"; "png" }
+                    bytes[0] == 71.toByte() -> { mime = "image/gif"; "gif" }
+                    else -> { mime = "image/webp"; "webp" }
+                }
+            }
+            bytes.size >= 5 && bytes.copyOfRange(0, 5).contentEquals("%PDF-".toByteArray()) -> {
+                mime = "application/pdf"
+                try { text = PdfText.extract(bytes) } catch (e: AppFailure) {
+                    localOnly = true
+                    warnings.add(e.message) // Only fixed, content-free diagnostic strings.
+                }
+                "pdf"
+            }
+            else -> {
+                val ext = original.name.substringAfterLast('.', "").lowercase()
+                val plain = mime in setOf("text/plain", "text/markdown", "text/csv", "application/json") ||
+                    (mime == "application/octet-stream" && ext in setOf("txt", "md", "csv", "json", "log"))
+                if (plain) {
+                    try {
+                        text = Wire.utf8(bytes).removePrefix("\uFEFF")
+                        if (text.any { it.code < 32 && it !in "\r\n\t" }) throw java.io.IOException()
+                        if (mime == "application/octet-stream") mime = "text/plain"
+                    } catch (_: Exception) {
+                        text = ""; localOnly = true
+                        warnings.add("部分附件不是有效 UTF-8 文字；仅保留本机原件。")
+                    }
+                } else {
+                    localOnly = true
+                    warnings.add("不支持提取的附件仅保留本机原件，不作为 AI 输入。")
+                }
+                if (plain) "txt" else "bin"
+            }
+        }
+        val target = File(media(), "${newId()}.$extension")
+        created.add(target.canonicalPath)
+        writeAtomic(target, bytes)
+        return Attachment(original.attachmentId, original.name, mime, target.path, text, localOnly = localOnly)
+    }
+
+    /** Iterative SAF traversal: at most 64 files, 64 directories, depth 8 and 32 MiB actual bytes. */
+    override suspend fun importFolder(uri: Uri): List<Attachment> = withContext(Dispatchers.IO) {
+        synchronized(diskLock) {
+            storageBoundary("attachment_invalid") {
+                if (uri.scheme != "content" || !DocumentsContract.isTreeUri(uri)) invalidAttachment()
+                val resolver = context.contentResolver
+                val queue = java.util.ArrayDeque<Pair<String, Int>>()
+                queue.add(DocumentsContract.getTreeDocumentId(uri) to 0)
+                val visited = HashSet<String>()
+                val files = mutableListOf<Attachment>()
+                var total = 0L
+                var directories = 0
+                try {
+                    while (queue.isNotEmpty()) {
+                        val (id, depth) = queue.removeFirst()
+                        if (!visited.add(id) || ++directories > 64 || depth > 8) throw AppFailure("folder_limit", "目录重复、过深或超过 64 个目录；未导入。")
+                        val children = DocumentsContract.buildChildDocumentsUriUsingTree(uri, id)
+                        resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                            DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE), null, null, null)?.use { cursor ->
+                            while (cursor.moveToNext()) {
+                                val child = cursor.getString(0) ?: invalidAttachment()
+                                if (cursor.getString(1) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                                    if (queue.size + directories >= 64 || depth >= 8) throw AppFailure("folder_limit", "目录过深或超过 64 个目录；未导入。")
+                                    queue.add(child to depth + 1)
+                                } else {
+                                    if (files.size >= 64) throw AppFailure("folder_limit", "文件夹最多导入 64 个文件；未导入。")
+                                    if (!cursor.isNull(2) && cursor.getLong(2) > FOLDER_LIMIT - total) throw AppFailure("folder_limit", "文件夹总大小超过 32 MiB；未导入。")
+                                    val picked = picked(DocumentsContract.buildDocumentUriUsingTree(uri, child))
+                                    total += picked.bytes.size
+                                    if (total > FOLDER_LIMIT) throw AppFailure("folder_limit", "文件夹总大小超过 32 MiB；未导入。")
+                                    files.add(storePicked(picked))
+                                }
+                            }
+                        } ?: throw AppFailure("folder_unavailable", "无法读取所选目录；请重新授权后重试。")
+                    }
+                    files
+                } catch (e: Exception) {
+                    files.forEach { File(it.localPath).delete() }
+                    throw e
+                }
             }
         }
     }
+
     override suspend fun avatar(uri: Uri): String = withContext(Dispatchers.IO) {
         synchronized(diskLock) {
             storageBoundary("attachment_invalid") {

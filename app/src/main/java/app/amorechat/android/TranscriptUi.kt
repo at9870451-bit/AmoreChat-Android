@@ -5,7 +5,7 @@ package app.amorechat.android
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -13,156 +13,234 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val TRANSCRIPT_WINDOW_ROWS = 40
+private enum class RowKind { Heading, Reasoning, Content, Actions }
+private data class TranscriptRow(val message: ChatMessage, val kind: RowKind, val start: Int = 0, val end: Int = 0) {
+    val key get() = "${message.id}:$kind:$start"
+}
+
+private fun transcriptRows(messages: List<ChatMessage>, expanded: Map<String, Boolean>, fold: Boolean, generating: Boolean): List<TranscriptRow> = buildList {
+    messages.forEachIndexed { index, message ->
+        if (message.role != "user" && (message.reasoning.isNotEmpty() || message.reasoningMillis > 0)) {
+            add(TranscriptRow(message, RowKind.Heading))
+            if (expanded[message.id] ?: (!fold || (generating && index == messages.lastIndex))) {
+                textSlices(message.reasoning).forEach { add(TranscriptRow(message, RowKind.Reasoning, it.first, it.last + 1)) }
+            }
+        }
+        textSlices(message.content).forEach { add(TranscriptRow(message, RowKind.Content, it.first, it.last + 1)) }
+        add(TranscriptRow(message, RowKind.Actions))
+    }
+}
 
 @Composable
 internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier = Modifier) {
     val messages = state.current?.messages.orEmpty()
     val session = state.currentSessionId
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = messages.size)
+    val expanded = remember(session) { mutableStateMapOf<String, Boolean>() }
+    val expansion = expanded.toMap()
+    val rows by produceState<List<TranscriptRow>>(emptyList(), messages, expansion, state.preferences.foldReasoning, state.generating) {
+        value = withContext(Dispatchers.Default) { transcriptRows(messages, expansion, state.preferences.foldReasoning, state.generating) }
+    }
+    val list = rememberLazyListState()
+    var start by remember(session) { mutableIntStateOf(0) }
     var follow by remember(session) { mutableStateOf(true) }
-    val nearBottom by remember { derivedStateOf { !list.canScrollForward } }
+    var located by remember(session) { mutableStateOf<String?>(null) }
+    val windowStart = start.coerceIn(0, (rows.size - 1).coerceAtLeast(0))
+    val end = minOf(windowStart + TRANSCRIPT_WINDOW_ROWS, rows.size)
+    val visible = rows.subList(windowStart, end)
+    val latest = end == rows.size && !list.canScrollForward
     val scope = rememberCoroutineScope()
-    val scrollConnection = remember(session) {
+    val speech = LocalSpeechController.current
+    val last = messages.lastOrNull()
+    var readingCandidate by remember(session) { mutableStateOf<String?>(null) }
+    LaunchedEffect(last?.id, state.generating, last?.status) {
+        if (state.generating && last?.role == "assistant") readingCandidate = last.id
+        else if (!state.generating && last?.id == readingCandidate) {
+            readingCandidate = null
+            if (last?.status == "done" && !state.preferences.muted) speech?.speak(last.id, last.content)
+        }
+    }
+    LaunchedEffect(rows.size, last?.content?.length, last?.reasoning?.length, list.layoutInfo.viewportEndOffset, follow) {
+        if (follow && rows.isNotEmpty() && !list.isScrollInProgress) {
+            start = (rows.size - TRANSCRIPT_WINDOW_ROWS).coerceAtLeast(0)
+            withFrameNanos { }
+            list.scrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+        }
+    }
+    LaunchedEffect(state.searchTargetMessageId, rows.size) {
+        val target = state.searchTargetMessageId ?: return@LaunchedEffect
+        if (located == target) return@LaunchedEffect
+        val at = rows.indexOfFirst { it.message.id == target }
+        if (at >= 0) {
+            located = target; follow = false
+            start = (at - 2).coerceAtLeast(0)
+            withFrameNanos { }
+            list.scrollToItem((at - start + if (start > 0) 1 else 0).coerceAtLeast(0))
+        }
+    }
+    val scroll = remember(session) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput && available.y > 0f) follow = false
                 return Offset.Zero
             }
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && consumed.y < 0f && !list.canScrollForward) follow = true
-                return Offset.Zero
-            }
         }
     }
-    val last = messages.lastOrNull()
-    val viewport = list.layoutInfo.viewportEndOffset
-    LaunchedEffect(session) {
-        follow = true
-        if (messages.isNotEmpty()) list.scrollToItem(messages.size)
-    }
-    LaunchedEffect(last?.id, last?.content?.length, last?.reasoning?.length, state.generating, viewport) {
-        if (follow && !list.isScrollInProgress && messages.isNotEmpty()) list.scrollToItem(messages.size)
-    }
     Box(modifier.fillMaxWidth()) {
-        if (messages.isEmpty()) {
-            Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                Text("🐋", fontSize = 38.sp)
-                Text("你好，有什么我能帮你的吗？", style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                if (state.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+        if (messages.isEmpty()) Column(Modifier.align(Alignment.Center).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            Text("🐋", fontSize = 38.sp)
+            Text("你好，有什么我能帮你的吗？", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            if (state.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+        } else LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(scroll),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (windowStart > 0) item(key = "previous-window") {
+                TextButton(onClick = {
+                    follow = false; start = (windowStart - 20).coerceAtLeast(0)
+                    scope.launch { withFrameNanos { }; list.scrollToItem(0) }
+                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("查看更早内容 · 前 $windowStart 段") }
             }
-        } else LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(scrollConnection),
-            contentPadding = PaddingValues(start = 22.dp, end = 20.dp, top = 22.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            itemsIndexed(messages, key = { _, m -> m.id }, contentType = { _, m -> m.role }) { index, message ->
-                MessageUi(vm, state, message, active = state.generating && index == messages.lastIndex)
+            items(visible, key = { it.key }, contentType = { it.kind }) { row ->
+                val message = row.message
+                val active = state.generating && message.id == last?.id
+                MessageRow(vm, state, row, active, expansion[message.id] ?: (!state.preferences.foldReasoning || active)) {
+                    expanded[message.id] = !(expansion[message.id] ?: (!state.preferences.foldReasoning || active))
+                }
+            }
+            if (end < rows.size) item(key = "next-window") {
+                TextButton(onClick = {
+                    start = (windowStart + 20).coerceAtMost((rows.size - TRANSCRIPT_WINDOW_ROWS).coerceAtLeast(0))
+                    scope.launch { withFrameNanos { }; list.scrollToItem(0) }
+                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("查看后续内容 · 余 ${rows.size - end} 段") }
             }
             item(key = "transcript-bottom") { Spacer(Modifier.height(1.dp)) }
         }
-        if (!nearBottom && messages.isNotEmpty()) {
-            FilledTonalButton(onClick = { follow = true; scope.launch { list.animateScrollToItem(messages.size) } },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).heightIn(min = 48.dp)) {
-                Icon(Icons.Outlined.ArrowDownward, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp)); Text("跳到最新")
-            }
+        if (!latest && messages.isNotEmpty()) FilledTonalButton(onClick = { follow = true; located = null },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).heightIn(min = 48.dp)) {
+            Icon(Icons.Outlined.ArrowDownward, null, Modifier.size(18.dp)); Text("跳到最新")
         }
     }
 }
 
 @Composable
-private fun MessageUi(vm: AmoreViewModel, state: AppState, message: ChatMessage, active: Boolean) {
-    val context = LocalContext.current
+private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, active: Boolean,
+                       expanded: Boolean, onReasoning: () -> Unit) {
+    val message = row.message
     val user = message.role == "user"
+    val highlight = state.searchTargetMessageId == message.id
+    Box(Modifier.fillMaxWidth().then(if (highlight) Modifier.border(1.dp,
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)) else Modifier),
+        contentAlignment = if (user) Alignment.CenterEnd else Alignment.CenterStart) {
+        when (row.kind) {
+            RowKind.Heading -> TextButton(onClick = onReasoning, modifier = Modifier.heightIn(min = 48.dp)) {
+                Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                val duration = if (message.reasoningMillis > 0) " · ${message.reasoningMillis / 1000}.${message.reasoningMillis % 1000 / 100} 秒" else ""
+                Text((if (active) "思考中" else "思考过程") + duration)
+                Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+            }
+            RowKind.Reasoning -> {
+                val context = LocalContext.current
+                var select by remember { mutableStateOf(false) }
+                Column(Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant,
+                    RoundedCornerShape(10.dp)).padding(12.dp)) {
+                    SelectionContainer { Text(message.reasoning.substring(row.start, row.end),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (row.end == message.reasoning.length) Row {
+                        TextButton(onClick = { copyText(context, message.reasoning) }) { Text("复制完整思考") }
+                        TextButton(onClick = { select = true }) { Text("选择思考文本") }
+                    }
+                }
+                if (select) FullTextSelection(message.reasoning) { select = false }
+            }
+            RowKind.Content -> {
+                val content = message.content.substring(row.start, row.end)
+                if (user) {
+                    var select by remember { mutableStateOf(false) }
+                    Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.widthIn(max = 300.dp).combinedClickable(onClick = {}, onLongClick = { select = true })) {
+                        SelectionContainer { Text(content, style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+                    }
+                    if (select) FullTextSelection(message.content) { select = false }
+                } else MarkdownUi(content)
+            }
+            RowKind.Actions -> MessageActions(vm, state, message, active)
+        }
+    }
+}
+
+@Composable
+private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMessage, active: Boolean) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val user = message.role == "user"
+    val speech = LocalSpeechController.current
     var menu by remember { mutableStateOf(false) }
     var selection by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
     var branch by remember { mutableStateOf(false) }
-    var reasoning by rememberSaveable(message.id) { mutableStateOf(!state.preferences.foldReasoning || active) }
-    LaunchedEffect(active, state.preferences.foldReasoning) {
-        if (!active && state.preferences.foldReasoning) reasoning = false
-    }
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
-        Column(Modifier.widthIn(max = if (user) 300.dp else 780.dp).then(
-            if (user) Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(22.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh).combinedClickable(
-                    onClick = {}, onLongClick = { menu = true }).padding(horizontal = 16.dp, vertical = 12.dp)
-            else Modifier.fillMaxWidth()
-        ), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (!user && message.reasoning.isNotBlank()) {
-                TextButton(onClick = { reasoning = !reasoning }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp)); Text(if (active) "思考中" else "思考过程")
-                    Icon(if (reasoning) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
-                }
-                if (reasoning) SelectionContainer {
-                    Text(message.reasoning, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(start = 12.dp).border(width = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(8.dp)).padding(12.dp))
-                }
-            }
-            if (message.content.isNotBlank()) {
-                if (user) Text(message.content, style = MaterialTheme.typography.bodyLarge)
-                else MessageText(message.content)
-            }
-            message.attachments.forEach { attachment ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (attachment.mime.startsWith("image/")) Icons.Outlined.Image else Icons.Outlined.Description,
-                        null, Modifier.size(18.dp))
-                    Text(attachment.name + if (attachment.missing) "（本机文件缺失）" else "", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            if (active && message.content.isBlank()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); MutedNote("正在回复…")
-                }
-            }
+    val speaking = speech?.speakingId == message.id
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        message.attachments.forEach { AttachmentUi(it, Modifier.widthIn(max = if (user) 300.dp else 780.dp)
+            .align(if (user) Alignment.End else Alignment.Start)) }
+        if (active && message.content.isBlank()) Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); MutedNote("正在回复…")
         }
         if (message.failure.isNotBlank() || message.status in setOf("failed", "error", "interrupted")) {
-            Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.padding(top = 10.dp)) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.padding(12.dp)) {
                     Text(message.failure.ifBlank { "回复已中断，已有内容已保留。" },
                         color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
-                    if (!user) TextButton(onClick = { vm.continueReply(message.id) }, enabled = !state.generating,
-                        modifier = Modifier.heightIn(min = 48.dp)) { Text("继续回复") }
+                    if (!user) TextButton(onClick = { vm.continueReply(message.id) }, enabled = !state.generating) { Text("继续回复") }
                 }
             }
         }
         if (message.sources.isNotEmpty()) {
-            Column(Modifier.padding(top = 10.dp)) {
-                MutedNote("参考来源 · 点击将在浏览器打开")
-                message.sources.forEachIndexed { index, source ->
-                    TextButton(onClick = { openHttps(context, source.url) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("${index + 1}. ${source.title.ifBlank { source.url }}")
-                    }
+            MutedNote("参考来源 · 仅点击时在浏览器打开")
+            message.sources.forEachIndexed { index, source ->
+                TextButton(onClick = { openHttps(context, source.url) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("${index + 1}. ${source.title.ifBlank { source.url }}")
                 }
             }
         }
-        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            ActionIcon(Icons.Outlined.ContentCopy, "复制消息", enabled = message.content.isNotEmpty()) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            ActionIcon(Icons.Outlined.ContentCopy, "复制完整消息", enabled = message.content.isNotEmpty()) {
                 copyText(context, message.content)
             }
-            ActionIcon(Icons.Outlined.Share, "分享消息", enabled = message.content.isNotEmpty()) {
-                shareText(context, message.content)
+            ActionIcon(Icons.Outlined.Share, "分享完整消息", enabled = message.content.isNotEmpty()) {
+                scope.launch { shareFullText(context, message.content) }
             }
-            ActionIcon(Icons.Outlined.TextFields, "选择消息文本", enabled = message.content.isNotEmpty()) { selection = true }
+            ActionIcon(Icons.Outlined.TextFields, "选择完整消息文本", enabled = message.content.isNotEmpty()) { selection = true }
+            ActionIcon(if (speaking) Icons.Outlined.StopCircle else Icons.Outlined.VolumeUp,
+                if (speaking) "停止朗读" else if (state.preferences.muted) "取消静音并朗读消息" else "朗读消息",
+                enabled = speech != null && message.content.isNotEmpty() && !active) {
+                if (speaking) speech?.stop() else {
+                    if (state.preferences.muted) vm.preferences { it.copy(muted = false) }
+                    speech?.configure(false, state.preferences.voiceName)
+                    speech?.speak(message.id, message.content)
+                }
+            }
+            if (!user) {
+                IconToggleButton(checked = message.vote == 1, onCheckedChange = { vm.vote(message.id, if (message.vote == 1) 0 else 1) },
+                    modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ThumbUp, "有帮助") }
+                IconToggleButton(checked = message.vote == -1, onCheckedChange = { vm.vote(message.id, if (message.vote == -1) 0 else -1) },
+                    modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ThumbDown, "没有帮助") }
+            }
             Box {
                 ActionIcon(Icons.Outlined.MoreHoriz, "更多消息操作") { menu = true }
                 DropdownMenu(menu, { menu = false }) {
@@ -180,31 +258,9 @@ private fun MessageUi(vm: AmoreViewModel, state: AppState, message: ChatMessage,
             }
         }
     }
-    if (selection) AlertDialog(onDismissRequest = { selection = false }, title = { Text("选择文本") }, text = {
-        SelectionContainer { Text(message.content, Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) }
-    }, confirmButton = { TextButton(onClick = { selection = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("完成") } })
-    if (branch) ConfirmAction("创建新分支？", "将从这条用户消息重新发送，原对话保留。此操作会请求当前模型。", "重新执行",
+    if (selection) FullTextSelection(message.content) { selection = false }
+    if (branch) ConfirmAction("创建新分支？", "将从这条用户消息重新发送，原对话保留。此操作会请求当前模型并可能计费。", "重新执行",
         onDismiss = { branch = false }) { branch = false; vm.reexecute(message.id) }
     if (delete) ConfirmAction("删除消息？", "此消息及其后的本机消息会被删除，无法撤销。", "删除",
-        onDismiss = { delete = false }, destructive = true) { delete = false; vm.deleteFrom(message.id) }
-}
-
-/** A deliberately small renderer: native selectable text and fenced code, not full Markdown/LaTeX. */
-@Composable
-private fun MessageText(content: String) {
-    val parts = remember(content) { content.split("```") }
-    SelectionContainer {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            parts.forEachIndexed { index, part ->
-                if (part.isNotEmpty()) {
-                    if (index % 2 == 0) Text(part.trim('\n'), style = MaterialTheme.typography.bodyLarge,
-                        lineHeight = 26.sp)
-                    else Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-                        Text(part.trim('\n'), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(14.dp))
-                    }
-                }
-            }
-        }
-    }
+        onDismiss = { delete = false }, destructive = true) { delete = false; speech?.stop(); vm.deleteFrom(message.id) }
 }

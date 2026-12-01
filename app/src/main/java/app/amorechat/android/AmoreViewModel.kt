@@ -34,7 +34,7 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
                 delay(200)
                 var latest = initial
                 while (true) latest = saves.tryReceive().getOrNull() ?: break
-                try { repository.save(latest) }
+                try { repository.save(latest);repository.prune(latest) }
                 catch (_: Exception) { withContext(Dispatchers.Main) { notice("本机保存失败，请先导出记录并检查存储空间。") } }
             }
         }
@@ -79,6 +79,21 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
         if (mutable.value.generating) { notice("请先停止当前回复。");return }
         if (mutable.value.sessions.any { it.id==id }) { mutable.update { it.copy(currentSessionId=id,pendingAttachments=emptyList()) };persist() }
     }
+    fun selectSearchResult(sessionId:String,messageId:String) {
+        selectSession(sessionId)
+        if(mutable.value.currentSessionId==sessionId)mutable.update { it.copy(searchTargetMessageId=messageId) }
+    }
+    fun vote(messageId:String,value:Int) {
+        val session=mutable.value.current ?: return
+        message(session.id,messageId) { it.copy(vote=if(it.vote==value)0 else value.coerceIn(-1,1)) }
+    }
+    fun importFolder(uri:Uri) {
+        viewModelScope.launch { try {
+            val attachments=repository.importFolder(uri)
+            mutable.update { it.copy(pendingAttachments=(it.pendingAttachments+attachments).take(8)) }
+            if(attachments.size>8)notice("文件夹含多个附件；本次仅加入前8项，文件仍保留在原处。")
+        }catch(e:Exception){notice(safe(e,"文件夹无法读取。"))} }
+    }
     fun renameSession(id: String,title: String) { if(title.isNotBlank())updateSession(id) { it.copy(title=title.trim().take(120)) } }
     fun pinSession(id: String) { updateSession(id) { it.copy(pinned=!it.pinned) } }
     fun deleteSession(id: String) {
@@ -94,7 +109,7 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
     fun selectModel(id:String) {
         if(mutable.value.generating)return
         val model=mutable.value.allModels.firstOrNull { it.id==id } ?: return
-        preferences { it.copy(selectedModelId=id,thinking=it.thinking&&model.thinking,search=it.search&&model.search) }
+        preferences { it.copy(selectedModelId=id,selectedServerModel=if(model.server)model.stableModel else "",thinking=it.thinking&&model.thinking,search=it.search&&model.search) }
     }
     fun saveModel(profile:ModelProfile,key:String) {
         if(mutable.value.generating)return
@@ -189,8 +204,13 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
                 try {
                     val models=read { api.serverModels(it) }
                     if(epoch!=accountGeneration)return@launch
+                    val wanted=mutable.value.preferences.selectedServerModel
                     mutable.update { it.copy(serverModels=models) }
-                    if(mutable.value.selectedModel==null && models.isNotEmpty())selectModel(models.first().id)
+                    if(wanted.isNotBlank()) {
+                        val same=models.firstOrNull { it.stableModel.equals(wanted,true) }
+                        if(same!=null)selectModel(same.id)
+                        else preferences { it.copy(selectedModelId="") }
+                    }else if(mutable.value.selectedModel==null && models.isNotEmpty())selectModel(models.first().id)
                 }catch(_:Exception){}
                 try { val page=read { api.ledger(it) };if(epoch==accountGeneration)mutable.update { it.copy(ledger=page.items) } }catch(_:Exception){}
                 try { val config=api.publicConfig();mutable.update { it.copy(config=config) } }catch(_:Exception){}
@@ -201,6 +221,7 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun foreground() {
         if(!archiveReady || mutable.value.generating)return
+        readCachedConfig(getApplication())?.let { config->mutable.update { it.copy(config=config) } }
         if(System.currentTimeMillis()-lastForeground<15_000)return
         lastForeground=System.currentTimeMillis();refreshAccount()
     }
@@ -238,7 +259,6 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
         val model=mutable.value.selectedModel ?: run { notice("请先选择可用模型。");return }
         if(mutable.value.generating)return
         val outgoing=ChatPolicy.outgoing(history)
-        if(!ChatPolicy.validContext(outgoing)) { notice("当前完整上下文超出首版发送范围，请新建对话或手动整理。原文没有被裁剪或删除。");return }
         val answer=resume?.copy(status="streaming",failure="") ?: ChatMessage(role="assistant",status="streaming")
         if(resume==null)updateSession(sessionId) { it.copy(messages=history+answer) }
         else message(sessionId,answer.id) { answer }
@@ -246,6 +266,7 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
         val opts=mutable.value.preferences
         val identity=auth?.account?.id
         mutable.update { it.copy(generating=true) }
+        ChatLeaseService.begin(getApplication()) { stop() }
         chatJob=viewModelScope.launch {
             val content=StringBuilder(answer.content);val reasoning=StringBuilder(answer.reasoning)
             var exposed=false;var completed=false;var lastPublish=0L;var sources=answer.sources
@@ -257,10 +278,12 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             try {
-                val requestHistory=if(resume==null)outgoing else outgoing+ChatMessage(role="user",content="请从上一条未完成回复的末尾继续，不要重复已有内容。")
-                val request=ChatRequest(model,requestHistory,opts.thinking&&model.thinking,opts.search&&model.search)
                 var credential=if(model.server)token() else withContext(Dispatchers.IO) { secrets.modelKey(model.id) }.orEmpty()
                 if(credential.isBlank())throw AppFailure("config","此模型没有已保存的 API Key，请在设置中填写。")
+                val compacted=compactHistory(sessionId,outgoing,model,credential,ticket)
+                val requestHistory=if(resume==null)compacted else compacted+ChatMessage(role="user",content="请从上一条未完成回复的末尾继续，不要重复已有内容。")
+                if(!ChatPolicy.validContext(requestHistory))throw AppFailure("context","本次有界压缩后仍超出接口消息范围；原文未裁剪，请新建对话或整理历史。")
+                val request=ChatRequest(model,requestHistory,opts.thinking&&model.thinking,opts.search&&model.search)
                 var retried=false
                 while(true) {
                     try {
@@ -298,11 +321,37 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
                 if(ticket==liveGeneration)message(sessionId,answer.id) { it.copy(status="failed",content=content.toString(),reasoning=reasoning.toString(),failure=safe(e,"网络请求未完成，已有内容已保留。"),sources=sources) }
             }finally {
                 if(ticket==liveGeneration) {
+                    ChatLeaseService.end(getApplication())
                     mutable.update { it.copy(generating=false) };persist()
                     if(model.server)refreshAccount()
                 }
             }
         }
+    }
+    private suspend fun compactHistory(sessionId:String,history:List<ChatMessage>,model:ModelProfile,credential:String,ticket:Long):List<ChatMessage> {
+        val existing=mutable.value.sessions.firstOrNull { it.id==sessionId }?.compaction
+        val plan=withContext(Dispatchers.Default) { ContextCompactor.plan(history,existing) } ?: return history
+        plan.cached?.let { return plan.request(it) }
+        var summary="";var stopped=false
+        val prompt=withContext(Dispatchers.Default) { ContextCompactor.prompt(plan) }
+        // Exactly one summary request. No protocol/paid retries, no search/thinking, no originals changed.
+        try {
+            engine.stream(ChatRequest(model.copy(maxOutput=minOf(model.maxOutput,2048)),listOf(ChatMessage(role="user",content=prompt)),false,false),credential) { event ->
+                currentCoroutineContext().ensureActive()
+                if(ticket!=liveGeneration)throw CancellationException()
+                when(event) {
+                    is ChatEvent.Text -> { summary+=event.value;if(summary.length>ContextCompactor.MAX_SUMMARY)throw AppFailure("summary","摘要过长，已停止；原文未改变。") }
+                    is ChatEvent.Completed -> stopped=event.finish=="stop"
+                    else -> Unit
+                }
+            }
+        }catch(e:CancellationException){throw e}
+        catch(e:Exception){throw AppFailure("summary","自动摘要未完成，原文已保留；未自动重试付费请求。")}
+        if(!stopped||summary.isBlank()||ticket!=liveGeneration)throw AppFailure("summary","摘要无效，原文已保留。")
+        val state=CompactionState(summary.trim(),plan.covered,plan.digest,plan.latestUser)
+        if(!ContextCompactor.valid(state,history)||ContextCompactor.tokens(summary)>=plan.source.sumOf { ContextCompactor.tokens(it.content) })throw AppFailure("summary","摘要无法安全替换历史，原文未改变。")
+        updateSession(sessionId) { it.copy(compaction=state) }
+        return plan.request(state)
     }
     fun stop() { engine.cancel();chatJob?.cancel() }
     fun regenerate(messageId:String) {
@@ -360,7 +409,17 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
         mutable.update { it.copy(sessions=added+it.sessions,importPreview=null) };persist()
         notice("已导入 ${added.size} 个会话；重复记录未重复添加。")
     }
-    fun dismissImport() { mutable.update { it.copy(importPreview=null) } }
+    fun prepareImportBytes(bytes:ByteArray,name:String) {
+        viewModelScope.launch { try {
+            val preview=repository.prepareImport(bytes,name,mutable.value.sessions)
+            mutable.update { it.copy(importPreview=preview) }
+        }catch(e:Exception){notice(safe(e,"官方ZIP无法校验，原有聊天未改变。"))} }
+    }
+    fun dismissImport() {
+        val preview=mutable.value.importPreview
+        mutable.update { it.copy(importPreview=null) }
+        if(preview!=null)viewModelScope.launch { repository.discardImport(preview) }
+    }
     fun exportTo(uri:Uri) {
         val snapshot=archive()
         viewModelScope.launch {try {

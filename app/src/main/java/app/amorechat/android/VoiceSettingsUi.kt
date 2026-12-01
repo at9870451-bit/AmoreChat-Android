@@ -1,0 +1,77 @@
+package app.amorechat.android
+
+import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+
+@Composable
+internal fun VoiceSettingsUi(vm: AmoreViewModel, state: AppState) {
+    val context = LocalContext.current.applicationContext
+    var engine by remember { mutableStateOf<TextToSpeech?>(null) }
+    var voices by remember { mutableStateOf<List<Voice>>(emptyList()) }
+    var selected by remember(state.preferences.voiceName) { mutableStateOf(state.preferences.voiceName) }
+    var ready by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    DisposableEffect(context) {
+        var alive = true
+        lateinit var tts: TextToSpeech
+        tts = TextToSpeech(context) { status ->
+            Handler(Looper.getMainLooper()).post {
+                if (alive) {
+                    if (status == TextToSpeech.SUCCESS) {
+                        voices = runCatching { tts.voices.orEmpty().filter {
+                            !it.isNetworkConnectionRequired && !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+                        }.sortedWith(compareBy({ it.locale.toLanguageTag() }, { it.name })) }.getOrDefault(emptyList())
+                        ready = true
+                    } else error = "语音引擎初始化失败。"
+                }
+            }
+        }
+        engine = tts
+        onDispose { alive = false; tts.stop(); tts.shutdown(); engine = null }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        SectionCard(tr("系统语音")) {
+            CapabilitySwitch(tr("静音"), tr("默认不自动朗读；试听仅在点击后播放。"), state.preferences.muted) { value ->
+                engine?.stop(); vm.preferences { it.copy(muted = value) }
+            }
+        }
+        MutedNote(tr("只列出本机可用、无需网络的系统 TTS 语音。不调用外部语音服务。"))
+        if (!ready && error.isBlank()) CircularProgressIndicator()
+        if (ready && voices.isEmpty()) MutedNote(tr("未找到可用的离线系统语音，请在 Android 系统设置安装语音数据。"))
+        voices.forEach { voice ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { selected = voice.name }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected == voice.name, onClick = { selected = voice.name })
+                Column(Modifier.weight(1f)) {
+                    Text(voice.locale.getDisplayName(voice.locale))
+                    Text(voice.name, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        OutlinedButton(onClick = {
+            val voice = voices.firstOrNull { it.name == selected }
+                ?: voices.firstOrNull { it.name == engine?.defaultVoice?.name } ?: voices.firstOrNull()
+            if (voice != null) {
+                engine?.stop(); engine?.voice = voice
+                val sample = when (voice.locale.language) { "zh" -> "你好，这是语音试听。"; else -> "Hello, this is a voice preview." }
+                if (engine?.speak(sample, TextToSpeech.QUEUE_FLUSH, null, "amore.voice.preview") == TextToSpeech.ERROR) error = "语音引擎初始化失败。"
+            }
+        }, enabled = ready && voices.isNotEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { T("试听") }
+        Button(onClick = {
+            engine?.stop()
+            vm.preferences { it.copy(voiceName = selected) }
+        }, enabled = ready && voices.any { it.name == selected }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { T("确认保存") }
+        if (error.isNotBlank()) Text(tr(error), color = MaterialTheme.colorScheme.error)
+    }
+}

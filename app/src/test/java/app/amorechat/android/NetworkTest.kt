@@ -86,6 +86,17 @@ class NetworkTest {
         assertEquals(2048, on.getInt("max_tokens")); assertFalse(on.has("amore_thinking"))
         assertFalse(body(base.copy(model = "qwen3"), false, false).getBoolean("enable_thinking"))
     }
+    @Test fun historicalMissingAttachmentsAreMarkedNotFetchedAndSearchUsesRealServerKey() = runBlocking {
+        val model=ModelProfile(id="server:7",name="Synthetic",baseUrl="$BACKEND_ORIGIN/api/v1/ai",model="7",server=true,search=true)
+        val body=chatBody(ChatRequest(model,listOf(ChatMessage(role="user",content="old",attachments=listOf(Attachment(name="missing.png",mime="image/png",missing=true)))),false,true),File("unused"))
+        assertTrue(body.getBoolean("amore_web_search"))
+        assertTrue(body.getJSONArray("messages").getJSONObject(0).getString("content").contains("原件缺失"))
+        assertFalse(body.toString().contains("image_url"))
+        val generic=chatBody(ChatRequest(ModelProfile(name="No reasoning",baseUrl="https://api.example.com",model="generic",thinking=false),listOf(ChatMessage(role="user",content="hello")),false,false),File("unused"))
+        assertFalse(generic.has("thinking"));assertFalse(generic.has("reasoning_effort"))
+        val router=chatBody(ChatRequest(model.copy(id="local",baseUrl="https://openrouter.ai/api/v1",model="generic",server=false),listOf(ChatMessage(role="user",content="hello")),false,true),File("unused"))
+        assertEquals("web",router.getJSONArray("plugins").getJSONObject(0).getString("id"))
+    }
     @Test fun remoteImageAndUnsupportedPdfNeverLeaveDevice() = runBlocking {
         val model = ModelProfile(name = "Synthetic", baseUrl = "https://api.example.com", model = "synthetic")
         for (attachment in listOf(Attachment(name = "x.png", mime = "image/png", localPath = "https://example.com/x.png"), Attachment(name = "x.pdf", mime = "application/pdf", localPath = "/synthetic/x.pdf"))) {

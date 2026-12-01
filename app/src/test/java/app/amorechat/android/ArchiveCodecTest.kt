@@ -59,6 +59,48 @@ class ArchiveCodecTest {
     @Test fun syntacticallyValidButMissingMessagesIsNotAnEmptyHistory() {
         failure("""{"format":"amorechat-android-v1","models":[],"preferences":{},"sessions":[{"id":"s"}]}""")
     }
+    @Test fun expandedFieldsRoundTripAndCompactionExportIsOptIn() {
+        val old = sample()
+        val cache = CompactionState("摘要", listOf("m"), "not-verified-by-codec", "m")
+        val a = old.copy(sessions = old.sessions.map { s -> s.copy(compaction = cache, messages = s.messages.map { m ->
+            m.copy(vote = -1, reasoningMillis = Long.MAX_VALUE, attachments = m.attachments +
+                Attachment("meta", "metadata.json", "application/json", text = """{"tool":"合成"}""", localOnly = true))
+        }) }, preferences = old.preferences.copy(language = "en", voiceName = "voice", muted = false, backgroundRefresh = true),
+            models = old.models.map { it.copy(thinkingProtocol = "openai") })
+        assertEquals(a, ArchiveCodec.decode(ArchiveCodec.encode(a)))
+        assertNull(ArchiveCodec.decode(ArchiveCodec.encode(a, portable = true)).sessions.single().compaction)
+        assertEquals(cache, ArchiveCodec.decode(ArchiveCodec.encode(a, portable = true, includeCompaction = true)).sessions.single().compaction)
+        val root = JSONObject(ArchiveCodec.encode(old).toString(Charsets.UTF_8))
+        val p = root.getJSONObject("preferences")
+        listOf("language", "voiceName", "muted", "backgroundRefresh").forEach { p.remove(it) }
+        root.getJSONArray("models").getJSONObject(0).remove("thinkingProtocol")
+        assertEquals(old, ArchiveCodec.decode(root.toString().toByteArray()))
+    }
+    @Test fun portableMetadataStripsPathsAndCredentialsWithoutChangingLocalCopy() {
+        val raw = """{"export_path":"chat_sessions/s_files/a.png","token":"SYNTHETIC_SECRET","unknown":{"localURL":"file:///private/x","risk":"keep"}}"""
+        val a = Archive(listOf(ChatSession("s", messages = listOf(ChatMessage("m", "user", attachments = listOf(
+            Attachment("meta", "metadata.json", "application/json", text = raw, localOnly = true)))))))
+        assertEquals(raw, ArchiveCodec.decode(ArchiveCodec.encode(a)).sessions.single().messages.single().attachments.single().text)
+        val exported = ArchiveCodec.encode(a, portable = true).toString(Charsets.UTF_8)
+        assertFalse(exported.contains("SYNTHETIC_SECRET"))
+        assertFalse(exported.contains("/private/"))
+        assertFalse(exported.contains("export_path"))
+        assertTrue(exported.contains("keep"))
+    }
+    @Test fun iosSessionArrayUsesReferenceDatesAndKeepsCommonFields() {
+        val a = Archive(listOf(ChatSession("00000000-0000-4000-8000-000000000001", messages = listOf(
+            ChatMessage("00000000-0000-4000-8000-000000000002", "assistant", "合成", createdAt = 978307201500L,
+                vote = 1, reasoningMillis = 42)), updatedAt = 978307200000L, pinned = true)))
+        val bytes = ArchiveCodec.encodeIos(a)
+        val s = ImportCodec.prepare(bytes, "ios.json").sessions.single()
+        assertEquals(a.sessions.single().id, s.id)
+        assertEquals(a.sessions.single().updatedAt, s.updatedAt)
+        assertEquals(a.sessions.single().messages.single().createdAt, s.messages.single().createdAt)
+        assertEquals(1, s.messages.single().vote)
+        assertEquals(42L, s.messages.single().reasoningMillis)
+        assertTrue(s.pinned)
+    }
+
     private fun failure(json: String) {
         try { ArchiveCodec.decode(json.toByteArray(Charsets.UTF_8)); fail("expected AppFailure") }
         catch (e: AppFailure) {
