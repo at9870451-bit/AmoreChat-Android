@@ -175,6 +175,7 @@ internal class CompletionParser(private val server: Boolean, private val emit: s
     private var visible = false
     private var done = false
     private var completed = false
+    val terminalReceived: Boolean get() = terminal != null
     private var balance: Long? = null
     private val sources = LinkedHashMap<String, WebSource>()
 

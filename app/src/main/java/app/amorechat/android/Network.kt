@@ -250,8 +250,11 @@ class HttpChatEngine(context: Context) : ChatEngine {
                             currentCoroutineContext().ensureActive()
                             val n = input.read(bytes); if (n < 0) break
                             sse.feed(bytes, n)
+                            // The terminal frame is complete; do not wait for EOF on a
+                            // keep-alive stream. Server accounting metadata is in this frame.
+                            if (parser.terminalReceived) break
                         }
-                        sse.finish()
+                        if (!parser.terminalReceived) sse.finish()
                     }
                     currentCoroutineContext().ensureActive()
                     parser.finish()
@@ -278,7 +281,7 @@ internal suspend fun chatBody(request: ChatRequest, media: File): JSONObject {
         currentCoroutineContext().ensureActive()
         // Only conversation text goes on the wire: no user ID, system metadata, reasoning or local paths.
         if (message.role !in setOf("user", "assistant")) continue
-        if (message.role == "assistant" && (message.status != "done" || message.content.isBlank())) continue
+        if (message.role == "assistant" && message.content.isBlank()) continue
         if (message.role != "user" && message.attachments.isNotEmpty()) throw localFailure("attachment")
         if (message.attachments.size > 8) throw localFailure("attachment")
         val text = StringBuilder(message.content)
@@ -315,7 +318,7 @@ internal suspend fun chatBody(request: ChatRequest, media: File): JSONObject {
     val thinking = request.thinking && model.thinking
     val search = request.search && model.search
     if (model.server) {
-        body.put("amore_thinking", thinking).put("amore_search", search)
+        body.put("amore_thinking", thinking).put("amore_web_search", search)
     } else {
         val name = model.model.lowercase()
         when {
@@ -327,9 +330,13 @@ internal suspend fun chatBody(request: ChatRequest, media: File): JSONObject {
                     it.put("budget_tokens", minOf(1024, model.maxOutput - 1))
                 }
             })
-            else -> body.put("thinking", JSONObject().put("type", if (thinking) "enabled" else "disabled"))
+            else -> if (model.thinking) body.put("reasoning_effort", if (thinking) "high" else "none")
         }
-        if (search) body.put("web_search_options", JSONObject())
+        if (search) {
+            val host = URI(model.baseUrl).host.lowercase()
+            if (host == "openrouter.ai" || host.endsWith(".openrouter.ai")) body.put("plugins", JSONArray().put(JSONObject().put("id", "web")))
+            else body.put("web_search_options", JSONObject())
+        }
     }
     return body
 }

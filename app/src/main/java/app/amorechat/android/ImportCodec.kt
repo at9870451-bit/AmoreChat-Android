@@ -282,7 +282,7 @@ object ImportCodec {
     private fun iosDate(value: Any?): Long = when {
         value == null || value == JSONObject.NULL -> 0
         value is String -> Instant.parse(value).toEpochMilli()
-        value is Number -> BigDecimal(value.toString()).multiply(BigDecimal(1000)).add(BigDecimal(978307200000L)).toBigInteger().longValueExact()
+        value is Number -> BigDecimal(value.toString()).multiply(BigDecimal(1000)).add(BigDecimal(978307200000L)).toBigInteger().toString().toLongOrNull() ?: Wire.fail("import_invalid")
         else -> Wire.fail("import_invalid")
     }
     private fun genericDate(value: Any?): Long = when {

@@ -120,24 +120,28 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
         if(uri.scheme!="https" || uri.host.isNullOrBlank() || uri.userInfo!=null || uri.query!=null || uri.fragment!=null || uri.rawPath.contains('%') || raw.contains('\\'))throw AppFailure("config","接口必须是无用户名、查询参数或片段的 HTTPS 地址。")
     }
 
+    private suspend fun commitAuthLocked(value:AuthSession?,epoch:Long) {
+        if(epoch!=accountGeneration)throw CancellationException()
+        withContext(Dispatchers.IO) { secrets.saveSession(value) }
+        if(epoch!=accountGeneration)throw CancellationException()
+        auth=value
+    }
     private suspend fun token():String = authMutex.withLock {
         val saved=auth ?: throw AppFailure("unauthorized","请在设置中的账号管理登录。")
         if(saved.renewalRequired || saved.refreshPending)throw AppFailure("session","登录续期未确认，请重新登录；这不表示账号停用。")
         if(saved.expiresAt-System.currentTimeMillis()>45_000)return@withLock saved.token
         val refresh=saved.refreshToken ?: throw AppFailure("session","登录已到期，请重新登录。")
         val epoch=accountGeneration
-        auth=saved.copy(refreshPending=true)
-        withContext(Dispatchers.IO) { secrets.saveSession(auth) }
+        commitAuthLocked(saved.copy(refreshPending=true),epoch)
         try {
             val result=api.refresh(refresh)
             if(epoch!=accountGeneration)throw CancellationException()
             if(result.account.id!=saved.account.id)throw AppFailure("session","登录身份已改变，请重新登录。")
-            withContext(Dispatchers.IO) { secrets.saveSession(result) };auth=result
+            commitAuthLocked(result,epoch)
             mutable.update { it.copy(account=result.account) };result.token
         }catch(e:Exception) {
             if(epoch==accountGeneration) {
-                auth=auth?.copy(renewalRequired=true)
-                withContext(Dispatchers.IO) { secrets.saveSession(auth) }
+                withContext(NonCancellable) { commitAuthLocked(auth?.copy(renewalRequired=true),epoch) }
                 mutable.update { it.copy(accountStatus="需要重新登录；本机内容保留") }
             }
             throw e
@@ -165,7 +169,7 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val result=if(register)api.register(username.trim(),password,inviteCode.trim().uppercase(Locale.ROOT)) else api.login(username.trim(),password)
                 if(epoch!=accountGeneration)throw CancellationException()
-                withContext(Dispatchers.IO) { secrets.saveSession(result) };auth=result
+                authMutex.withLock { commitAuthLocked(result,epoch) }
                 mutable.update { it.copy(account=result.account,accountStatus="已连接",accountBusy=false) };refreshAccount()
             }catch(e:CancellationException){throw e}
             catch(e:Exception){if(epoch==accountGeneration)mutable.update { it.copy(accountBusy=false,notice=safe(e,"登录未完成，请检查网络。")) }}
@@ -180,8 +184,7 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
                 val profile=read { api.me(it) }
                 if(epoch!=accountGeneration)return@launch
                 if(!profile.enabled)throw AppFailure("disabled","服务器确认账号已停用，请联系管理员；本机内容保留。")
-                auth=auth?.copy(account=profile)
-                withContext(Dispatchers.IO) { secrets.saveSession(auth) }
+                authMutex.withLock { commitAuthLocked(auth?.copy(account=profile),epoch) }
                 mutable.update { it.copy(account=profile,accountStatus="已连接",lastAccountSync=System.currentTimeMillis()) }
                 try {
                     val models=read { api.serverModels(it) }
@@ -203,11 +206,13 @@ class AmoreViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun logout() {
         if(mutable.value.generating) { notice("请先停止正在生成的回复再退出。");return }
-        val old=auth;accountGeneration++;accountJob?.cancel();auth=null
+        val old=auth;val epoch=++accountGeneration;accountJob?.cancel();auth=null
         mutable.update { it.copy(account=null,serverModels=emptyList(),ledger=emptyList(),accountBusy=false,accountStatus="访客 · 聊天只保存在本机") }
         if(mutable.value.preferences.selectedModelId.startsWith("server:"))preferences { it.copy(selectedModelId="") }
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { secrets.saveSession(null);secrets.clearCdnCookies() }
+            authMutex.withLock {
+                if(epoch==accountGeneration)withContext(Dispatchers.IO) { secrets.saveSession(null);secrets.clearCdnCookies() }
+            }
             if(old!=null)try { api.logout(old.token) } catch(_:Exception){}
         }
     }
