@@ -15,12 +15,12 @@ class AmoreViewModel private constructor(application: Application,
     private val repository:ArchiveRepository,private val secrets:SecretStore,
     private val api:AmoreApi,private val engine:ChatEngine,
     private val leaseBegin:((()->Unit)->Unit),private val leaseEnd:()->Unit,
-    private val io:kotlin.coroutines.CoroutineContext,
+    private val io:kotlin.coroutines.CoroutineContext, private val compute:kotlin.coroutines.CoroutineContext,
 ) : AndroidViewModel(application) {
     constructor(application:Application):this(application,LocalArchiveRepository(application),AndroidSecretStore(application),HttpAmoreApi(application),HttpChatEngine(application),
-        { stop->ChatLeaseService.begin(application,stop) },{ ChatLeaseService.end(application) },Dispatchers.IO)
+        { stop->ChatLeaseService.begin(application,stop) },{ ChatLeaseService.end(application) },Dispatchers.IO,Dispatchers.Default)
     internal constructor(application:Application,repository:ArchiveRepository,secrets:SecretStore,api:AmoreApi,engine:ChatEngine):
-        this(application,repository,secrets,api,engine,{ _-> },{},kotlin.coroutines.EmptyCoroutineContext)
+        this(application,repository,secrets,api,engine,{ _-> },{},kotlin.coroutines.EmptyCoroutineContext,kotlin.coroutines.EmptyCoroutineContext)
     private val mutable = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = mutable.asStateFlow()
     private val saves = Channel<Archive>(Channel.CONFLATED)
@@ -344,10 +344,10 @@ class AmoreViewModel private constructor(application: Application,
     }
     private suspend fun compactHistory(sessionId:String,history:List<ChatMessage>,model:ModelProfile,credential:String,ticket:Long):List<ChatMessage> {
         val existing=mutable.value.sessions.firstOrNull { it.id==sessionId }?.compaction
-        val plan=withContext(Dispatchers.Default) { ContextCompactor.plan(history,existing) } ?: return history
+        val plan=withContext(compute) { ContextCompactor.plan(history,existing) } ?: return history
         plan.cached?.let { return plan.request(it) }
         var summary="";var stopped=false
-        val prompt=withContext(Dispatchers.Default) { ContextCompactor.prompt(plan) }
+        val prompt=withContext(compute) { ContextCompactor.prompt(plan) }
         // Exactly one summary request. No protocol/paid retries, no search/thinking, no originals changed.
         try {
             engine.stream(ChatRequest(model.copy(maxOutput=minOf(model.maxOutput,2048)),listOf(ChatMessage(role="user",content=prompt)),false,false),credential) { event ->
