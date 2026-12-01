@@ -1,0 +1,350 @@
+package app.amorechat.android
+
+import android.content.Context
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.net.URI
+import java.net.SocketTimeoutException
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import okhttp3.Call
+import okhttp3.CookieJar
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
+internal fun isolatedClient(): OkHttpClient = OkHttpClient.Builder()
+    .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+    .cookieJar(CookieJar.NO_COOKIES).cache(null)
+    .connectTimeout(20, TimeUnit.SECONDS).readTimeout(180, TimeUnit.SECONDS)
+    .writeTimeout(30, TimeUnit.SECONDS).callTimeout(180, TimeUnit.SECONDS).build()
+
+private suspend fun <T> networkBoundary(provider: Boolean = false, block: suspend () -> T): T = try {
+    withTimeout(180_000) { withContext(Dispatchers.IO) { block() } }
+} catch (_: TimeoutCancellationException) {
+    currentCoroutineContext().ensureActive(); throw localFailure("timeout")
+} catch (e: CancellationException) { throw e
+} catch (e: AppFailure) { throw e
+} catch (_: SocketTimeoutException) { throw localFailure("timeout")
+} catch (_: IOException) {
+    currentCoroutineContext().ensureActive(); throw localFailure(if (provider) "provider" else "network")
+} catch (_: Exception) { throw localFailure(if (provider) "provider" else "protocol") }
+
+private suspend fun <T> useCall(call: Call, block: suspend (Response) -> T): T = coroutineScope {
+    // This child is registered before blocking execute/read. Cancellation closes the socket immediately.
+    val watcher = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+        try { awaitCancellation() } finally { call.cancel() }
+    }
+    try { call.execute().use { currentCoroutineContext().ensureActive(); block(it) } }
+    finally { watcher.cancel() }
+}
+
+internal object ProviderUrls {
+    fun endpoint(base: String, resource: String): String {
+        try {
+            if (base.length !in 1..2048 || base.any { it.isWhitespace() || it.isISOControl() || it == '\\' }) throw localFailure("validation")
+            val u = URI(base)
+            val host = u.host?.lowercase() ?: throw localFailure("validation")
+            if (u.scheme != "https" || u.rawUserInfo != null || u.rawQuery != null || u.rawFragment != null ||
+                u.port !in listOf(-1, 443) || host == "localhost" || host.endsWith(".localhost") ||
+                host.endsWith(".local") || host == "daykai.asia" || host.endsWith(".daykai.asia") ||
+                host.contains(':') || host.matches(Regex("[0-9.]+")) || !host.contains('.') ||
+                host.any { it !in 'a'..'z' && it !in '0'..'9' && it != '-' && it != '.' }) throw localFailure("validation")
+            val path = u.rawPath.orEmpty().trimEnd('/')
+            if (path.contains('%') || path.contains("//") || path.split('/').any { it == "." || it == ".." } ||
+                path.contains("/chat/completions") || path.endsWith("/models")) throw localFailure("validation")
+            val apiPath = if (path.endsWith("/v1")) path else "$path/v1"
+            if (resource !in listOf("models", "chat/completions")) throw localFailure("validation")
+            return "https://$host$apiPath/$resource"
+        } catch (e: AppFailure) { throw e } catch (_: Exception) { throw localFailure("validation") }
+    }
+}
+
+private fun bearer(builder: Request.Builder, credential: String): Request.Builder {
+    if (credential.isBlank() || credential.length > 16_384 || credential.any { it.code !in 33..126 }) throw localFailure("validation")
+    return builder.header("Authorization", "Bearer $credential")
+}
+
+internal fun serverRequest(path: String, token: String? = null, json: JSONObject? = null): Request {
+    if (!path.startsWith("/api/v1/") || path.contains("..") || path.contains('?') || path.contains('#')) throw localFailure("validation")
+    val b = Request.Builder().url(BACKEND_ORIGIN + path).header("Accept", "application/json")
+        .header("Cache-Control", "no-store").header("User-Agent", "AmoreChat-Android/$APP_VERSION")
+    if (token != null) bearer(b, token)
+    CdnCookies.snapshot()?.let { b.header("Cookie", it.cookie).header("User-Agent", it.userAgent) }
+    if (json != null) b.post(json.toString().toRequestBody(JSON_TYPE))
+    return b.build()
+}
+
+internal fun providerRequest(url: String, key: String, json: JSONObject? = null): Request {
+    val b = bearer(Request.Builder().url(url), key).header("Accept", "application/json")
+        .header("Cache-Control", "no-store").header("User-Agent", "AmoreChat-Android/$APP_VERSION")
+    if (json != null) b.post(json.toString().toRequestBody(JSON_TYPE))
+    return b.build()
+}
+
+private suspend fun bounded(input: InputStream, limit: Int): ByteArray {
+    val output = ByteArrayOutputStream(); val bytes = ByteArray(8192)
+    while (true) {
+        currentCoroutineContext().ensureActive()
+        val n = input.read(bytes); if (n < 0) break
+        if (output.size().toLong() + n > limit) throw localFailure("too_large")
+        output.write(bytes, 0, n)
+    }
+    return output.toByteArray()
+}
+private fun jsonType(type: String?): Boolean = type.orEmpty().substringBefore(';').trim().lowercase().let {
+    it == "application/json" || it.endsWith("+json")
+}
+private suspend fun responseJson(response: Response, server: Boolean, emptyAllowed: Boolean = false): JSONObject {
+    val type = response.header("Content-Type")
+    if (!response.isSuccessful) {
+        val text = try { response.body?.byteStream()?.let { strictUtf8(bounded(it, 64 * 1024)) } } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        throw responseFailure(response.code, type, text, server)
+    }
+    val bytes = response.body?.byteStream()?.let { bounded(it, 2 * 1024 * 1024) } ?: byteArrayOf()
+    if (emptyAllowed && bytes.isEmpty()) return JSONObject()
+    val text = strictUtf8(bytes).removePrefix("\uFEFF")
+    if (type.orEmpty().contains("html", true) || text.trimStart().startsWith('<')) throw localFailure(if (server) "gateway" else "provider")
+    if (!jsonType(type)) throw localFailure(if (server) "protocol" else "provider")
+    val root = jsonObject(text)
+    if (root.has("error") && !root.isNull("error")) throw responseFailure(response.code, type, text, server)
+    return root
+}
+
+class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
+    private val server = isolatedClient()
+    private val provider = isolatedClient()
+    private suspend fun request(path: String, token: String? = null, body: JSONObject? = null, empty: Boolean = false): JSONObject = networkBoundary {
+        useCall(server.newCall(serverRequest(path, token, body))) { responseJson(it, true, empty) }
+    }
+    override suspend fun login(username: String, password: String): AuthSession = auth(request("/api/v1/auth/login", body = JSONObject().put("username", username).put("password", password)))
+    override suspend fun register(username: String, password: String, inviteCode: String): AuthSession = auth(request("/api/v1/auth/register", body = JSONObject().put("username", username).put("password", password).put("inviteCode", inviteCode)))
+    override suspend fun me(token: String): Account = account(request("/api/v1/auth/me", token))
+    override suspend fun refresh(refreshToken: String): AuthSession = auth(request("/api/v1/auth/refresh", body = JSONObject().put("refreshToken", refreshToken)))
+    override suspend fun logout(token: String) {
+        try { request("/api/v1/auth/logout", token, JSONObject(), true) } finally { CdnCookies.clear() }
+    }
+    override suspend fun serverModels(token: String): List<ModelProfile> {
+        val a = request("/api/v1/ai/models", token).optJSONArray("data") ?: throw localFailure("protocol")
+        if (a.length() > 2000) throw localFailure("too_large")
+        return (0 until a.length()).map { i ->
+            val o = a.optJSONObject(i) ?: throw localFailure("protocol")
+            val id = positiveId(o.opt("id"))
+            ModelProfile(id = "server:$id", name = requiredString(o, "label", 200), baseUrl = "$BACKEND_ORIGIN/api/v1/ai",
+                model = id.toString(), server = true, thinking = o.optBoolean("supportsThinking", false),
+                search = o.optBoolean("supportsWebSearch", false), maxOutput = o.optInt("maxOutputTokens", 4096).coerceIn(1, 32768))
+        }
+    }
+    override suspend fun ledger(token: String): LedgerPage {
+        val root = request("/api/v1/tokens/ledger", token)
+        val a = root.optJSONArray("items") ?: throw localFailure("protocol")
+        if (a.length() > 1000) throw localFailure("too_large")
+        return LedgerPage(requiredLong(root, "balance"), (0 until a.length()).map { i ->
+            val o = a.optJSONObject(i) ?: throw localFailure("protocol")
+            LedgerEntry(positiveId(o.opt("id")), requiredLong(o, "delta"), requiredLong(o, "balanceAfter"),
+                requiredString(o, "reason", 500), requiredString(o, "createdAt", 100))
+        })
+    }
+    override suspend fun publicConfig(): PublicConfig {
+        val o = request("/api/v1/public/config")
+        return PublicConfig(requiredLong(o, "signupTokenBonus"), requiredLong(o, "inviteTokenBonus"))
+    }
+    override suspend fun help(): HelpPage {
+        val o = request("/api/v1/public/help")
+        val a = o.optJSONArray("images") ?: JSONArray()
+        val images = (0 until minOf(a.length(), 8)).mapNotNull { i ->
+            val p = a.opt(i) as? String ?: return@mapNotNull null
+            if (p.matches(Regex("/api/v1/public/(help-image|ad-image)/[0-9a-f-]{36}\\.(png|jpg)"))) BACKEND_ORIGIN + p else null
+        }
+        val qq = o.optString("qqLink").let { s -> safeSourceUrl(s)?.takeIf { URI(it).host.lowercase().let { h -> h == "qq.com" || h.endsWith(".qq.com") } }.orEmpty() }
+        return HelpPage(o.optString("title").take(120), o.optString("body").take(20_000), images, o.optString("qqGroup").take(32), qq)
+    }
+    override suspend fun feedback(token: String, content: String, contact: String, requestId: String): String {
+        if (content.isBlank() || content.length > 5000 || contact.length > 160 || !requestId.matches(Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"))) throw localFailure("validation")
+        val o = request("/api/v1/feedback", token, JSONObject().put("content", content).put("contact", contact).put("requestId", requestId).put("appVersion", APP_VERSION))
+        return positiveId(o.opt("id")).toString()
+    }
+    override suspend fun discover(baseUrl: String, apiKey: String): List<String> = networkBoundary(true) {
+        val url = ProviderUrls.endpoint(baseUrl, "models")
+        val o = useCall(provider.newCall(providerRequest(url, apiKey))) { responseJson(it, false) }
+        val a = o.optJSONArray("data") ?: throw localFailure("provider")
+        if (a.length() > 5000) throw localFailure("too_large")
+        (0 until a.length()).map { requiredString(a.optJSONObject(it) ?: throw localFailure("provider"), "id", 200) }.distinct()
+    }
+}
+
+private fun positiveId(value: Any?): Long {
+    val id = when (value) { is Number -> value.toString().toLongOrNull(); is String -> value.toLongOrNull(); else -> null }
+    return id?.takeIf { it > 0 } ?: throw localFailure("protocol")
+}
+private fun requiredLong(o: JSONObject, key: String): Long = (o.opt(key) as? Number)?.toString()?.toLongOrNull() ?: throw localFailure("protocol")
+private fun requiredString(o: JSONObject, key: String, max: Int): String = (o.opt(key) as? String)?.takeIf { it.length <= max } ?: throw localFailure("protocol")
+private fun account(o: JSONObject): Account = Account(positiveId(o.opt("id")), requiredString(o, "username", 100), requiredLong(o, "tokenBalance"),
+    requiredString(o, "inviteCode", 100), o.optInt("inviteCount", 0), o.optBoolean("enabled", true))
+private fun auth(o: JSONObject): AuthSession {
+    val token = requiredString(o, "token", 16_384).takeIf { it.isNotBlank() } ?: throw localFailure("protocol")
+    val refresh = (o.opt("refreshToken") as? String)?.takeIf { it.isNotBlank() && it.length <= 16_384 }
+    val seconds = requiredLong(o, "expiresInSeconds").takeIf { it in 1..31_536_000 } ?: throw localFailure("protocol")
+    return AuthSession(token, refresh, System.currentTimeMillis() + seconds * 1000, account(o.optJSONObject("user") ?: throw localFailure("protocol")))
+}
+
+class HttpChatEngine(context: Context) : ChatEngine {
+    private val media = File(context.applicationContext.noBackupFilesDir, "amore-local/media")
+    private val server = isolatedClient()
+    private val provider = isolatedClient()
+    private class Active(val job: Job) { val call = AtomicReference<Call?>(null) }
+    private val active = AtomicReference<Active?>(null)
+
+    override fun cancel() { active.get()?.let { it.call.get()?.cancel(); it.job.cancel() } }
+
+    override suspend fun stream(request: ChatRequest, credential: String, onEvent: suspend (ChatEvent) -> Unit) {
+        networkBoundary(!request.model.server) {
+            val running = Active(currentCoroutineContext()[Job] ?: throw localFailure("protocol"))
+            if (!active.compareAndSet(null, running)) throw localFailure("validation")
+            try {
+                val body = chatBody(request, media)
+                val outgoing = if (request.model.server) {
+                    serverRequest("/api/v1/ai/chat/completions", credential, body)
+                } else {
+                    providerRequest(ProviderUrls.endpoint(request.model.baseUrl, "chat/completions"), credential, body)
+                }.newBuilder().header("Accept", "text/event-stream, application/json").build()
+                currentCoroutineContext().ensureActive()
+                val call = (if (request.model.server) server else provider).newCall(outgoing)
+                running.call.set(call)
+                currentCoroutineContext().ensureActive()
+                useCall(call) { response ->
+                    val parser = CompletionParser(request.model.server) { event -> currentCoroutineContext().ensureActive(); onEvent(event) }
+                    val type = response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase()
+                    if (!response.isSuccessful || type != "text/event-stream") {
+                        parser.json(responseJson(response, request.model.server))
+                    } else {
+                        val input = response.body?.byteStream() ?: throw localFailure("empty")
+                        val sse = SseParser { frame -> currentCoroutineContext().ensureActive(); parser.frame(frame) }
+                        val bytes = ByteArray(8192)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val n = input.read(bytes); if (n < 0) break
+                            sse.feed(bytes, n)
+                        }
+                        sse.finish()
+                    }
+                    currentCoroutineContext().ensureActive()
+                    parser.finish()
+                }
+            } finally {
+                running.call.get()?.cancel()
+                active.compareAndSet(running, null)
+            }
+        }
+    }
+}
+
+internal suspend fun chatBody(request: ChatRequest, media: File): JSONObject {
+    val model = request.model
+    if (model.maxOutput !in 1..32768 || model.model.isBlank() || model.model.length > 200) throw localFailure("validation")
+    if (model.server && (model.model.toLongOrNull()?.let { it > 0 } != true ||
+            model.id != "server:${model.model}" || model.baseUrl != "$BACKEND_ORIGIN/api/v1/ai")) throw localFailure("validation")
+    if (!model.server) ProviderUrls.endpoint(model.baseUrl, "chat/completions")
+    val messages = JSONArray()
+    var chars = 0L
+    var imageBytes = 0L
+    if (request.messages.size > 200) throw localFailure("validation")
+    for (message in request.messages) {
+        currentCoroutineContext().ensureActive()
+        // Only conversation text goes on the wire: no user ID, system metadata, reasoning or local paths.
+        if (message.role !in setOf("user", "assistant")) continue
+        if (message.role == "assistant" && (message.status != "done" || message.content.isBlank())) continue
+        if (message.role != "user" && message.attachments.isNotEmpty()) throw localFailure("attachment")
+        if (message.attachments.size > 8) throw localFailure("attachment")
+        val text = StringBuilder(message.content)
+        val images = JSONArray()
+        for (attachment in message.attachments) {
+            if (attachment.missing) throw localFailure("attachment")
+            when {
+                attachment.mime.startsWith("image/") -> {
+                    val bytes = imageBytes(attachment, media)
+                    imageBytes += bytes.size
+                    if (imageBytes > 16L * 1024 * 1024) throw localFailure("attachment")
+                    val uri = "data:${attachment.mime};base64,${Base64.getEncoder().encodeToString(bytes)}"
+                    images.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", uri)))
+                }
+                attachment.mime.startsWith("text/") || attachment.mime == "application/json" -> {
+                    if (attachment.text.length > 1_048_576 || attachment.text.indexOf('\u0000') >= 0) throw localFailure("attachment")
+                    text.append("\n\n[附件：").append(attachment.name.take(200)).append("]\n").append(attachment.text)
+                }
+                else -> throw localFailure("attachment") // PDFs remain local; no silent upload or lossy conversion.
+            }
+        }
+        chars += text.length
+        if (chars > 600_000) throw localFailure("validation")
+        if (text.isBlank() && images.length() == 0) continue
+        val content: Any = if (images.length() == 0) text.toString() else JSONArray().also {
+            if (text.isNotEmpty()) it.put(JSONObject().put("type", "text").put("text", text.toString()))
+            for (i in 0 until images.length()) it.put(images.get(i))
+        }
+        messages.put(JSONObject().put("role", message.role).put("content", content))
+    }
+    if (messages.length() == 0) throw localFailure("validation")
+    val body = JSONObject().put("model", if (model.server) model.model.toLong() else model.model)
+        .put("messages", messages).put("stream", true).put("max_tokens", model.maxOutput)
+    val thinking = request.thinking && model.thinking
+    val search = request.search && model.search
+    if (model.server) {
+        body.put("amore_thinking", thinking).put("amore_search", search)
+    } else {
+        val name = model.model.lowercase()
+        when {
+            "deepseek" in name || "glm" in name -> body.put("thinking", JSONObject().put("type", if (thinking) "enabled" else "disabled"))
+            "qwen" in name || "qwq" in name -> body.put("enable_thinking", thinking)
+            "claude" in name -> body.put("thinking", JSONObject().put("type", if (thinking) "enabled" else "disabled").also {
+                if (thinking) {
+                    if (model.maxOutput < 1025) throw localFailure("validation")
+                    it.put("budget_tokens", minOf(1024, model.maxOutput - 1))
+                }
+            })
+            else -> body.put("thinking", JSONObject().put("type", if (thinking) "enabled" else "disabled"))
+        }
+        if (search) body.put("web_search_options", JSONObject())
+    }
+    return body
+}
+
+private suspend fun imageBytes(a: Attachment, media: File): ByteArray {
+    if (a.mime !in setOf("image/jpeg", "image/png", "image/webp", "image/gif") || a.localPath.isBlank()) throw localFailure("attachment")
+    val raw = File(a.localPath)
+    val root = media.canonicalFile
+    val file = raw.canonicalFile
+    if (!raw.isAbsolute || file.parentFile != root || !file.isFile || file.length() !in 1..8L * 1024 * 1024) throw localFailure("attachment")
+    val bytes = file.inputStream().use { bounded(it, 8 * 1024 * 1024) }
+    val signature = when (a.mime) {
+        "image/jpeg" -> bytes.size >= 3 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte() && bytes[2] == 0xff.toByte()
+        "image/png" -> bytes.size >= 8 && bytes.copyOfRange(0, 8).contentEquals(byteArrayOf(0x89.toByte(), 80, 78, 71, 13, 10, 26, 10))
+        "image/gif" -> bytes.size >= 6 && String(bytes, 0, 6, Charsets.US_ASCII) in setOf("GIF87a", "GIF89a")
+        else -> bytes.size >= 12 && String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" && String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP"
+    }
+    if (!signature) throw localFailure("attachment")
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth !in 1..16384 || bounds.outHeight !in 1..16384 || bounds.outWidth.toLong() * bounds.outHeight > 40_000_000) throw localFailure("attachment")
+    return bytes
+}

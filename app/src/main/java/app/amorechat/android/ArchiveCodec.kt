@@ -53,6 +53,7 @@ object ArchiveCodec {
         var count = 0
         val sessions = raw.map { value ->
             val s = Wire.obj(value)
+            if (!s.has("messages")) Wire.fail("archive_corrupt")
             val messages = Wire.list(s, "messages").map { item ->
                 if (++count > 50000) Wire.fail("archive_too_large")
                 val m = Wire.obj(item)

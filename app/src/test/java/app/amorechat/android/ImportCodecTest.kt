@@ -1,0 +1,104 @@
+package app.amorechat.android
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+class ImportCodecTest {
+    private val whenText = "2026-01-01T00:00:00Z"
+    private fun message(id: Long, parent: Long?, role: String, type: String, text: String, status: String = "FINISHED") =
+        JSONObject().put("id", id).put("parent_id", parent ?: JSONObject.NULL).put("role", role).put("status", status)
+            .put("inserted_at", whenText).put("fragments", JSONArray().put(JSONObject().put("type", type).put("content", text)))
+    private fun session(branch: Boolean = false): JSONObject {
+        val messages = JSONArray().put(message(1, null, "USER", "REQUEST", "问题"))
+            .put(message(2, 1, "ASSISTANT", "RESPONSE", "部分回复", "WIP"))
+        if (branch) messages.put(message(3, 1, "ASSISTANT", "RESPONSE", "另一个分支"))
+        return JSONObject().put("id", "synthetic-session").put("title", "合成 DeepSeek")
+            .put("inserted_at", whenText).put("updated_at", whenText).put("current_message_id", 2)
+            .put("messages", messages)
+    }
+    private fun zip(vararg entries: Pair<String, ByteArray>): ByteArray {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip -> entries.forEach { (name, bytes) ->
+            zip.putNextEntry(ZipEntry(name)); zip.write(bytes); zip.closeEntry()
+        } }
+        return output.toByteArray()
+    }
+    private fun official(s: JSONObject): ByteArray = zip(
+        "manifest.json" to """{"export_format_version":3}""".toByteArray(),
+        "chat_session_index.json" to JSONArray().put(JSONObject().put("id", "synthetic-session")
+            .put("inserted_at", whenText).put("updated_at", whenText).put("message_count", s.getJSONArray("messages").length())).toString().toByteArray(),
+        "chat_sessions/synthetic-session.json" to s.toString().toByteArray(),
+        "user.json" to """{"token":"SYNTHETIC_ACCOUNT_NEVER_IMPORT"}""".toByteArray())
+
+    @Test fun ownExportRebuildsMessagesAndIsIdempotent() {
+        val a = Archive(listOf(ChatSession("s", messages = listOf(ChatMessage("m", "user", "合成消息", createdAt = 1,
+            attachments = listOf(Attachment("a", "photo.jpg", "image/jpeg", "/synthetic/private.jpg", "说明")))))))
+        val bytes = ArchiveCodec.encode(a, portable = true)
+        val preview = ImportCodec.prepare(bytes, "export.json")
+        assertEquals("m", preview.sessions.single().messages.single().id)
+        assertEquals("", preview.sessions.single().messages.single().attachments.single().localPath)
+        assertTrue(preview.sessions.single().messages.single().attachments.single().missing)
+        val second = ImportCodec.prepare(bytes, "another-name.json", preview.sessions)
+        assertTrue(second.sessions.isEmpty())
+        assertEquals(1, second.duplicates)
+    }
+    @Test fun iosSwiftReferenceDatesStatusesAndMissingImages() {
+        val json = """[{"id":"00000000-0000-4000-8000-000000000001","title":"iOS合成","isPinned":true,"draft":"草稿","updatedAt":0,"draftAttachments":[],"messages":[{"id":"00000000-0000-4000-8000-000000000002","role":"assistant","content":"部分","reasoning":"思考","createdAt":1.5,"status":"streaming","attachments":[{"id":"a","name":"photo.jpg","localURL":"file:///private/never-read.jpg","type":"image/jpeg"}]}]}]"""
+        val s = ImportCodec.prepare(json.toByteArray(), "sessions.json").sessions.single()
+        assertEquals(978307200000L, s.updatedAt)
+        assertEquals(978307201500L, s.messages.single().createdAt)
+        assertEquals("failed", s.messages.single().status)
+        assertEquals(ArchiveCodec.INTERRUPTED, s.messages.single().failure)
+        assertEquals("", s.messages.single().attachments.single().localPath)
+        assertTrue(s.messages.single().attachments.single().missing)
+    }
+    @Test fun officialBranchesDeterministicAndInterruptedNotSuccessful() {
+        val bytes = official(session(branch = true))
+        val preview = ImportCodec.prepare(bytes, "synthetic.zip")
+        assertEquals(2, preview.sessions.size)
+        assertEquals("failed", preview.sessions.first().messages.last().status)
+        assertEquals(ArchiveCodec.INTERRUPTED, preview.sessions.first().messages.last().failure)
+        assertEquals("done", preview.sessions.last().messages.last().status)
+        assertEquals(listOf("user", "assistant"), preview.sessions.first().messages.map { it.role })
+        assertEquals(preview, ImportCodec.prepare(bytes, "renamed.zip"))
+        assertEquals(2, ImportCodec.prepare(bytes, "synthetic.zip", preview.sessions).duplicates)
+        assertFalse(preview.toString().contains("SYNTHETIC_ACCOUNT_NEVER_IMPORT"))
+    }
+    @Test fun unknownToolAndRiskFragmentsNeverBecomeContext() {
+        val s = session()
+        val fragments = s.getJSONArray("messages").getJSONObject(1).getJSONArray("fragments")
+        for (type in listOf("TOOL", "RISK", "TEMPLATE", "FUTURE")) fragments.put(JSONObject().put("type", type).put("content", "SYNTHETIC_NON_CONTEXT"))
+        fragments.put(JSONObject().put("type", "FILE").put("url", "https://example.invalid/never-fetch"))
+        val preview = ImportCodec.prepare(official(s), "test.zip")
+        assertEquals("部分回复", preview.sessions.single().messages.last().content)
+        assertFalse(preview.toString().contains("SYNTHETIC_NON_CONTEXT"))
+        assertTrue(preview.sessions.single().messages.last().attachments.single().missing)
+        assertTrue(preview.warnings.isNotEmpty())
+    }
+    @Test fun roleMismatchesAndInvalidParentAndHugeIDFailClosed() {
+        val badRole = session().also { it.getJSONArray("messages").getJSONObject(1).put("role", "tool") }
+        invalid(official(badRole))
+        val badParent = session().also { it.getJSONArray("messages").getJSONObject(1).put("parent_id", 999) }
+        invalid(official(badParent))
+        val mismatch = session().also { it.getJSONArray("messages").getJSONObject(1).getJSONArray("fragments").getJSONObject(0).put("type", "REQUEST") }
+        invalid(official(mismatch))
+        val huge = session().toString().replace("\"id\":1", "\"id\":9223372036854775808")
+        invalid(huge.toByteArray(), "messages.json")
+    }
+    @Test fun flatConversationsZipSkipsSystemAndToolsWithoutFetchingLinks() {
+        val conversations = """[{"id":"flat","title":"合成","messages":[{"role":"system","content":"SYNTHETIC_NON_CONTEXT"},{"role":"user","content":"问题"},{"role":"tool","content":"SYNTHETIC_NON_CONTEXT"},{"role":"assistant","content":"回复","status":"TIMEOUT"}]}]"""
+        val preview = ImportCodec.prepare(zip("conversations.json" to conversations.toByteArray()), "flat.zip")
+        assertEquals(listOf("user", "assistant"), preview.sessions.single().messages.map { it.role })
+        assertEquals("failed", preview.sessions.single().messages.last().status)
+        assertFalse(preview.toString().contains("SYNTHETIC_NON_CONTEXT"))
+    }
+    private fun invalid(bytes: ByteArray, name: String = "synthetic.zip") {
+        try { ImportCodec.prepare(bytes, name); fail("expected AppFailure") }
+        catch (e: AppFailure) { assertNull(e.cause); assertFalse(e.message.contains("synthetic-session")) }
+    }
+}

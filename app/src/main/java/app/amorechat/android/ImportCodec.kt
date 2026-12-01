@@ -185,6 +185,7 @@ object ImportCodec {
                 if (parent < 0 || parent >= nodeID || nodes[parent]?.message?.role == r || !nodes.containsKey(parent)) Wire.fail("import_invalid")
                 hasChildren.add(parent)
             } else if (r != "user") Wire.fail("import_invalid")
+            if (!m.has("fragments")) Wire.fail("import_invalid")
             val content = StringBuilder()
             val thinking = StringBuilder()
             val attachments = mutableListOf<Attachment>()
