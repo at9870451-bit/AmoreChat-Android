@@ -29,7 +29,7 @@ internal fun tokenText(value: Long): String = NumberFormat.getIntegerInstance().
 @Composable
 fun SettingsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
     LocalConfiguration.current
-    Localization.setLanguage(state.preferences.language)
+    Localization.applyLanguage(state.preferences.language)
     val context = LocalContext.current
     LaunchedEffect(state.preferences.backgroundRefresh) {
         runCatching { BackgroundRefresh.configure(context, state.preferences.backgroundRefresh) }
@@ -145,7 +145,7 @@ private fun LanguageUi(vm: AmoreViewModel, state: AppState) {
         SectionCard(tr("语言")) {
             listOf("system", "zh-Hans", "zh-Hant", "en").forEach { language ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable {
-                    Localization.setLanguage(language)
+                    Localization.applyLanguage(language)
                     vm.preferences { it.copy(language = language) }
                 }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(languageName(language), Modifier.weight(1f))
