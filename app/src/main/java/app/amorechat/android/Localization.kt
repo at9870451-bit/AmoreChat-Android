@@ -10,7 +10,7 @@ import java.util.Locale
 object Localization {
     var language by mutableStateOf("system")
         private set
-    fun setLanguage(value: String) { language = normalize(value) }
+    fun applyLanguage(value: String) { language = normalize(value) }
     fun normalize(value: String) = value.takeIf { it in setOf("system", "zh-Hans", "zh-Hant", "en") } ?: "system"
     fun resolve(value: String, locale: Locale = Locale.getDefault()): String = when (normalize(value)) {
         "system" -> if (locale.language == "zh") {
@@ -41,7 +41,7 @@ fun T(text: String, modifier: Modifier = Modifier) {
 fun AppLanguage(language: String, content: @Composable () -> Unit) {
     LocalConfiguration.current
     // Root can wrap its whole UI without editing chat files. No activity restart or persistence here.
-    Localization.setLanguage(language)
+    Localization.applyLanguage(language)
     content()
 }
 

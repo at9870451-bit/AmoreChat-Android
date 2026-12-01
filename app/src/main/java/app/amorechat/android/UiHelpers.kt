@@ -50,7 +50,7 @@ internal fun PageHeader(title: String, onBack: () -> Unit, trailing: @Composable
     Surface(color = MaterialTheme.colorScheme.background) {
         Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            ActionIcon(Icons.Outlined.ArrowBack, "返回", onClick = onBack)
+            ActionIcon(Icons.Outlined.ArrowBack, tr("返回"), onClick = onBack)
             Text(title, Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             trailing()
@@ -99,14 +99,14 @@ internal fun ConfirmAction(title: String, body: String, confirm: String, onDismi
                 Text(confirm, color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             }
         }, dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("取消") }
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("取消")) }
         })
 }
 
 internal fun copyText(context: Context, text: String, label: String = "AmoreChat") {
     (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
         .setPrimaryClip(ClipData.newPlainText(label, text))
-    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+    Toast.makeText(context, tr("已复制"), Toast.LENGTH_SHORT).show()
 }
 
 internal fun shareText(context: Context, text: String) {
@@ -114,18 +114,18 @@ internal fun shareText(context: Context, text: String) {
         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
-        }, "分享消息"))
-    }.onFailure { Toast.makeText(context, "没有可用的分享应用", Toast.LENGTH_SHORT).show() }
+        }, tr("分享消息")))
+    }.onFailure { Toast.makeText(context, tr("没有可用的分享应用"), Toast.LENGTH_SHORT).show() }
 }
 
 internal fun openHttps(context: Context, url: String) {
     val uri = runCatching { Uri.parse(url) }.getOrNull()
     if (uri == null || uri.scheme != "https" || uri.host.isNullOrBlank() || uri.userInfo != null) {
-        Toast.makeText(context, "只打开有效的 HTTPS 链接", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, tr("只打开有效的 HTTPS 链接"), Toast.LENGTH_SHORT).show()
         return
     }
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-        .onFailure { Toast.makeText(context, "无法打开链接", Toast.LENGTH_SHORT).show() }
+        .onFailure { Toast.makeText(context, tr("无法打开链接"), Toast.LENGTH_SHORT).show() }
 }
 
 @Composable
@@ -144,8 +144,8 @@ internal fun LocalAvatar(path: String, size: Dp = 34.dp) {
     }
     Box(Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
         contentAlignment = Alignment.Center) {
-        if (image != null) Image(image!!, "本机头像", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Icon(Icons.Outlined.AccountCircle, "默认头像", Modifier.size(size * 0.75f),
+        if (image != null) Image(image!!, tr("本机头像"), Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Icon(Icons.Outlined.AccountCircle, tr("默认头像"), Modifier.size(size * 0.75f),
             tint = MaterialTheme.colorScheme.primary)
     }
 }

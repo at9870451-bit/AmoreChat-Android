@@ -103,7 +103,7 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
         if (messages.isEmpty()) Column(Modifier.align(Alignment.Center).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Text("🐋", fontSize = 38.sp)
-            Text("你好，有什么我能帮你的吗？", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            Text(tr("你好，有什么我能帮你的吗？"), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
             if (state.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
         } else LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(scroll),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -130,7 +130,7 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
         }
         if (!latest && messages.isNotEmpty()) FilledTonalButton(onClick = { follow = true; located = null },
             modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).heightIn(min = 48.dp)) {
-            Icon(Icons.Outlined.ArrowDownward, null, Modifier.size(18.dp)); Text("跳到最新")
+            Icon(Icons.Outlined.ArrowDownward, null, Modifier.size(18.dp)); Text(tr("跳到最新"))
         }
     }
 }
@@ -149,7 +149,7 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
                 Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 val duration = if (message.reasoningMillis > 0) " · ${message.reasoningMillis / 1000}.${message.reasoningMillis % 1000 / 100} 秒" else ""
-                Text((if (active) "思考中" else "思考过程") + duration)
+                Text((if (active) tr("思考中") else tr("思考过程")) + duration)
                 Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
             }
             RowKind.Reasoning -> {
@@ -160,8 +160,8 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
                     SelectionContainer { Text(message.reasoning.substring(row.start, row.end),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     if (row.end == message.reasoning.length) Row {
-                        TextButton(onClick = { copyText(context, message.reasoning) }) { Text("复制完整思考") }
-                        TextButton(onClick = { select = true }) { Text("选择思考文本") }
+                        TextButton(onClick = { copyText(context, message.reasoning) }) { Text(tr("复制完整思考")) }
+                        TextButton(onClick = { select = true }) { Text(tr("选择思考文本")) }
                     }
                 }
                 if (select) FullTextSelection(message.reasoning) { select = false }
@@ -199,19 +199,19 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
             .align(if (user) Alignment.End else Alignment.Start)) }
         if (active && message.content.isBlank()) Row(verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); MutedNote("正在回复…")
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); MutedNote(tr("正在回复…"))
         }
         if (message.failure.isNotBlank() || message.status in setOf("failed", "error", "interrupted")) {
             Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp)) {
                 Column(Modifier.padding(12.dp)) {
-                    Text(message.failure.ifBlank { "回复已中断，已有内容已保留。" },
+                    Text(message.failure.ifBlank { tr("回复已中断，已有内容已保留。") },
                         color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
-                    if (!user) TextButton(onClick = { vm.continueReply(message.id) }, enabled = !state.generating) { Text("继续回复") }
+                    if (!user) TextButton(onClick = { vm.continueReply(message.id) }, enabled = !state.generating) { Text(tr("继续回复")) }
                 }
             }
         }
         if (message.sources.isNotEmpty()) {
-            MutedNote("参考来源 · 仅点击时在浏览器打开")
+            MutedNote(tr("参考来源 · 仅点击时在浏览器打开"))
             message.sources.forEachIndexed { index, source ->
                 TextButton(onClick = { openHttps(context, source.url) }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("${index + 1}. ${source.title.ifBlank { source.url }}")
@@ -219,15 +219,15 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
             }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            ActionIcon(Icons.Outlined.ContentCopy, "复制完整消息", enabled = message.content.isNotEmpty()) {
+            ActionIcon(Icons.Outlined.ContentCopy, tr("复制完整消息"), enabled = message.content.isNotEmpty()) {
                 copyText(context, message.content)
             }
-            ActionIcon(Icons.Outlined.Share, "分享完整消息", enabled = message.content.isNotEmpty()) {
+            ActionIcon(Icons.Outlined.Share, tr("分享完整消息"), enabled = message.content.isNotEmpty()) {
                 scope.launch { shareFullText(context, message.content) }
             }
-            ActionIcon(Icons.Outlined.TextFields, "选择完整消息文本", enabled = message.content.isNotEmpty()) { selection = true }
+            ActionIcon(Icons.Outlined.TextFields, tr("选择完整消息文本"), enabled = message.content.isNotEmpty()) { selection = true }
             ActionIcon(if (speaking) Icons.Outlined.StopCircle else Icons.Outlined.VolumeUp,
-                if (speaking) "停止朗读" else if (state.preferences.muted) "取消静音并朗读消息" else "朗读消息",
+                if (speaking) tr("停止朗读") else if (state.preferences.muted) tr("取消静音并朗读消息") else tr("朗读消息"),
                 enabled = speech != null && message.content.isNotEmpty() && !active) {
                 if (speaking) speech?.stop() else {
                     if (state.preferences.muted) vm.preferences { it.copy(muted = false) }
@@ -237,30 +237,30 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
             }
             if (!user) {
                 IconToggleButton(checked = message.vote == 1, onCheckedChange = { vm.vote(message.id, if (message.vote == 1) 0 else 1) },
-                    modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ThumbUp, "有帮助") }
+                    modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ThumbUp, tr("有帮助")) }
                 IconToggleButton(checked = message.vote == -1, onCheckedChange = { vm.vote(message.id, if (message.vote == -1) 0 else -1) },
-                    modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ThumbDown, "没有帮助") }
+                    modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ThumbDown, tr("没有帮助")) }
             }
             Box {
-                ActionIcon(Icons.Outlined.MoreHoriz, "更多消息操作") { menu = true }
+                ActionIcon(Icons.Outlined.MoreHoriz, tr("更多消息操作")) { menu = true }
                 DropdownMenu(menu, { menu = false }) {
-                    if (user) DropdownMenuItem(text = { Text("从这里重新执行（新分支）") }, enabled = !state.generating,
+                    if (user) DropdownMenuItem(text = { Text(tr("从这里重新执行（新分支）")) }, enabled = !state.generating,
                         onClick = { menu = false; branch = true })
                     else {
-                        DropdownMenuItem(text = { Text("重新生成") }, enabled = !state.generating,
+                        DropdownMenuItem(text = { Text(tr("重新生成")) }, enabled = !state.generating,
                             onClick = { menu = false; vm.regenerate(message.id) })
-                        DropdownMenuItem(text = { Text("继续回复") }, enabled = !state.generating,
+                        DropdownMenuItem(text = { Text(tr("继续回复")) }, enabled = !state.generating,
                             onClick = { menu = false; vm.continueReply(message.id) })
                     }
-                    DropdownMenuItem(text = { Text("删除此条及后续", color = MaterialTheme.colorScheme.error) },
+                    DropdownMenuItem(text = { Text(tr("删除此条及后续"), color = MaterialTheme.colorScheme.error) },
                         enabled = !state.generating, onClick = { menu = false; delete = true })
                 }
             }
         }
     }
     if (selection) FullTextSelection(message.content) { selection = false }
-    if (branch) ConfirmAction("创建新分支？", "将从这条用户消息重新发送，原对话保留。此操作会请求当前模型并可能计费。", "重新执行",
+    if (branch) ConfirmAction(tr("创建新分支？"), tr("将从这条用户消息重新发送，原对话保留。此操作会请求当前模型并可能计费。"), tr("重新执行"),
         onDismiss = { branch = false }) { branch = false; vm.reexecute(message.id) }
-    if (delete) ConfirmAction("删除消息？", "此消息及其后的本机消息会被删除，无法撤销。", "删除",
+    if (delete) ConfirmAction(tr("删除消息？"), tr("此消息及其后的本机消息会被删除，无法撤销。"), tr("删除"),
         onDismiss = { delete = false }, destructive = true) { delete = false; speech?.stop(); vm.deleteFrom(message.id) }
 }

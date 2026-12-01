@@ -40,20 +40,20 @@ class SpeechController private constructor(context: Context) : AutoCloseable {
     init {
         engine = TextToSpeech(context.applicationContext) { status -> main.post {
             if (closed) { engine?.shutdown(); return@post }
-            if (status != TextToSpeech.SUCCESS) { error = "系统文字转语音服务不可用。"; return@post }
+            if (status != TextToSpeech.SUCCESS) { error = tr("系统文字转语音服务不可用。"); return@post }
             voices = runCatching { engine?.voices.orEmpty().filter {
                 !it.isNetworkConnectionRequired && !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
             }.sortedWith(compareBy({ it.locale.language != Locale.getDefault().language }, { it.name }))
                 .map { SystemSpeechVoice(it.name, it.locale.toLanguageTag()) } }.getOrDefault(emptyList())
             ready = voices.isNotEmpty()
-            if (!ready) error = "没有已安装的离线音色，请在系统文字转语音设置中安装。"
+            if (!ready) error = tr("没有已安装的离线音色，请在系统文字转语音设置中安装。")
         } }
         engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) = Unit
             override fun onDone(id: String?) { main.post { if (!closed && id == utterance) next() } }
             @Deprecated("Android callback")
             override fun onError(id: String?) { main.post {
-                if (!closed && id == utterance) { stop(); error = "系统朗读失败，请检查已安装的音色。" }
+                if (!closed && id == utterance) { stop(); error = tr("系统朗读失败，请检查已安装的音色。") }
             } }
         })
     }
@@ -68,13 +68,13 @@ class SpeechController private constructor(context: Context) : AutoCloseable {
         check(Looper.myLooper() == Looper.getMainLooper())
         stop()
         if (closed || muted || content.isBlank()) return
-        if (!ready) { error = "系统离线朗读尚不可用，请检查文字转语音设置。"; return }
+        if (!ready) { error = tr("系统离线朗读尚不可用，请检查文字转语音设置。"); return }
         val tts = engine ?: return
         val name = voices.firstOrNull { it.name == preferredVoice }?.name
             ?: voices.firstOrNull { it.name == tts.defaultVoice?.name }?.name ?: voices.first().name
         val voice = tts.voices.orEmpty().firstOrNull { it.name == name && !it.isNetworkConnectionRequired }
         if (voice == null || tts.setVoice(voice) == TextToSpeech.ERROR) {
-            error = "所选系统音色不可用。"; return
+            error = tr("所选系统音色不可用。"); return
         }
         error = ""; text = content; offset = 0; speakingId = messageId; token++
         next()
@@ -86,7 +86,7 @@ class SpeechController private constructor(context: Context) : AutoCloseable {
         val part = text.substring(offset, end)
         offset = end; utterance = "$token:$offset"
         if (engine?.speak(part, TextToSpeech.QUEUE_FLUSH, null, utterance) == TextToSpeech.ERROR) {
-            stop(); error = "系统朗读失败。"
+            stop(); error = tr("系统朗读失败。")
         }
     }
 
@@ -127,18 +127,18 @@ fun VoiceSettingsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
     val speech = local ?: rememberSpeechController(state.preferences)
     androidx.activity.compose.BackHandler(onBack = onClose)
     Column(Modifier.fillMaxSize()) {
-        PageHeader("语音与朗读", onClose)
+        PageHeader(tr("语音与朗读"), onClose)
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(16.dp),
         ) {
             item {
-                CapabilitySwitch("静音", "开启后停止朗读；关闭后可点消息的朗读按钮。", state.preferences.muted) { value ->
+                CapabilitySwitch(tr("静音"), tr("开启后停止朗读；关闭后可点消息的朗读按钮。"), state.preferences.muted) { value ->
                     vm.preferences { it.copy(muted = value) }
                 }
-                MutedNote("仅使用系统已安装的离线音色，不下载音色，不向网络发送消息。")
+                MutedNote(tr("仅使用系统已安装的离线音色，不下载音色，不向网络发送消息。"))
                 androidx.compose.material3.TextButton(onClick = { vm.preferences { it.copy(voiceName = "") } }) {
-                    androidx.compose.material3.Text(if (state.preferences.voiceName.isEmpty()) "✓ 系统默认离线音色" else "系统默认离线音色")
+                    androidx.compose.material3.Text(if (state.preferences.voiceName.isEmpty()) tr("✓ 系统默认离线音色") else tr("系统默认离线音色"))
                 }
             }
             items(speech.voices.size, key = { speech.voices[it].name }) { index ->
@@ -148,11 +148,11 @@ fun VoiceSettingsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
                 }
             }
             item {
-                if (speech.voices.isEmpty()) MutedNote("没有可用的已安装离线音色。可在 Android 系统设置 → 文字转语音中安装，返回后重新打开本页。")
+                if (speech.voices.isEmpty()) MutedNote(tr("没有可用的已安装离线音色。可在 Android 系统设置 → 文字转语音中安装，返回后重新打开本页。"))
                 androidx.compose.material3.TextButton(enabled = speech.ready && !state.preferences.muted,
                     onClick = { if (speech.speakingId == "voice-preview") speech.stop()
-                        else speech.speak("voice-preview", "你好，欢迎使用 AmoreChat。") }) {
-                    androidx.compose.material3.Text(if (speech.speakingId == "voice-preview") "停止试听" else "试听所选音色")
+                        else speech.speak("voice-preview", tr("你好，欢迎使用 AmoreChat。")) }) {
+                    androidx.compose.material3.Text(if (speech.speakingId == "voice-preview") tr("停止试听") else tr("试听所选音色"))
                 }
                 if (speech.error.isNotBlank()) MutedNote(speech.error)
             }

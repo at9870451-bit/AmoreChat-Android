@@ -51,9 +51,9 @@ internal suspend fun shareFullText(context: Context, text: String) {
             type = "text/plain"; putExtra(Intent.EXTRA_STREAM, uri)
             clipData = android.content.ClipData.newRawUri("AmoreChat", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }, "分享完整消息"))
+        }, tr("分享完整消息")))
     } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-    catch (_: Exception) { Toast.makeText(context, "无法分享完整消息，请检查存储空间或分享应用。", Toast.LENGTH_LONG).show() }
+    catch (_: Exception) { Toast.makeText(context, tr("无法分享完整消息，请检查存储空间或分享应用。"), Toast.LENGTH_LONG).show() }
 }
 
 @Composable
@@ -68,13 +68,13 @@ internal fun FullTextSelection(content: String, onDismiss: () -> Unit) {
     val begin = from.toIntOrNull()
     val end = to.toIntOrNull()
     val valid = begin != null && end != null && begin in 0..content.length && end in begin..content.length
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("选择完整文本") }, text = {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(tr("选择完整文本")) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MutedNote("原文未截断。长消息分段选择；跨段可按字符位置复制，或分享完整 UTF-8 文本。")
+            MutedNote(tr("原文未截断。长消息分段选择；跨段可按字符位置复制，或分享完整 UTF-8 文本。"))
             Row {
-                TextButton(onClick = { page-- }, enabled = page > 0) { Text("上一段") }
+                TextButton(onClick = { page-- }, enabled = page > 0) { Text(tr("上一段")) }
                 Text("${page + 1}/${slices.size}", Modifier.weight(1f).padding(top = 12.dp))
-                TextButton(onClick = { page++ }, enabled = page < slices.lastIndex) { Text("下一段") }
+                TextButton(onClick = { page++ }, enabled = page < slices.lastIndex) { Text(tr("下一段")) }
             }
             key(page) {
                 SelectionContainer {
@@ -84,17 +84,17 @@ internal fun FullTextSelection(content: String, onDismiss: () -> Unit) {
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(from, { from = it.filter(Char::isDigit).take(10) }, label = { Text("起点（含）") },
+                OutlinedTextField(from, { from = it.filter(Char::isDigit).take(10) }, label = { Text(tr("起点（含）")) },
                     singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                OutlinedTextField(to, { to = it.filter(Char::isDigit).take(10) }, label = { Text("终点（不含）") },
+                OutlinedTextField(to, { to = it.filter(Char::isDigit).take(10) }, label = { Text(tr("终点（不含）")) },
                     singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
             }
             Row {
-                TextButton(enabled = valid, onClick = { copyText(context, content.substring(begin!!, end!!)) }) { Text("复制范围") }
-                TextButton(onClick = { copyText(context, content) }) { Text("复制全部") }
+                TextButton(enabled = valid, onClick = { copyText(context, content.substring(begin!!, end!!)) }) { Text(tr("复制范围")) }
+                TextButton(onClick = { copyText(context, content) }) { Text(tr("复制全部")) }
             }
         }
-    }, confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } }, dismissButton = {
-        TextButton(onClick = { scope.launch { shareFullText(context, content) } }) { Text("分享全部") }
+    }, confirmButton = { TextButton(onClick = onDismiss) { Text(tr("完成")) } }, dismissButton = {
+        TextButton(onClick = { scope.launch { shareFullText(context, content) } }) { Text(tr("分享全部")) }
     })
 }

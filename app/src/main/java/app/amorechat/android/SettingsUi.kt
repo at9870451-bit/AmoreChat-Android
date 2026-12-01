@@ -66,12 +66,12 @@ private fun SettingsHome(state: AppState, open: (SettingsPage) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)) {
         SectionCard(tr("账户")) {
-            SettingsRow(Icons.Outlined.AccountCircle, tr("账号管理"), state.account?.username ?: "访客 · 无需登录即可配置自己的模型") { open(SettingsPage.Account) }
-            SettingsRow(Icons.Outlined.Bolt, tr("Token 额度"), state.account?.let { tokenText(it.balance) } ?: "登录后查看") { open(SettingsPage.Account) }
+            SettingsRow(Icons.Outlined.AccountCircle, tr("账号管理"), state.account?.username ?: tr("访客 · 无需登录即可配置自己的模型")) { open(SettingsPage.Account) }
+            SettingsRow(Icons.Outlined.Bolt, tr("Token 额度"), state.account?.let { tokenText(it.balance) } ?: tr("登录后查看")) { open(SettingsPage.Account) }
             SettingsRow(Icons.Outlined.Storage, tr("数据管理"), tr("本机导入、导出与清理")) { open(SettingsPage.Data) }
         }
         SectionCard(tr("AI 模型")) {
-            SettingsRow(Icons.Outlined.AddCircleOutline, tr("添加模型 / 服务商"), state.selectedModel?.name ?: "尚未选择模型") { open(SettingsPage.Models) }
+            SettingsRow(Icons.Outlined.AddCircleOutline, tr("添加模型 / 服务商"), state.selectedModel?.name ?: tr("尚未选择模型")) { open(SettingsPage.Models) }
         }
         SectionCard(tr("应用")) {
             SettingsRow(Icons.Outlined.DarkMode, tr("外观"), appearanceName(state.preferences.appearance)) { open(SettingsPage.Theme) }
@@ -79,7 +79,7 @@ private fun SettingsHome(state: AppState, open: (SettingsPage) -> Unit) {
             SettingsRow(Icons.Outlined.AutoAwesome, tr("个性化"), tr("本机头像与思考折叠")) { open(SettingsPage.Personalization) }
             SettingsRow(Icons.Outlined.Language, tr("语言"), languageName(state.preferences.language)) { open(SettingsPage.Language) }
             SettingsRow(Icons.Outlined.RecordVoiceOver, tr("系统语音"), state.preferences.voiceName.ifBlank { tr("系统默认语音") }) { open(SettingsPage.Voice) }
-            SettingsRow(Icons.Outlined.Sync, tr("后台刷新"), tr(if (state.preferences.backgroundRefresh) "已开启" else "已关闭")) { open(SettingsPage.Background) }
+            SettingsRow(Icons.Outlined.Sync, tr("后台刷新"), tr(if (state.preferences.backgroundRefresh) tr("已开启") else tr("已关闭"))) { open(SettingsPage.Background) }
         }
         SectionCard(tr("关于")) {
             SettingsRow(Icons.Outlined.HelpOutline, tr("帮助与反馈"), tr("服务端帮助与手动反馈")) { open(SettingsPage.Help) }

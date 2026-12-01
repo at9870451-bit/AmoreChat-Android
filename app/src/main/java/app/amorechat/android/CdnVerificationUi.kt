@@ -22,7 +22,7 @@ private const val MANUAL_HEALTH_URL = "https://www.daykai.asia/api/v1/public/hea
 @Composable
 internal fun CdnVerificationDialog(onDismiss: () -> Unit) {
     var webView by remember { mutableStateOf<WebView?>(null) }
-    var status by remember { mutableStateOf("如出现验证，请亲自完成；页面不会自动提交账号信息。") }
+    var status by remember { mutableStateOf(tr("如出现验证，请亲自完成；页面不会自动提交账号信息。")) }
     DisposableEffect(Unit) {
         onDispose {
             webView?.apply { stopLoading(); clearHistory(); removeAllViews(); destroy() }
@@ -32,10 +32,10 @@ internal fun CdnVerificationDialog(onDismiss: () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth().fillMaxHeight(0.92f).safeDrawingPadding(), shape = MaterialTheme.shapes.large) {
             Column(Modifier.fillMaxSize()) {
-                PageHeader("手动网络验证", onDismiss) {
-                    ActionIcon(Icons.Outlined.Close, "关闭验证", onClick = onDismiss)
+                PageHeader(tr("手动网络验证"), onDismiss) {
+                    ActionIcon(Icons.Outlined.Close, tr("关闭验证"), onClick = onDismiss)
                 }
-                Text("仅限 www.daykai.asia · 不输入账号、密码或 API Key", style = MaterialTheme.typography.bodySmall,
+                Text(tr("仅限 www.daykai.asia · 不输入账号、密码或 API Key"), style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 AndroidView(modifier = Modifier.fillMaxWidth().weight(1f), factory = { context ->
                     WebView(context).apply {
@@ -74,14 +74,14 @@ internal fun CdnVerificationDialog(onDismiss: () -> Unit) {
                                     "text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                                 handler.cancel()
-                                status = "证书验证失败，已停止连接。不会忽略 SSL 错误。"
+                                status = tr("证书验证失败，已停止连接。不会忽略 SSL 错误。")
                             }
                             override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String) {
                                 handler.cancel()
                             }
                             override fun onReceivedClientCertRequest(view: WebView, request: ClientCertRequest) { request.cancel() }
                             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                                if (request.isForMainFrame) status = "页面加载失败；请关闭验证，检查网络后手动重试。"
+                                if (request.isForMainFrame) status = tr("页面加载失败；请关闭验证，检查网络后手动重试。")
                             }
                         }
                         loadUrl(MANUAL_HEALTH_URL)
@@ -91,10 +91,10 @@ internal fun CdnVerificationDialog(onDismiss: () -> Unit) {
                 Button(onClick = {
                     val view = webView
                     if (view != null && CdnCookies.captureAfterManualVerification(view)) {
-                        status = "已保存本次验证的 guard / guarddata。关闭后请手动重试原操作；应用不自动发送请求。"
-                    } else status = "未发现有效验证 Cookie；可能不需要验证，或验证尚未完成。可关闭后手动重试。"
-                }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 48.dp)) { Text("我已完成，保存本次验证") }
-                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("关闭并返回") }
+                        status = tr("已保存本次验证的 guard / guarddata。关闭后请手动重试原操作；应用不自动发送请求。")
+                    } else status = tr("未发现有效验证 Cookie；可能不需要验证，或验证尚未完成。可关闭后手动重试。")
+                }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 48.dp)) { Text(tr("我已完成，保存本次验证")) }
+                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(tr("关闭并返回")) }
             }
         }
     }

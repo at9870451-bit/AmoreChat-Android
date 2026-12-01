@@ -60,13 +60,13 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
         cameraPath = ""
         if (!success || captured == null || captured.length() == 0L) {
             captured?.delete(); cameraBusy = false
-            if (success) error = "相机没有返回有效照片。"
+            if (success) error = tr("相机没有返回有效照片。")
         } else {
             val before = vm.state.value
             val ids = before.pendingAttachments.map { it.id }.toSet()
             // addAttachment is asynchronous. Deleting immediately here races its repository copy.
             val uri = runCatching { localAttachmentUri(context, captured) }.getOrNull()
-            if (uri == null) { captured.delete(); cameraBusy = false; error = "相机文件无法访问，请检查 FileProvider 配置。" }
+            if (uri == null) { captured.delete(); cameraBusy = false; error = tr("相机文件无法访问，请检查 FileProvider 配置。") }
             else {
                 vm.addAttachment(uri)
                 lifecycle.lifecycleScope.launch {
@@ -108,7 +108,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
         if (error.isNotBlank()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(error, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                ActionIcon(Icons.Outlined.Close, "关闭附件提示") { error = "" }
+                ActionIcon(Icons.Outlined.Close, tr("关闭附件提示")) { error = "" }
             }
         }
         if (state.pendingAttachments.isNotEmpty()) {
@@ -129,29 +129,29 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
         }
         BasicTextField(value = draft, onValueChange = vm::updateDraft,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(top = 4.dp)
-                .semantics { contentDescription = "消息草稿" },
+                .semantics { contentDescription = tr("消息草稿") },
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), maxLines = 5,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             decorationBox = { inner ->
-                Box { if (draft.isEmpty()) Text("发消息…", color = MaterialTheme.colorScheme.onSurfaceVariant); inner() }
+                Box { if (draft.isEmpty()) Text(tr("发消息…"), color = MaterialTheme.colorScheme.onSurfaceVariant); inner() }
             })
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(selected = state.preferences.thinking && model?.thinking == true,
                     onClick = { vm.preferences { it.copy(thinking = !it.thinking) } },
                     enabled = !state.loading && model?.thinking == true, modifier = Modifier.heightIn(min = 48.dp),
-                    label = { Text("深度思考") }, leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(16.dp)) })
+                    label = { Text(tr("深度思考")) }, leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(16.dp)) })
                 FilterChip(selected = state.preferences.search && model?.search == true,
                     onClick = {
                         if (state.preferences.search) vm.preferences { it.copy(search = false) } else searchConsent = true
                     }, enabled = !state.loading && model?.search == true, modifier = Modifier.heightIn(min = 48.dp),
-                    label = { Text("智能搜索") }, leadingIcon = { Icon(Icons.Outlined.Language, null, Modifier.size(16.dp)) })
+                    label = { Text(tr("智能搜索")) }, leadingIcon = { Icon(Icons.Outlined.Language, null, Modifier.size(16.dp)) })
             }
             Box {
-                ActionIcon(Icons.Outlined.AddCircleOutline, "拍照、照片、文件夹或语音文字", enabled = ready) { attachments = true }
+                ActionIcon(Icons.Outlined.AddCircleOutline, tr("拍照、照片、文件夹或语音文字"), enabled = ready) { attachments = true }
                 DropdownMenu(attachments, { attachments = false }) {
-                    DropdownMenuItem(text = { Text("拍照") }, onClick = {
+                    DropdownMenuItem(text = { Text(tr("拍照")) }, onClick = {
                         attachments = false; cameraBusy = true
                         scope.launch {
                             try {
@@ -162,44 +162,44 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
                             catch (_: Exception) {
                                 if (cameraPath.isNotBlank()) File(cameraPath).delete()
                                 cameraPath = ""; cameraBusy = false
-                                error = "无法启动系统相机，请检查相机应用与 FileProvider 配置。"
+                                error = tr("无法启动系统相机，请检查相机应用与 FileProvider 配置。")
                             }
                         }
                     }, leadingIcon = { Icon(Icons.Outlined.PhotoCamera, null) })
-                    DropdownMenuItem(text = { Text("导入文件夹（系统授权）") }, onClick = {
+                    DropdownMenuItem(text = { Text(tr("导入文件夹（系统授权）")) }, onClick = {
                         attachments = false
-                        runCatching { folderPicker.launch(null) }.onFailure { error = "设备没有可用的文件夹选择器。" }
+                        runCatching { folderPicker.launch(null) }.onFailure { error = tr("设备没有可用的文件夹选择器。") }
                     }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) })
-                    DropdownMenuItem(text = { Text("照片选择器") }, onClick = {
+                    DropdownMenuItem(text = { Text(tr("照片选择器")) }, onClick = {
                         attachments = false
                         runCatching { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-                            .onFailure { error = "无法打开照片选择器，请改用文件选择。" }
+                            .onFailure { error = tr("无法打开照片选择器，请改用文件选择。") }
                     }, leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, null) })
-                    DropdownMenuItem(text = { Text("图片 / 文本文件") }, onClick = {
+                    DropdownMenuItem(text = { Text(tr("图片 / 文本文件")) }, onClick = {
                         attachments = false
                         runCatching { filePicker.launch(arrayOf("image/*", "text/*", "application/json")) }
-                            .onFailure { error = "设备没有可用的文件选择器。" }
+                            .onFailure { error = tr("设备没有可用的文件选择器。") }
                     }, leadingIcon = { Icon(Icons.Outlined.AttachFile, null) })
-                    DropdownMenuItem(text = { Text("系统语音转文字") }, onClick = {
+                    DropdownMenuItem(text = { Text(tr("系统语音转文字")) }, onClick = {
                         attachments = false
                         runCatching { speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, "识别结果只追加草稿，不自动发送")
-                        }) }.onFailure { error = "未安装系统语音识别服务；可使用键盘语音输入。" }
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, tr("识别结果只追加草稿，不自动发送"))
+                        }) }.onFailure { error = tr("未安装系统语音识别服务；可使用键盘语音输入。") }
                     }, leadingIcon = { Icon(Icons.Outlined.Mic, null) })
                 }
             }
             FilledIconButton(onClick = { if (state.generating) vm.stop() else vm.send() },
                 enabled = state.generating || canSend, modifier = Modifier.size(48.dp), shape = CircleShape) {
                 Icon(if (state.generating) Icons.Outlined.Stop else Icons.Outlined.ArrowUpward,
-                    contentDescription = if (state.generating) "停止生成" else "发送消息", modifier = Modifier.size(23.dp))
+                    contentDescription = if (state.generating) tr("停止生成") else tr("发送消息"), modifier = Modifier.size(23.dp))
             }
         }
         if (model == null && !state.loading) TextButton(onClick = onModels, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("选择服务端模型，或添加自己的 API 模型")
+            Text(tr("选择服务端模型，或添加自己的 API 模型"))
         }
     }
-    if (searchConsent) ConfirmAction("开启智能搜索？", "搜索会随消息发送给当前模型接口，可能额外计费。服务商需实际支持搜索；可随时关闭。", "开启",
+    if (searchConsent) ConfirmAction(tr("开启智能搜索？"), tr("搜索会随消息发送给当前模型接口，可能额外计费。服务商需实际支持搜索；可随时关闭。"), tr("开启"),
         onDismiss = { searchConsent = false }) { searchConsent = false; vm.preferences { it.copy(search = true) } }
 }

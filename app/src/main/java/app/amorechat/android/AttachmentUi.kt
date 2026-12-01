@@ -57,8 +57,8 @@ private fun attachmentAction(context: Context, item: Attachment, share: Boolean)
             clipData = ClipData.newRawUri(item.name, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, if (share) "分享本机附件" else "打开本机附件"))
-    } catch (_: Exception) { Toast.makeText(context, "附件已缺失、未配置文件访问，或没有可用应用。", Toast.LENGTH_LONG).show() }
+        context.startActivity(Intent.createChooser(intent, if (share) tr("分享本机附件") else tr("打开本机附件")))
+    } catch (_: Exception) { Toast.makeText(context, tr("附件已缺失、未配置文件访问，或没有可用应用。"), Toast.LENGTH_LONG).show() }
 }
 
 @Composable
@@ -74,7 +74,7 @@ internal fun AttachmentUi(item: Attachment, modifier: Modifier = Modifier) {
             Icon(if (item.mime.startsWith("image/")) Icons.Outlined.Image else Icons.Outlined.Description, null, Modifier.size(20.dp))
             Column(Modifier.weight(1f, fill = false)) {
                 Text(item.name, style = MaterialTheme.typography.bodyMedium)
-                MutedNote(if (item.missing) "本机文件缺失" else if (item.localOnly) "仅保留本机 · 点击预览" else "本机附件 · 点击预览")
+                MutedNote(if (item.missing) tr("本机文件缺失") else if (item.localOnly) tr("仅保留本机 · 点击预览") else tr("本机附件 · 点击预览"))
             }
         }
     }
@@ -93,14 +93,14 @@ internal fun AttachmentUi(item: Attachment, modifier: Modifier = Modifier) {
         }
         AlertDialog(onDismissRequest = { preview = false }, title = { Text(item.name) }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (image != null) Image(image!!, "本机附件预览", Modifier.fillMaxWidth().heightIn(max = 360.dp), contentScale = ContentScale.Fit)
-                if (file == null) MutedNote("本机原文件缺失或不在允许的媒体目录中，不能预览或分享。")
-                if (item.text.isNotEmpty()) TextButton(onClick = { selection = true }) { Text("查看并选择完整提取文本") }
-                if (file != null) TextButton(onClick = { attachmentAction(context, item, false) }) { Text("用本机应用打开") }
-                if (item.localOnly) MutedNote("原附件仅保存在本机；只向模型发送已提取的文本（若有）。")
+                if (image != null) Image(image!!, tr("本机附件预览"), Modifier.fillMaxWidth().heightIn(max = 360.dp), contentScale = ContentScale.Fit)
+                if (file == null) MutedNote(tr("本机原文件缺失或不在允许的媒体目录中，不能预览或分享。"))
+                if (item.text.isNotEmpty()) TextButton(onClick = { selection = true }) { Text(tr("查看并选择完整提取文本")) }
+                if (file != null) TextButton(onClick = { attachmentAction(context, item, false) }) { Text(tr("用本机应用打开")) }
+                if (item.localOnly) MutedNote(tr("原附件仅保存在本机；只向模型发送已提取的文本（若有）。"))
             }
-        }, confirmButton = { TextButton(onClick = { preview = false }) { Text("完成") } }, dismissButton = {
-            TextButton(enabled = file != null, onClick = { attachmentAction(context, item, true) }) { Text("分享原文件") }
+        }, confirmButton = { TextButton(onClick = { preview = false }) { Text(tr("完成")) } }, dismissButton = {
+            TextButton(enabled = file != null, onClick = { attachmentAction(context, item, true) }) { Text(tr("分享原文件")) }
         })
         if (selection) FullTextSelection(item.text) { selection = false }
     }

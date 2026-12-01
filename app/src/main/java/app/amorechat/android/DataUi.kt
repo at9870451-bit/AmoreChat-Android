@@ -36,8 +36,8 @@ internal fun DataUi(vm: AmoreViewModel, state: AppState) {
                         }
                     }
                 }
-                selected?.let(vm::prepareImport) ?: run { pickerError = "所选目录根层没有 conversations.json。请选择官网原始 ZIP，或包含该文件的导出目录；不会递归读取其他文件。" }
-            }.onFailure { pickerError = "无法读取所选目录，请改用官网原始 ZIP。" }
+                selected?.let(vm::prepareImport) ?: run { pickerError = tr("所选目录根层没有 conversations.json。请选择官网原始 ZIP，或包含该文件的导出目录；不会递归读取其他文件。") }
+            }.onFailure { pickerError = tr("无法读取所选目录，请改用官网原始 ZIP。") }
         }
     }
     if (webImport) { DeepSeekWebImportUi(vm) { webImport = false }; return }
@@ -63,12 +63,12 @@ internal fun DataUi(vm: AmoreViewModel, state: AppState) {
                 MutedNote(tr("通过系统文件选择器读取兼容的 AmoreChat JSON。先预览对话数量、重复记录及警告，再由你确认合并；不会直接覆盖本机记录。"))
                 OutlinedButton(onClick = {
                     runCatching { input.launch(arrayOf("application/json", "text/json", "application/zip", "application/x-zip-compressed", "text/plain", "application/octet-stream")) }
-                        .onFailure { pickerError = "无法打开系统文件选择器。" }
+                        .onFailure { pickerError = tr("无法打开系统文件选择器。") }
                 }, enabled = ready, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Icon(Icons.Outlined.FileOpen, null); Spacer(Modifier.width(8.dp)); T("选择文件并预览")
                 }
                 OutlinedButton(onClick = {
-                    runCatching { folder.launch(null) }.onFailure { pickerError = "无法打开系统目录选择器。" }
+                    runCatching { folder.launch(null) }.onFailure { pickerError = tr("无法打开系统目录选择器。") }
                 }, enabled = ready, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { T("选择目录") }
                 MutedNote(tr("目录导入只选择根层 conversations.json；不递归扫描，也不迁移目录附件。完整官方导出优先选择原始 ZIP。"))
                 OutlinedButton(onClick = { webImport = true }, enabled = ready, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { T("DeepSeek 官网导入") }
@@ -95,12 +95,12 @@ internal fun DataUi(vm: AmoreViewModel, state: AppState) {
         if (state.generating) MutedNote(tr("当前正在生成，请先停止回复再导入、导出或清理数据。"))
         if (pickerError.isNotBlank()) Text(pickerError, color = MaterialTheme.colorScheme.error)
     }
-    if (clear) ConfirmAction("清空所有本机聊天？", "将移除 ${state.sessions.size} 段对话及草稿，无法撤销。请先导出需要保留的内容。", "确认清空",
+    if (clear) ConfirmAction(tr("清空所有本机聊天？"), "将移除 ${state.sessions.size} 段对话及草稿，无法撤销。请先导出需要保留的内容。", tr("确认清空"),
         onDismiss = { clear = false }, destructive = true) { clear = false; vm.clearChats() }
-    if (export) ConfirmAction("导出聊天备份？", "生成包含聊天正文的 JSON 文件。请确认你信任所选保存位置，不要公开分享私人聊天。", "选择保存位置",
+    if (export) ConfirmAction(tr("导出聊天备份？"), tr("生成包含聊天正文的 JSON 文件。请确认你信任所选保存位置，不要公开分享私人聊天。"), tr("选择保存位置"),
         onDismiss = { export = false }) {
         export = false
         runCatching { output.launch("AmoreChat-${java.time.LocalDate.now()}.json") }
-            .onFailure { pickerError = "无法打开系统创建文件页面。" }
+            .onFailure { pickerError = tr("无法打开系统创建文件页面。") }
     }
 }

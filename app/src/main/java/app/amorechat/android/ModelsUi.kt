@@ -28,23 +28,23 @@ import java.net.URI
 @Composable
 internal fun ModelPicker(state: AppState, onDismiss: () -> Unit, onSelect: (String) -> Unit, onManage: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Text("选择模型", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
+        Text(tr("选择模型"), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
-            item(key = "server-heading") { MutedNote("服务端模型", Modifier.padding(12.dp)) }
+            item(key = "server-heading") { MutedNote(tr("服务端模型"), Modifier.padding(12.dp)) }
             if (state.serverModels.isEmpty()) item(key = "server-empty") {
-                MutedNote(if (state.account == null) "登录后可使用账户的服务端模型。" else "暂无可用服务端模型，可在账号页刷新。", Modifier.padding(12.dp))
+                MutedNote(if (state.account == null) tr("登录后可使用账户的服务端模型。") else tr("暂无可用服务端模型，可在账号页刷新。"), Modifier.padding(12.dp))
             }
             items(state.serverModels, key = { "server-${it.id}" }) { profile ->
                 ModelChoice(profile, profile.id == state.preferences.selectedModelId, !state.generating) { onSelect(profile.id) }
             }
-            item(key = "local-heading") { MutedNote("本机 API 配置", Modifier.padding(12.dp)) }
-            if (state.models.isEmpty()) item(key = "local-empty") { MutedNote("还没有添加本机模型。", Modifier.padding(12.dp)) }
+            item(key = "local-heading") { MutedNote(tr("本机 API 配置"), Modifier.padding(12.dp)) }
+            if (state.models.isEmpty()) item(key = "local-empty") { MutedNote(tr("还没有添加本机模型。"), Modifier.padding(12.dp)) }
             items(state.models, key = { "local-${it.id}" }) { profile ->
                 ModelChoice(profile, profile.id == state.preferences.selectedModelId, !state.generating) { onSelect(profile.id) }
             }
         }
         TextButton(onClick = onManage, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 12.dp)) {
-            Icon(Icons.Outlined.Tune, null); Spacer(Modifier.width(8.dp)); Text("添加模型 / 管理配置")
+            Icon(Icons.Outlined.Tune, null); Spacer(Modifier.width(8.dp)); Text(tr("添加模型 / 管理配置"))
         }
         Spacer(Modifier.height(16.dp))
     }
@@ -56,9 +56,9 @@ private fun ModelChoice(profile: ModelProfile, selected: Boolean, enabled: Boole
         .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(profile.name, style = MaterialTheme.typography.bodyLarge)
-            MutedNote(profile.model + if (profile.server || profile.id.startsWith("server:")) " · 账户额度" else " · 自备 API")
+            MutedNote(profile.model + if (profile.server || profile.id.startsWith("server:")) tr(" · 账户额度") else tr(" · 自备 API"))
         }
-        if (selected) Icon(Icons.Outlined.Check, "已选择", tint = MaterialTheme.colorScheme.primary)
+        if (selected) Icon(Icons.Outlined.Check, tr("已选择"), tint = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -73,38 +73,38 @@ fun ModelsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
         return
     }
     Column(Modifier.fillMaxSize().backgroundSettings()) {
-        PageHeader("模型与服务商", onClose) {
-            ActionIcon(Icons.Outlined.Add, "添加本机模型", enabled = !state.generating) { editing = null; editor = true }
+        PageHeader(tr("模型与服务商"), onClose) {
+            ActionIcon(Icons.Outlined.Add, tr("添加本机模型"), enabled = !state.generating) { editing = null; editor = true }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            item(key = "intro") { MutedNote("选择一个真实模型后才可发送。服务端模型使用账户额度；本机配置直接请求你填写的 HTTPS 接口。") }
-            item(key = "server-title") { Text("服务端模型", style = MaterialTheme.typography.titleSmall) }
-            if (state.serverModels.isEmpty()) item(key = "server-empty") { MutedNote(if (state.account == null) "请在设置 → 账号管理中登录；也可以无需登录添加自己的 API。" else "暂无服务端模型，请在账号管理中刷新。") }
+            item(key = "intro") { MutedNote(tr("选择一个真实模型后才可发送。服务端模型使用账户额度；本机配置直接请求你填写的 HTTPS 接口。")) }
+            item(key = "server-title") { Text(tr("服务端模型"), style = MaterialTheme.typography.titleSmall) }
+            if (state.serverModels.isEmpty()) item(key = "server-empty") { MutedNote(if (state.account == null) tr("请在设置 → 账号管理中登录；也可以无需登录添加自己的 API。") else tr("暂无服务端模型，请在账号管理中刷新。")) }
             items(state.serverModels, key = { "server-${it.id}" }) { profile ->
                 Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
                     ModelChoice(profile, state.preferences.selectedModelId == profile.id, !state.generating) { vm.selectModel(profile.id) }
                 }
             }
-            item(key = "local-title") { Text("本机 API 配置", style = MaterialTheme.typography.titleSmall) }
-            if (state.models.isEmpty()) item(key = "local-empty") { MutedNote("点击右上角 + 添加。可手填模型 ID，不依赖自动发现。") }
+            item(key = "local-title") { Text(tr("本机 API 配置"), style = MaterialTheme.typography.titleSmall) }
+            if (state.models.isEmpty()) item(key = "local-empty") { MutedNote(tr("点击右上角 + 添加。可手填模型 ID，不依赖自动发现。")) }
             items(state.models, key = { "local-${it.id}" }) { profile ->
                 Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
                     Column {
                         ModelChoice(profile, state.preferences.selectedModelId == profile.id, !state.generating) { vm.selectModel(profile.id) }
                         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
                             TextButton(onClick = { editing = profile; editor = true }, enabled = !state.generating,
-                                modifier = Modifier.heightIn(min = 48.dp)) { Text("编辑") }
+                                modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("编辑")) }
                             TextButton(onClick = { deleting = profile }, enabled = !state.generating,
-                                modifier = Modifier.heightIn(min = 48.dp)) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                                modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("删除"), color = MaterialTheme.colorScheme.error) }
                         }
                     }
                 }
             }
             item(key = "add") { OutlinedButton(onClick = { editing = null; editor = true }, enabled = !state.generating,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("添加本机模型") } }
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(tr("添加本机模型")) } }
         }
     }
-    deleting?.let { profile -> ConfirmAction("删除模型配置？", "移除“${profile.name}”及其本机 API Key；聊天记录保留。", "删除",
+    deleting?.let { profile -> ConfirmAction(tr("删除模型配置？"), "移除“${profile.name}”及其本机 API Key；聊天记录保留。", tr("删除"),
         onDismiss = { deleting = null }, destructive = true) { vm.deleteModel(profile.id); deleting = null } }
 }
 
@@ -137,11 +137,11 @@ private fun ModelEditor(vm: AmoreViewModel, original: ModelProfile?, onClose: ()
         (sameTarget || key.isNotBlank()) && (output.toIntOrNull() ?: 0) in 1..1_000_000
     BackHandler { key = ""; onClose() }
     Column(Modifier.fillMaxSize().backgroundSettings()) {
-        PageHeader(if (original == null) "添加模型" else "编辑模型", { key = ""; onClose() })
+        PageHeader(if (original == null) tr("添加模型") else tr("编辑模型"), { key = ""; onClose() })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            MutedNote("OpenAI 兼容 API。请填写接口的基础地址（例如 https://api.example.com/v1）。只允许 HTTPS，不接受 URL 中的账号密码、查询参数或片段。")
-            OutlinedTextField(name, { name = it }, label = { Text("显示名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            MutedNote(tr("OpenAI 兼容 API。请填写接口的基础地址（例如 https://api.example.com/v1）。只允许 HTTPS，不接受 URL 中的账号密码、查询参数或片段。"))
+            OutlinedTextField(name, { name = it }, label = { Text(tr("显示名称")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(base, { base = it; discovered = emptyList(); error = "" }, label = { Text("HTTPS Base URL") },
                 placeholder = { Text("https://api.example.com/v1") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -149,24 +149,24 @@ private fun ModelEditor(vm: AmoreViewModel, original: ModelProfile?, onClose: ()
             OutlinedTextField(key, { key = it; error = "" }, label = { Text("API Key") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
-            MutedNote(if (original == null) "密钥只保存到本机加密存储，不在界面回显。"
-                else "密钥始终留空显示。相同接口与模型留空可保留旧密钥；更换接口或模型必须重新输入密钥。自动发现需要手动输入密钥。")
-            OutlinedTextField(model, { model = it }, label = { Text("模型 ID（可手动输入）") }, singleLine = true,
+            MutedNote(if (original == null) tr("密钥只保存到本机加密存储，不在界面回显。")
+                else tr("密钥始终留空显示。相同接口与模型留空可保留旧密钥；更换接口或模型必须重新输入密钥。自动发现需要手动输入密钥。"))
+            OutlinedTextField(model, { model = it }, label = { Text(tr("模型 ID（可手动输入）")) }, singleLine = true,
                 modifier = Modifier.fillMaxWidth())
             OutlinedButton(onClick = {
                 discovering = true; error = ""
                 scope.launch {
                     try {
                         discovered = vm.discover(base.trim(), key.trim()).distinct()
-                        if (discovered.isEmpty()) error = "接口未返回可用模型；仍可手动填写模型 ID。"
+                        if (discovered.isEmpty()) error = tr("接口未返回可用模型；仍可手动填写模型 ID。")
                     } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { error = "发现失败，请检查 HTTPS 地址、密钥和网络；可手动填写模型 ID。" }
+                    catch (_: Exception) { error = tr("发现失败，请检查 HTTPS 地址、密钥和网络；可手动填写模型 ID。") }
                     finally { discovering = false }
                 }
             }, enabled = validUrl && key.isNotBlank() && !discovering,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 if (discovering) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
-                Text(if (discovering) "正在发现模型…" else "从接口发现模型")
+                Text(if (discovering) tr("正在发现模型…") else tr("从接口发现模型"))
             }
             if (discovered.isNotEmpty()) Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
                 Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
@@ -174,26 +174,26 @@ private fun ModelEditor(vm: AmoreViewModel, original: ModelProfile?, onClose: ()
                         Row(Modifier.fillMaxWidth().clickable { model = found; if (name.isBlank()) name = found }
                             .heightIn(min = 48.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(found, Modifier.weight(1f))
-                            if (found == model) Icon(Icons.Outlined.Check, "已选")
+                            if (found == model) Icon(Icons.Outlined.Check, tr("已选"))
                         }
                     }
                 }
             }
-            SectionCard("声明模型能力") {
-                CapabilitySwitch("深度思考", "仅在服务商支持思考协议时开启", thinking) { thinking = it }
-                CapabilitySwitch("智能搜索", "需服务商实际支持搜索，可能额外计费", search) { search = it }
+            SectionCard(tr("声明模型能力")) {
+                CapabilitySwitch(tr("深度思考"), tr("仅在服务商支持思考协议时开启"), thinking) { thinking = it }
+                CapabilitySwitch(tr("智能搜索"), tr("需服务商实际支持搜索，可能额外计费"), search) { search = it }
             }
-            OutlinedTextField(output, { output = it.filter(Char::isDigit).take(7) }, label = { Text("最大输出 Token") },
+            OutlinedTextField(output, { output = it.filter(Char::isDigit).take(7) }, label = { Text(tr("最大输出 Token")) },
                 singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 isError = (output.toIntOrNull() ?: 0) !in 1..1_000_000, modifier = Modifier.fillMaxWidth())
-            if (!sameTarget && key.isBlank()) MutedNote("新配置或更换目标后需填写 API Key 才能保存。")
+            if (!sameTarget && key.isBlank()) MutedNote(tr("新配置或更换目标后需填写 API Key 才能保存。"))
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             Button(onClick = {
                 vm.saveModel(ModelProfile(id = id, name = name.trim(), baseUrl = base.trim().trimEnd('/'),
                     model = model.trim(), server = false, thinking = thinking, search = search, maxOutput = output.toInt()), key.trim())
                 key = ""; onClose()
-            }, enabled = valid && !discovering, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("保存模型") }
-            MutedNote("能力开关是接口声明，不会为不支持的模型虚构搜索或思考结果。模型响应由所选接口提供。")
+            }, enabled = valid && !discovering, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(tr("保存模型")) }
+            MutedNote(tr("能力开关是接口声明，不会为不支持的模型虚构搜索或思考结果。模型响应由所选接口提供。"))
         }
     }
 }

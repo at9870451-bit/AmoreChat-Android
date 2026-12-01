@@ -34,7 +34,7 @@ internal fun VoiceSettingsUi(vm: AmoreViewModel, state: AppState) {
                             !it.isNetworkConnectionRequired && !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
                         }.sortedWith(compareBy({ it.locale.toLanguageTag() }, { it.name })) }.getOrDefault(emptyList())
                         ready = true
-                    } else error = "语音引擎初始化失败。"
+                    } else error = tr("语音引擎初始化失败。")
                 }
             }
         }
@@ -65,7 +65,7 @@ internal fun VoiceSettingsUi(vm: AmoreViewModel, state: AppState) {
             if (voice != null) {
                 engine?.stop(); engine?.voice = voice
                 val sample = when (voice.locale.language) { "zh" -> "你好，这是语音试听。"; else -> "Hello, this is a voice preview." }
-                if (engine?.speak(sample, TextToSpeech.QUEUE_FLUSH, null, "amore.voice.preview") == TextToSpeech.ERROR) error = "语音引擎初始化失败。"
+                if (engine?.speak(sample, TextToSpeech.QUEUE_FLUSH, null, "amore.voice.preview") == TextToSpeech.ERROR) error = tr("语音引擎初始化失败。")
             }
         }, enabled = ready && voices.isNotEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { T("试听") }
         Button(onClick = {

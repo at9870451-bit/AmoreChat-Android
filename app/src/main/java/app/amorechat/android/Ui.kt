@@ -114,26 +114,26 @@ fun AmoreApp(vm: AmoreViewModel) {
                     vm.selectModel(it); picker = false
                 }, onManage = { picker = false; models = true })
                 if (state.notice.isNotBlank()) {
-                    AlertDialog(onDismissRequest = vm::dismissNotice, title = { Text("提示") },
+                    AlertDialog(onDismissRequest = vm::dismissNotice, title = { Text(tr("提示")) },
                         text = { Text(state.notice) }, confirmButton = {
-                            TextButton(onClick = vm::dismissNotice, modifier = Modifier.heightIn(min = 48.dp)) { Text("知道了") }
+                            TextButton(onClick = vm::dismissNotice, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("知道了")) }
                         })
                 } else state.importPreview?.let { preview ->
-                    AlertDialog(onDismissRequest = vm::dismissImport, title = { Text("确认导入聊天") },
+                    AlertDialog(onDismissRequest = vm::dismissImport, title = { Text(tr("确认导入聊天")) },
                         text = {
                             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text("发现 ${preview.sessions.size} 段可导入对话，跳过 ${preview.duplicates} 段重复记录。")
-                                Text("确认后合并到本机，不覆盖现有对话。")
+                                Text(tr("确认后合并到本机，不覆盖现有对话。"))
                                 preview.warnings.forEach { MutedNote(it) }
                                 preview.sessions.take(30).forEach { Text("• ${it.title} · ${it.messages.size} 条消息") }
                                 if (preview.sessions.size > 30) MutedNote("以及其他 ${preview.sessions.size - 30} 段对话")
                             }
                         }, confirmButton = {
                             TextButton(onClick = vm::commitImport, enabled = preview.sessions.isNotEmpty(),
-                                modifier = Modifier.heightIn(min = 48.dp)) { Text("确认合并导入") }
+                                modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("确认合并导入")) }
                         }, dismissButton = {
-                            TextButton(onClick = vm::dismissImport, modifier = Modifier.heightIn(min = 48.dp)) { Text("取消") }
+                            TextButton(onClick = vm::dismissImport, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("取消")) }
                         })
                 }
             }
@@ -165,24 +165,30 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
     var rename by remember { mutableStateOf<ChatSession?>(null) }
     var name by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf<ChatSession?>(null) }
-    val sessions = remember(state.sessions, query) {
-        state.sessions.filter { s -> query.isBlank() || s.title.contains(query, true) ||
-            s.messages.any { it.content.contains(query, true) || it.reasoning.contains(query, true) } }
-            .sortedWith(compareByDescending<ChatSession> { it.pinned }.thenByDescending { it.updatedAt })
+    val sessions by produceState<List<ChatSession>>(emptyList(),state.sessions,query) {
+        delay(160)
+        value=withContext(Dispatchers.Default) {
+            state.sessions.filter { c->query.isBlank() || c.title.contains(query,true) || c.messages.any { it.content.contains(query,true)||it.reasoning.contains(query,true) } }
+                .sortedWith(compareByDescending<ChatSession>{it.pinned}.thenByDescending{it.updatedAt})
+        }
     }
+    val groups=remember(sessions,query) { sessions.groupBy { sessionGroup(it) } }
+
     Column(Modifier.fillMaxSize()) {
-        OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("搜索标题和正文") },
+        OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text(tr("搜索标题和正文")) },
             leadingIcon = { Icon(Icons.Outlined.Search, null) }, shape = RoundedCornerShape(28.dp),
             modifier = Modifier.fillMaxWidth().padding(12.dp))
         TextButton(onClick = { vm.newSession(); onSelect() }, enabled = !state.generating && !state.loading,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp)) {
-            Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(8.dp)); Text("新对话")
+            Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(8.dp)); Text(tr("新对话"))
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item(key = "heading") { MutedNote(if (query.isBlank()) "历史对话" else "找到 ${sessions.size} 段对话", Modifier.padding(8.dp)) }
             if (sessions.isEmpty()) item(key = "empty") { MutedNote(if (query.isBlank()) "还没有对话" else "未找到匹配内容", Modifier.padding(12.dp)) }
-            items(sessions, key = { it.id }) { session ->
+            groups.forEach { (group,members) ->
+              if(query.isBlank())item(key="group-$group") { MutedNote(tr(group),Modifier.padding(start=10.dp,top=14.dp,bottom=4.dp)) }
+              items(members, key = { it.id }) { session ->
                 var menu by remember { mutableStateOf(false) }
                 val active = session.id == state.currentSessionId
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
@@ -203,12 +209,13 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                         DropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem(text = { Text(if (session.pinned) "取消置顶" else "置顶") },
                                 onClick = { menu = false; vm.pinSession(session.id) })
-                            DropdownMenuItem(text = { Text("重命名") }, onClick = { menu = false; rename = session; name = session.title })
-                            DropdownMenuItem(text = { Text("删除", color = MaterialTheme.colorScheme.error) },
+                            DropdownMenuItem(text = { Text(tr("重命名")) }, onClick = { menu = false; rename = session; name = session.title })
+                            DropdownMenuItem(text = { Text(tr("删除"), color = MaterialTheme.colorScheme.error) },
                                 onClick = { menu = false; deleting = session })
                         }
                     }
                 }
+              }
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -223,12 +230,20 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
         }
     }
     rename?.let { target ->
-        AlertDialog(onDismissRequest = { rename = null }, title = { Text("重命名对话") },
-            text = { OutlinedTextField(name, { name = it }, label = { Text("对话标题") }, singleLine = true) },
+        AlertDialog(onDismissRequest = { rename = null }, title = { Text(tr("重命名对话")) },
+            text = { OutlinedTextField(name, { name = it }, label = { Text(tr("对话标题")) }, singleLine = true) },
             confirmButton = { TextButton(onClick = { vm.renameSession(target.id, name.trim()); rename = null },
-                enabled = name.isNotBlank() && !state.generating, modifier = Modifier.heightIn(min = 48.dp)) { Text("保存") } },
-            dismissButton = { TextButton(onClick = { rename = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("取消") } })
+                enabled = name.isNotBlank() && !state.generating, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("保存")) } },
+            dismissButton = { TextButton(onClick = { rename = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("取消")) } })
     }
     deleting?.let { target -> ConfirmAction("删除对话？", "“${target.title}”将从本机移除，无法撤销。", "删除",
         onDismiss = { deleting = null }, destructive = true) { vm.deleteSession(target.id); deleting = null } }
+}
+
+private fun sessionGroup(session:ChatSession):String {
+    if(session.pinned)return "置顶"
+    val today=java.time.LocalDate.now()
+    val date=java.time.Instant.ofEpochMilli(session.updatedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    val days=java.time.temporal.ChronoUnit.DAYS.between(date,today)
+    return when { days<=0->"今天";days==1L->"昨天";days<=7->"7 天内";days<=30->"30 天内";else->"更早" }
 }
