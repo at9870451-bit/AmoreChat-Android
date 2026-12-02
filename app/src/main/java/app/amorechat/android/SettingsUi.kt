@@ -18,7 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.text.NumberFormat
 
-private enum class SettingsPage(val title: String) {
+internal enum class SettingsPage(val title: String) {
     Home("设置"), Account("账号与 Token"), Data("数据管理"), Models("模型与服务商"),
     Theme("外观"), Font("字体大小"), Personalization("个性化"), Help("帮助与反馈"), Privacy("隐私与服务说明"),
     Language("语言"), Voice("系统语音"), Background("后台刷新"), Update("检查更新"),
@@ -61,7 +61,7 @@ fun SettingsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
 }
 
 @Composable
-private fun SettingsHome(state: AppState, open: (SettingsPage) -> Unit) {
+internal fun SettingsHome(state: AppState, open: (SettingsPage) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(23.dp)) {
         IosSettingsGroup("账户") {
