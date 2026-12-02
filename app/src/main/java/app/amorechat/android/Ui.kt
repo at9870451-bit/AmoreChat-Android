@@ -97,10 +97,15 @@ fun AmoreApp(vm: AmoreViewModel) {
                         }
                         var drag by remember { mutableFloatStateOf(0f) }
                         var allowed by remember { mutableStateOf(false) }
-                        Surface(color=MaterialTheme.colorScheme.background,
+                        val darkCanvas = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                        val previewColor = if (darkCanvas) Color(0xFF1E1E1E) else Color(0xFFF5F5F5)
+                        val previewLine = if (darkCanvas) Color(0xFF424242) else Color(0xFFD9D9D9)
+                        Surface(color=if(drawerOpen) previewColor else MaterialTheme.colorScheme.background,
                             shape=RoundedCornerShape(if(drawerOpen)38.dp else 0.dp),
                             modifier=Modifier.offset(x=offset).requiredWidth(full).fillMaxHeight()
-                                .padding(vertical=if(drawerOpen)20.dp else 0.dp)
+                                .padding(top=if(drawerOpen)36.dp else 0.dp, bottom=if(drawerOpen)20.dp else 0.dp)
+                                .then(if(drawerOpen) Modifier.border(0.5.dp, previewLine.copy(alpha=0.42f),
+                                    RoundedCornerShape(38.dp)) else Modifier)
                                 .pointerInput(drawerOpen) {
                                     detectHorizontalDragGestures(
                                         onDragStart={ allowed=drawerOpen||it.x<with(density){32.dp.toPx()};drag=0f },
