@@ -224,9 +224,9 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
                 }
             }
         }
+        val dim = MaterialTheme.colorScheme.onSurfaceVariant
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            val dim = MaterialTheme.colorScheme.onSurfaceVariant
             ActionIcon(Icons.Outlined.ContentCopy, tr("复制完整消息"), enabled = message.content.isNotEmpty(), tint = dim) {
                 copyText(context, message.content)
             }
