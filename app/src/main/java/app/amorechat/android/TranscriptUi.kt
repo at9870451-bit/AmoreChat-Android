@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -102,7 +103,11 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
             }
         }
     }
-    Box(modifier.fillMaxWidth()) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    Box(modifier.fillMaxWidth().pointerInput(Unit) {
+        detectTapGestures { keyboard?.hide(); focus.clearFocus() }
+    }) {
         if (messages.isEmpty()) Column(Modifier.align(Alignment.Center).padding(bottom = 80.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
             WhaleMark(34.dp)
