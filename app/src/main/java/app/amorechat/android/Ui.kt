@@ -150,10 +150,10 @@ fun AmoreApp(vm: AmoreViewModel) {
 private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Unit, onNew: () -> Unit, onMute:()->Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface,
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
             border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier.size(44.dp).clickable(onClick = onHistory)) {
-            Box(contentAlignment = Alignment.Center) { MenuLines() }
+            Box(contentAlignment = Alignment.Center) { MenuLines(MaterialTheme.colorScheme.onSurface) }
         }
         Box(Modifier.weight(1f).heightIn(min = 44.dp).clickable(onClick = onModel), contentAlignment = Alignment.Center) {
             if (state.current?.messages.orEmpty().isNotEmpty()) {
@@ -165,7 +165,7 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
             }
         }
         Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.height(44.dp)) {
+            border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.height(44.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onMute, modifier = Modifier.size(44.dp)) {
                     Icon(if (state.preferences.muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
@@ -182,12 +182,12 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
 
 /** Two stacked width-varied lines from the iOS header button. */
 @Composable
-private fun MenuLines() {
+private fun MenuLines(color: Color) {
     androidx.compose.foundation.Canvas(Modifier.size(18.dp)) {
         val stroke = 1.6.dp.toPx()
-        drawLine(Color.Black, Offset(size.width * .12f, size.height * .36f), Offset(size.width * .88f, size.height * .36f),
+        drawLine(color, Offset(size.width * .12f, size.height * .36f), Offset(size.width * .88f, size.height * .36f),
             stroke, StrokeCap.Round)
-        drawLine(Color.Black, Offset(size.width * .12f, size.height * .64f), Offset(size.width * .55f, size.height * .64f),
+        drawLine(color, Offset(size.width * .12f, size.height * .64f), Offset(size.width * .55f, size.height * .64f),
             stroke, StrokeCap.Round)
     }
 }

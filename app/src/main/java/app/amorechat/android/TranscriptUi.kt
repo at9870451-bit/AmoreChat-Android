@@ -107,7 +107,7 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
                 textAlign = TextAlign.Center)
             if (state.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
         } else LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(scroll),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            contentPadding = PaddingValues(start = 23.dp, end = 20.dp, top = 28.dp, bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             if (windowStart > 0) item(key = "previous-window") {
                 TextButton(onClick = {
                     follow = false; start = (windowStart - 20).coerceAtLeast(0)
@@ -174,13 +174,13 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
                 val content = message.content.substring(row.start, row.end)
                 if (user) {
                     var select by remember { mutableStateOf(false) }
-                    Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.widthIn(max = 300.dp).combinedClickable(onClick = {}, onLongClick = { select = true })) {
+                    Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.widthIn(max = 300.dp).combinedClickable(onClick = {}, onLongClick = { select = true })) {
                         SelectionContainer { Text(content, style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) }
                     }
                     if (select) FullTextSelection(message.content) { select = false }
-                } else MarkdownUi(content)
+                } else Box(Modifier.widthIn(max = 590.dp)) { MarkdownUi(content) }
             }
             RowKind.Actions -> MessageActions(vm, state, message, active)
         }
@@ -198,7 +198,7 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
     var delete by remember { mutableStateOf(false) }
     var branch by remember { mutableStateOf(false) }
     val speaking = speech?.speakingId == message.id
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         message.attachments.forEach { AttachmentUi(it, Modifier.widthIn(max = if (user) 300.dp else 780.dp)
             .align(if (user) Alignment.End else Alignment.Start)) }
         if (active && message.content.isBlank()) Row(verticalAlignment = Alignment.CenterVertically,
