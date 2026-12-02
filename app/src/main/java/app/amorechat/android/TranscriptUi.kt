@@ -105,7 +105,7 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
     Box(modifier.fillMaxWidth()) {
         if (messages.isEmpty()) Column(Modifier.align(Alignment.Center).padding(bottom = 80.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            WhaleMark(Modifier.size(46.dp))
+            WhaleMark(34.dp)
             Text(tr("你好，有什么我能帮你的吗？"), fontSize = 19.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                 textAlign = TextAlign.Center)
             if (state.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)

@@ -216,7 +216,7 @@ private fun BluePill(label: String, icon: androidx.compose.ui.graphics.vector.Im
     val darkBg = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Box(Modifier.height(44.dp).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
         Surface(shape = RoundedCornerShape(50), color = if (on) (if (darkBg) Color(0xFF303F5E) else Color(0xFFD1E3FF)) else Color.Transparent,
-            border = androidx.compose.foundation.BorderStroke(0.8.dp, if (on) (if (darkBg) Color(0xFF33528A) else Color(0xFF8CABED)) else composerLine)) {
+            border = androidx.compose.foundation.BorderStroke(0.8.dp, if (on) (if (darkBg) Color(0xFF33528A) else Color(0xFF8CABED)) else (if (darkBg) Color(0xFF4D4D4D) else Color(0xFFCCCCCC)))) {
             Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(icon, null, Modifier.size(16.dp), tint = blue.copy(alpha = if (enabled) 1f else 0.4f))
