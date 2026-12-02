@@ -17,7 +17,8 @@ internal fun WhaleMark(modifier: Modifier = Modifier) {
         val blue = Color(0xFF3363D6)
         val cx = size.width * .48f
         val cy = size.height * .56f
-        drawOval(blue, androidx.compose.ui.geometry.Rect(cx-size.width*.30f, cy-size.height*.16f, cx+size.width*.30f, cy+size.height*.16f))
+        drawOval(blue, topLeft = Offset(cx - size.width * .30f, cy - size.height * .16f),
+            size = androidx.compose.ui.geometry.Size(size.width * .60f, size.height * .32f))
         val tail = Path().apply {
             moveTo(cx+size.width*.22f, cy-size.height*.12f)
             cubicTo(cx+size.width*.38f, cy-size.height*.33f, cx+size.width*.46f, cy-size.height*.08f, cx+size.width*.37f, cy+size.height*.01f)
