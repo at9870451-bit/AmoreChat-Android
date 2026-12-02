@@ -251,7 +251,11 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                     }
                     SwipeToDismissBox(state = swipe, enableDismissFromStartToEnd = false,
                         backgroundContent = {
-                            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp))
+                            // The dismiss background is painted behind every resting row.
+                            // Keep it transparent until the row is actually dragged, so
+                            // unselected conversations show the drawer canvas unchanged.
+                            if (swipe.progress > 0.001f) Box(Modifier.fillMaxSize()
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh))
                         }) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(16.dp))
