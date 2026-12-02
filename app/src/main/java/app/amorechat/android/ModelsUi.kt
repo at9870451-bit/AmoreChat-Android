@@ -117,105 +117,164 @@ internal fun Modifier.backgroundSettings(): Modifier = this.then(
 @Composable
 private fun ModelEditor(vm: AmoreViewModel, original: ModelProfile?, onClose: () -> Unit) {
     val id = remember(original?.id) { original?.id ?: newId() }
+    fun inferProvider(url: String) = when {
+        url.contains("deepseek.com") -> "DeepSeek"
+        url.contains("openai.com") -> "OpenAI"
+        url.contains("openrouter.ai") -> "OpenRouter"
+        else -> "自定义"
+    }
+    var provider by remember { mutableStateOf(inferProvider(original?.baseUrl.orEmpty())) }
+    var providerMenu by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf(original?.name.orEmpty()) }
     var base by remember { mutableStateOf(original?.baseUrl.orEmpty()) }
     var model by remember { mutableStateOf(original?.model.orEmpty()) }
-    // Never retrieve an existing secret into Compose, nor save entered secrets with rememberSaveable.
     var key by remember { mutableStateOf("") }
     var showKey by remember { mutableStateOf(false) }
     var thinkingProtocol by remember { mutableStateOf(original?.thinkingProtocol ?: "auto") }
     var appendV1 by remember { mutableStateOf(original?.appendV1 ?: true) }
     var thinking by remember { mutableStateOf(original?.thinking ?: true) }
     var search by remember { mutableStateOf(original?.search ?: false) }
-    var output by remember { mutableStateOf((original?.maxOutput ?: 4096).toString()) }
     var discovered by remember { mutableStateOf<List<String>>(emptyList()) }
     var discovering by remember { mutableStateOf(false) }
+    var pickModels by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val validUrl = remember(base) {
         runCatching { URI(base.trim()).let { it.scheme == "https" && !it.host.isNullOrBlank() &&
             it.rawUserInfo == null && it.rawQuery == null && it.rawFragment == null } }.getOrDefault(false)
     }
-    val sameTarget = original != null && original.baseUrl.trimEnd('/') == base.trim().trimEnd('/') && original.model == model.trim()
-    val valid = validUrl && name.isNotBlank() && model.isNotBlank() &&
-        (sameTarget || key.isNotBlank()) && (output.toIntOrNull() ?: 0) in 1..1_000_000
+    val sameTarget = original != null && original.baseUrl.trimEnd('/') == base.trim().trimEnd('/') &&
+        original.appendV1 == appendV1 && inferProvider(original.baseUrl) == provider
+    val valid = validUrl && name.isNotBlank() && model.isNotBlank() && !(appendV1 && base.trimEnd('/').endsWith("/v1")) &&
+        (sameTarget || key.isNotBlank())
+    fun save() {
+        if (!valid || discovering) return
+        vm.saveModel(ModelProfile(id = id, name = name.trim(), baseUrl = base.trim().trimEnd('/'),
+            model = model.trim(), server = false, thinking = thinking, search = search,
+            maxOutput = original?.maxOutput ?: 4096, thinkingProtocol = thinkingProtocol, appendV1 = appendV1), key.trim())
+        key = ""; onClose()
+    }
     BackHandler { key = ""; onClose() }
     Column(Modifier.fillMaxSize().backgroundSettings()) {
-        PageHeader(if (original == null) tr("添加模型") else tr("编辑模型"), { key = ""; onClose() })
+        PageHeader(if (original == null) tr("添加模型") else tr("编辑模型"), { key = ""; onClose() }) {
+            TextButton(onClick = ::save, enabled = valid && !discovering, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(tr("保存"), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            }
+        }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            MutedNote(tr("OpenAI 兼容 API。请填写接口的基础地址（例如 https://api.example.com/v1）。只允许 HTTPS，不接受 URL 中的账号密码、查询参数或片段。"))
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                listOf("DeepSeek" to "https://api.deepseek.com/v1","OpenAI" to "https://api.openai.com/v1","OpenRouter" to "https://openrouter.ai/api/v1").forEach { (label,url)->
-                    AssistChip(onClick={base=url;key="";discovered=emptyList();if(name.isBlank())name=label;thinkingProtocol=if(label=="OpenRouter")"openrouter" else if(label=="DeepSeek")"thinking" else "reasoning_effort"},label={Text(label)})
-                }
-            }
-            var protocols by remember { mutableStateOf(false) }
-            Box {
-                OutlinedButton(onClick={protocols=true}) { Text(tr("思考协议")+": "+thinkingProtocol) }
-                DropdownMenu(protocols,{protocols=false}) {
-                    listOf("auto" to "自动识别","none" to "不发送","thinking" to "thinking 参数","reasoning_effort" to "reasoning_effort","openrouter" to "OpenRouter 推理","enable_thinking" to "enable_thinking","anthropic" to "Anthropic thinking").forEach { (value,label)->
-                        DropdownMenuItem(text={Text(label)},onClick={thinkingProtocol=value;protocols=false})
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            // 服务商
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(tr("服务商"), style = MaterialTheme.typography.labelLarge)
+                Box {
+                    OutlinedButton(onClick = { providerMenu = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                        Text(provider, Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Start)
+                        Icon(Icons.Outlined.ExpandMore, null)
                     }
-                }
-            }
-            OutlinedTextField(name, { name = it }, label = { Text(tr("显示名称")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(base, { base = it; discovered = emptyList(); error = "" }, label = { Text("HTTPS Base URL") },
-                placeholder = { Text("https://api.example.com/v1") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                isError = base.isNotBlank() && !validUrl, modifier = Modifier.fillMaxWidth())
-            CapabilitySwitch("追加 /v1","关闭后保持基础地址原路径；不会重复添加 /v1。",appendV1) { appendV1=it }
-            OutlinedTextField(key, { key = it; error = "" }, label = { Text("API Key") }, singleLine = true,
-                visualTransformation = if(showKey)androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = { IconButton(onClick={showKey=!showKey}) { Icon(if(showKey)Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,if(showKey)tr("隐藏密码") else tr("显示密码")) } },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
-            MutedNote(if (original == null) tr("密钥只保存到本机加密存储，不在界面回显。")
-                else tr("密钥始终留空显示。相同接口与模型留空可保留旧密钥；更换接口或模型必须重新输入密钥。自动发现需要手动输入密钥。"))
-            OutlinedTextField(model, { model = it }, label = { Text(tr("模型 ID（可手动输入）")) }, singleLine = true,
-                modifier = Modifier.fillMaxWidth())
-            OutlinedButton(onClick = {
-                discovering = true; error = ""
-                scope.launch {
-                    try {
-                        discovered = vm.discover(base.trim(), key.trim(),appendV1).distinct()
-                        if (discovered.isEmpty()) error = tr("接口未返回可用模型；仍可手动填写模型 ID。")
-                    } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { error = tr("发现失败，请检查 HTTPS 地址、密钥和网络；可手动填写模型 ID。") }
-                    finally { discovering = false }
-                }
-            }, enabled = validUrl && key.isNotBlank() && !discovering,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                if (discovering) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
-                Text(if (discovering) tr("正在发现模型…") else tr("从接口发现模型"))
-            }
-            if (discovered.isNotEmpty()) Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
-                Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
-                    discovered.forEach { found ->
-                        Row(Modifier.fillMaxWidth().clickable { model = found; if (name.isBlank()) name = found }
-                            .heightIn(min = 48.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(found, Modifier.weight(1f))
-                            if (found == model) Icon(Icons.Outlined.Check, tr("已选"))
+                    DropdownMenu(providerMenu, { providerMenu = false }, modifier = Modifier.fillMaxWidth(0.9f)) {
+                        listOf("DeepSeek" to "https://api.deepseek.com/v1", "OpenAI" to "https://api.openai.com/v1",
+                            "OpenRouter" to "https://openrouter.ai/api/v1", "自定义" to "").forEach { (label, url) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = {
+                                providerMenu = false; provider = label
+                                val defaultUrl = when (label) {
+                                    "DeepSeek" -> "https://api.deepseek.com/v1"
+                                    "OpenAI" -> "https://api.openai.com/v1"
+                                    "OpenRouter" -> "https://openrouter.ai/api/v1"
+                                    else -> ""
+                                }
+                                if (base.isBlank() || base == "https://api.deepseek.com/v1" || base == "https://api.openai.com/v1" ||
+                                    base == "https://openrouter.ai/api/v1") base = defaultUrl
+                                appendV1 = true
+                                if (name.isBlank() || name == "DeepSeek" || name == "OpenAI" || name == "OpenRouter") name = if (label == "自定义") "" else label
+                                thinkingProtocol = when (label) { "DeepSeek" -> "thinking"; "OpenRouter" -> "openrouter"; "OpenAI" -> "reasoning_effort"; else -> "auto" }
+                                thinking = label != "自定义"; search = label == "OpenRouter"
+                                discovered = emptyList(); key = ""; error = ""
+                            })
                         }
                     }
                 }
             }
-            SectionCard(tr("声明模型能力")) {
-                CapabilitySwitch(tr("深度思考"), tr("仅在服务商支持思考协议时开启"), thinking) { thinking = it }
-                CapabilitySwitch(tr("智能搜索"), tr("需服务商实际支持搜索，可能额外计费"), search) { search = it }
+            OutlinedTextField(name, { name = it }, label = { Text(tr("配置名称")) }, singleLine = true,
+                modifier = Modifier.fillMaxWidth())
+            MutedNote(tr("服务商选项只填写参考地址，不表示账号或模型已通过验证。自定义服务需兼容 OpenAI Chat Completions。"))
+            // 连接地址
+            Text(tr("连接地址"), style = MaterialTheme.typography.labelLarge)
+            OutlinedTextField(base, { base = it; discovered = emptyList(); error = "" }, label = { Text("https://…") },
+                placeholder = { Text("https://api.example.com/v1") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                isError = base.isNotBlank() && !validUrl, modifier = Modifier.fillMaxWidth())
+            CapabilitySwitch(tr("地址后追加 /v1"), "", appendV1) { appendV1 = it }
+            MutedNote(tr("按服务商文档填写基础地址。已包含 /v1 的地址请关闭追加选项；不需要 /v1 的服务也请关闭。"))
+            // API 密钥
+            Text(tr("API 密钥"), style = MaterialTheme.typography.labelLarge)
+            OutlinedTextField(key, { key = it; error = "" }, label = { Text(tr("输入 API 密钥")) }, singleLine = true,
+                visualTransformation = if (showKey) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = { IconButton(onClick = { showKey = !showKey }) {
+                    Icon(if (showKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        tr(if (showKey) "隐藏密钥" else "显示密钥"))
+                } }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth())
+            MutedNote(when {
+                original == null -> tr("密钥仅交给本机加密存储保存，不写入普通偏好设置。")
+                sameTarget -> tr("留空则继续使用此配置在本机保存的密钥；输入新密钥可替换。")
+                else -> tr("服务商或地址已更改。为避免把旧密钥发送到新地址，请重新输入 API 密钥。")
+            })
+            // 模型 ID
+            Text(tr("模型 ID"), style = MaterialTheme.typography.labelLarge)
+            OutlinedTextField(model, { model = it }, label = { Text(tr("输入模型 ID")) }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii), modifier = Modifier.fillMaxWidth())
+            OutlinedButton(onClick = {
+                discovering = true; error = ""
+                scope.launch {
+                    try {
+                        discovered = vm.discover(base.trim(), key.trim(), appendV1).distinct()
+                        if (discovered.isEmpty()) error = tr("服务商未返回可选择的模型。仍可手动输入模型 ID。")
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { error = tr("获取模型列表失败，请检查地址、密钥和网络；仍可手动输入模型 ID。") }
+                    finally { discovering = false }
+                }
+            }, enabled = validUrl && key.isNotBlank() && !discovering, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                if (discovering) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
+                Icon(Icons.Outlined.ArrowCircleDown, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                Text(if (discovering) tr("正在获取模型") else tr("从服务商获取模型列表"))
             }
-            OutlinedTextField(output, { output = it.filter(Char::isDigit).take(7) }, label = { Text(tr("最大输出 Token")) },
-                singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                isError = (output.toIntOrNull() ?: 0) !in 1..1_000_000, modifier = Modifier.fillMaxWidth())
-            if (!sameTarget && key.isBlank()) MutedNote(tr("新配置或更换目标后需填写 API Key 才能保存。"))
-            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = {
-                vm.saveModel(ModelProfile(id = id, name = name.trim(), baseUrl = base.trim().trimEnd('/'),
-                    model = model.trim(), server = false, thinking = thinking, search = search, maxOutput = output.toInt(),thinkingProtocol=thinkingProtocol,appendV1=appendV1), key.trim())
-                key = ""; onClose()
-            }, enabled = valid && !discovering, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(tr("保存模型")) }
-            MutedNote(tr("能力开关是接口声明，不会为不支持的模型虚构搜索或思考结果。模型响应由所选接口提供。"))
+            if (discovered.isNotEmpty()) OutlinedButton(onClick = { pickModels = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Icon(Icons.Outlined.FormatListBulleted, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                Text(tr("选择已获取的模型")); Spacer(Modifier.weight(1f)); Text(discovered.size.toString())
+            }
+            MutedNote(tr("可手动输入模型 ID；获取列表会使用上方地址和密钥向该服务商发送 /models 请求。能获取列表不保证模型可用于聊天。"))
+            if (provider == "自定义") {
+                Text(tr("模型能力"), style = MaterialTheme.typography.labelLarge)
+                var protocols by remember { mutableStateOf(false) }
+                Box {
+                    OutlinedButton(onClick = { protocols = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                        Text(tr("深度思考协议") + "：" + when (thinkingProtocol) { "auto" -> "自动"; "none" -> "未配置"; else -> thinkingProtocol },
+                            Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Start)
+                        Icon(Icons.Outlined.ExpandMore, null)
+                    }
+                    DropdownMenu(protocols, { protocols = false }) {
+                        listOf("auto" to "自动识别", "none" to "未配置", "thinking" to "thinking 参数",
+                            "reasoning_effort" to "reasoning_effort", "openrouter" to "OpenRouter 推理",
+                            "enable_thinking" to "enable_thinking", "anthropic" to "Anthropic thinking").forEach { (value, label) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = { thinkingProtocol = value; protocols = false })
+                        }
+                    }
+                }
+                CapabilitySwitch(tr("兼容 OpenRouter 网页搜索插件"), "", search) { search = it }
+                MutedNote(tr("只按服务商文档选用。兼容搜索发送 plugins: web；不兼容的接口可能报错或忽略选项。开启搜索仍需确认费用。"))
+            }
+            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         }
     }
+    if (pickModels) AlertDialog(onDismissRequest = { pickModels = false },
+        title = { Text(tr("选择已获取的模型")) },
+        text = { LazyColumn(Modifier.heightIn(max = 380.dp)) { items(discovered) { found ->
+            Row(Modifier.fillMaxWidth().clickable { model = found; pickModels = false }.heightIn(min = 48.dp).padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(found, Modifier.weight(1f)); if (found == model) Icon(Icons.Outlined.Check, tr("已选"))
+            }
+        } } },
+        confirmButton = { TextButton(onClick = { pickModels = false }) { Text(tr("取消")) } })
 }
 
 @Composable

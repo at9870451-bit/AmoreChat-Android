@@ -192,6 +192,7 @@ private fun MenuLines(color: Color) {
 @Composable
 private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> Unit, onSettings: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
+    var managing by rememberSaveable { mutableStateOf(false) }
     var rename by remember { mutableStateOf<ChatSession?>(null) }
     var name by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf<ChatSession?>(null) }
@@ -221,13 +222,32 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
               item(key="group-$group") {
                 Row(Modifier.fillMaxWidth().padding(top=14.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically) {
                   Text(tr(group),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                  if(group==groups.keys.first()) Icon(Icons.Outlined.FormatListBulleted,tr("管理对话"),Modifier.size(19.dp),
-                      tint=MaterialTheme.colorScheme.onSurfaceVariant)
+                  if(group==groups.keys.first()) IconButton(onClick={managing=!managing},modifier=Modifier.size(44.dp)) {
+                      Icon(if(managing) Icons.Outlined.CheckCircle else Icons.Outlined.FormatListBulleted,
+                          tr(if(managing) "完成管理" else "管理对话"),Modifier.size(19.dp),
+                          tint=MaterialTheme.colorScheme.onSurfaceVariant)
+                  }
                 }
               }
               items(members, key = { it.id }) { session ->
                 var menu by remember { mutableStateOf(false) }
                 val active = session.id == state.currentSessionId
+                val swipe = rememberSwipeToDismissBoxState(
+                    confirmValueChange = { it == SwipeToDismissBoxValue.EndToStart },
+                    positionalThreshold = { it * 0.32f })
+                LaunchedEffect(swipe.currentValue) {
+                    if (swipe.currentValue == SwipeToDismissBoxValue.EndToStart) {
+                        deleting = session; swipe.reset()
+                    }
+                }
+                SwipeToDismissBox(state = swipe, enableDismissFromStartToEnd = false,
+                    backgroundContent = {
+                        Row(Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFFE8483F)).padding(horizontal = 18.dp),
+                            horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Delete, tr("删除对话"), Modifier.size(22.dp), tint = Color.White)
+                        }
+                    }) {
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                     .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                     .combinedClickable(enabled = !state.generating, onClick = { val match=session.messages.lastOrNull { it.content.contains(query,true)||it.reasoning.contains(query,true) }; if(query.isNotBlank()&&match!=null)vm.selectSearchResult(session.id,match.id) else vm.selectSession(session.id); onSelect() },
@@ -241,7 +261,7 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                             if (matched != null) MutedNote(matched.content.take(120))
                         }
                     }
-                    Box {
+                    if (active || managing) Box {
                         IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
                             Icon(Icons.Outlined.MoreHoriz, tr("管理对话"), Modifier.size(20.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -254,6 +274,7 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                                 onClick = { menu = false; deleting = session })
                         }
                     }
+                }
                 }
               }
             }

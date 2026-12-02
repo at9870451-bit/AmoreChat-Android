@@ -158,32 +158,33 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
         MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)) else Modifier),
         contentAlignment = if (user) Alignment.CenterEnd else Alignment.CenterStart) {
         when (row.kind) {
-            RowKind.Heading -> Row(Modifier.heightIn(min = 37.dp).clickable(onClick = onReasoning),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                val seconds = if (message.reasoningMillis > 0) "${message.reasoningMillis / 1000}.${message.reasoningMillis % 1000 / 100} 秒" else ""
-                Text(if (active) "思考中" else if (seconds.isNotEmpty()) "已思考（用时 $seconds）" else "已思考",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-                Icon(if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight, null, Modifier.size(15.dp),
-                    tint = MaterialTheme.colorScheme.primary)
+            RowKind.Heading -> {
+                val muted = MaterialTheme.colorScheme.onSurfaceVariant
+                val thinking = active && message.content.isEmpty()
+                Row(Modifier.heightIn(min = 37.dp).clickable(onClick = onReasoning),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!thinking) Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(17.dp),
+                        tint = MaterialTheme.colorScheme.primary)
+                    if (thinking) ThinkingDots(muted) else {
+                        val seconds = ((message.reasoningMillis + 500) / 1000).coerceIn(1, 86_400)
+                        Text(if (message.status == "failed" && message.content.isEmpty()) "思考已中断"
+                             else if (message.reasoningMillis > 0) "已思考（用时 $seconds 秒）" else "已思考",
+                            fontSize = 15.5.sp, color = muted)
+                    }
+                    Icon(if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight, null,
+                        Modifier.size(13.dp), tint = muted)
+                }
             }
             RowKind.Reasoning -> {
-                val context = LocalContext.current
-                var select by remember { mutableStateOf(false) }
                 Row(Modifier.fillMaxWidth().padding(start = 14.dp, bottom = 7.dp)) {
                     Box(Modifier.width(1.dp).heightIn(min = 24.dp).align(Alignment.Top)
                         .background(MaterialTheme.colorScheme.outlineVariant))
                     Spacer(Modifier.width(11.dp))
                     Column(Modifier.weight(1f)) {
                         SelectionContainer { Text(message.reasoning.substring(row.start, row.end),
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        if (row.end == message.reasoning.length) Row {
-                            TextButton(onClick = { copyText(context, message.reasoning) }) { Text(tr("复制完整思考")) }
-                            TextButton(onClick = { select = true }) { Text(tr("选择思考文本")) }
-                        }
+                            fontSize = 15.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
-                if (select) FullTextSelection(message.reasoning) { select = false }
             }
             RowKind.Content -> {
                 val content = message.content.substring(row.start, row.end)
@@ -298,5 +299,22 @@ private fun CompactAction(icon: androidx.compose.ui.graphics.vector.ImageVector,
                           tint: Color, enabled: Boolean = true, onClick: () -> Unit) {
     Box(Modifier.size(32.dp).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
         Icon(icon, label, Modifier.size(20.dp), tint = if (enabled) tint else tint.copy(alpha = .35f))
+    }
+}
+
+
+@Composable
+private fun ThinkingDots(color: androidx.compose.ui.graphics.Color) {
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "thinking")
+    val phase by transition.animateFloat(0f, 3f,
+        androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.LinearEasing),
+            androidx.compose.animation.core.RepeatMode.Restart), label = "dots")
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        repeat(3) { i ->
+            val activeDot = phase.toInt() == i
+            Box(Modifier.size(5.dp).clip(CircleShape)
+                .background(color.copy(alpha = if (activeDot) 1f else 0.35f)))
+        }
     }
 }
