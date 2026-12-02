@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.Capsule
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -210,8 +209,8 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
         // iOS search is a capsule button that pushes a full-screen search view,
         // not an always-focused text field inside the drawer.
         Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 26.dp, top = 12.dp)
-            .heightIn(min = 48.dp).clip(Capsule()).background(MaterialTheme.colorScheme.surface)
-            .border(0.55.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), Capsule())
+            .heightIn(min = 48.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surface)
+            .border(0.55.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), RoundedCornerShape(50))
             .clickable { searchOpen = true }.padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Outlined.Search, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -348,9 +347,9 @@ private fun HistorySearchDialog(vm: AmoreViewModel, state: AppState, onClose: ()
                     IconButton(onClick = onClose, modifier = Modifier.size(44.dp)) {
                         Icon(Icons.Outlined.ArrowBack, tr("返回"))
                     }
-                    Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(Capsule())
+                    Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(50))
                         .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .border(0.55.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), Capsule())
+                        .border(0.55.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), RoundedCornerShape(50))
                         .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(Icons.Outlined.Search, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
