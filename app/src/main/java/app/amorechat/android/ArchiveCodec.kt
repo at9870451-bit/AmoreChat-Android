@@ -47,7 +47,7 @@ object ArchiveCodec {
         val preferences = Preferences(Wire.string(p, "appearance", "system"), scale,
             Wire.bool(p, "foldReasoning", true), Wire.bool(p, "thinking", false),
             Wire.bool(p, "search", false), Wire.string(p, "selectedModelId"), Wire.string(p, "avatarPath"),
-            Wire.string(p, "language", "system"), Wire.string(p, "voiceName"), Wire.bool(p, "muted", true),
+            Wire.string(p, "language", "zh-Hans"), Wire.string(p, "voiceName"), Wire.bool(p, "muted", true),
             Wire.bool(p, "backgroundRefresh", false),Wire.string(p,"selectedServerModel",""))
         Archive(sessions, models, Wire.string(root, "selectedSessionId"), preferences)
     }

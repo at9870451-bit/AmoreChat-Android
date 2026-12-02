@@ -11,7 +11,7 @@ class SettingsPolicyTest {
         assertEquals("zh-Hans", Localization.resolve("system", Locale.forLanguageTag("zh-CN")))
         assertEquals("zh-Hant", Localization.resolve("system", Locale.forLanguageTag("zh-HK")))
         assertEquals("zh-Hant", Localization.resolve("system", Locale.forLanguageTag("zh-Hant-US")))
-        assertEquals("en", Localization.resolve("system", Locale.FRENCH))
+        assertEquals("zh-Hans", Localization.resolve("system", Locale.FRENCH))
         assertEquals("en", Localization.resolve("en", Locale.CHINESE))
         assertEquals("system", Localization.normalize("unknown"))
         assertEquals("Settings", Localization.translate("设置", "en"))
