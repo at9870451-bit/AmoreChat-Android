@@ -50,6 +50,10 @@ internal fun VoiceSettingsUi(vm: AmoreViewModel, state: AppState) {
         MutedNote(tr("只列出本机可用、无需网络的系统 TTS 语音。不调用外部语音服务。"))
         if (!ready && error.isBlank()) CircularProgressIndicator()
         if (ready && voices.isEmpty()) MutedNote(tr("未找到可用的离线系统语音，请在 Android 系统设置安装语音数据。"))
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { selected = "" }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected.isEmpty(), onClick = { selected = "" })
+            Column(Modifier.weight(1f)) { Text(tr("跟随系统默认语音")); Text(tr("使用 Android 当前文字转语音设置"), style = MaterialTheme.typography.bodySmall) }
+        }
         voices.forEach { voice ->
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { selected = voice.name }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(selected == voice.name, onClick = { selected = voice.name })
@@ -61,7 +65,7 @@ internal fun VoiceSettingsUi(vm: AmoreViewModel, state: AppState) {
         }
         OutlinedButton(onClick = {
             val voice = voices.firstOrNull { it.name == selected }
-                ?: voices.firstOrNull { it.name == engine?.defaultVoice?.name } ?: voices.firstOrNull()
+                ?: engine?.defaultVoice?.takeIf { !it.isNetworkConnectionRequired } ?: voices.firstOrNull()
             if (voice != null) {
                 engine?.stop(); engine?.voice = voice
                 val sample = when (voice.locale.language) { "zh" -> "你好，这是语音试听。"; else -> "Hello, this is a voice preview." }
@@ -71,7 +75,7 @@ internal fun VoiceSettingsUi(vm: AmoreViewModel, state: AppState) {
         Button(onClick = {
             engine?.stop()
             vm.preferences { it.copy(voiceName = selected) }
-        }, enabled = ready && voices.any { it.name == selected }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { T("确认保存") }
+        }, enabled = ready && (selected.isEmpty() || voices.any { it.name == selected }), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { T("确认保存") }
         if (error.isNotBlank()) Text(tr(error), color = MaterialTheme.colorScheme.error)
     }
 }

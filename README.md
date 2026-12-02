@@ -2,7 +2,7 @@
 
 原生 Kotlin / Jetpack Compose Android 应用，参考 AmoreChat iOS 0.5.26（`1edbc010`）的本机优先聊天体验。不是 WebView 套壳。Android 8.0（API 26）及以上，target/compile API 35。
 
-## 首版 0.1.0
+## 0.1.0 完整功能移植版
 
 - 无强制启动登录；直接进入本机聊天。白/深色/跟随系统、圆角悬浮输入器、历史抽屉、字号设置。
 - 本机会话、草稿、搜索、置顶、重命名和删除；选中文本、复制、分享、代码块。

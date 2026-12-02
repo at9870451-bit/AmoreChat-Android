@@ -70,10 +70,9 @@ class SpeechController private constructor(context: Context) : AutoCloseable {
         if (closed || muted || content.isBlank()) return
         if (!ready) { error = tr("系统离线朗读尚不可用，请检查文字转语音设置。"); return }
         val tts = engine ?: return
-        val name = voices.firstOrNull { it.name == preferredVoice }?.name
-            ?: voices.firstOrNull { it.name == tts.defaultVoice?.name }?.name ?: voices.first().name
-        val voice = tts.voices.orEmpty().firstOrNull { it.name == name && !it.isNetworkConnectionRequired }
-        if (voice == null || tts.setVoice(voice) == TextToSpeech.ERROR) {
+        val voice = if (preferredVoice.isBlank()) tts.defaultVoice?.takeIf { !it.isNetworkConnectionRequired }
+            else tts.voices.orEmpty().firstOrNull { it.name == preferredVoice && !it.isNetworkConnectionRequired }
+        if (voice != null && tts.setVoice(voice) == TextToSpeech.ERROR) {
             error = tr("所选系统音色不可用。"); return
         }
         error = ""; text = content; offset = 0; speakingId = messageId; token++
