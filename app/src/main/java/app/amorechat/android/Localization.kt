@@ -13,9 +13,9 @@ object Localization {
     fun applyLanguage(value: String) { language = normalize(value) }
     fun normalize(value: String) = value.takeIf { it in setOf("system", "zh-Hans", "zh-Hant", "en") } ?: "system"
     fun resolve(value: String, locale: Locale = Locale.getDefault()): String = when (normalize(value)) {
-        "system" -> if (locale.language == "zh") {
-            if (locale.script == "Hant" || locale.country in setOf("TW", "HK", "MO")) "zh-Hant" else "zh-Hans"
-        } else "en"
+        // The product's UI source is Chinese; "system" keeps Chinese buttons on both
+        // Chinese and English Android locales instead of turning controls into English.
+        "system" -> if (locale.language == "zh" && (locale.script == "Hant" || locale.country in setOf("TW", "HK", "MO"))) "zh-Hant" else "zh-Hans"
         else -> normalize(value)
     }
     fun translate(text: String, language: String): String = when (resolve(language)) {

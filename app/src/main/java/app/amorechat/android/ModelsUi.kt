@@ -154,8 +154,8 @@ private fun ModelEditor(vm: AmoreViewModel, original: ModelProfile?, onClose: ()
             Box {
                 OutlinedButton(onClick={protocols=true}) { Text(tr("思考协议")+": "+thinkingProtocol) }
                 DropdownMenu(protocols,{protocols=false}) {
-                    listOf("auto","none","thinking","reasoning_effort","openrouter","enable_thinking","anthropic").forEach { value->
-                        DropdownMenuItem(text={Text(value)},onClick={thinkingProtocol=value;protocols=false})
+                    listOf("auto" to "自动识别","none" to "不发送","thinking" to "thinking 参数","reasoning_effort" to "reasoning_effort","openrouter" to "OpenRouter 推理","enable_thinking" to "enable_thinking","anthropic" to "Anthropic thinking").forEach { (value,label)->
+                        DropdownMenuItem(text={Text(label)},onClick={thinkingProtocol=value;protocols=false})
                     }
                 }
             }

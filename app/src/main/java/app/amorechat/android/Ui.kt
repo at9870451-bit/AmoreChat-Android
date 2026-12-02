@@ -27,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.zIndex
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -87,7 +88,7 @@ fun AmoreApp(vm: AmoreViewModel) {
                     else -> BoxWithConstraints(Modifier.fillMaxSize()) {
                         val full=maxWidth
                         val offset by animateDpAsState(if(drawerOpen)width else 0.dp,tween(270),label="drawer")
-                        Box(Modifier.width(width).fillMaxHeight()) {
+                        Box(Modifier.width(width).fillMaxHeight().background(MaterialTheme.colorScheme.background).zIndex(if (drawerOpen) 2f else 0f)) {
                             HistoryDrawer(vm,state,onSelect={drawerOpen=false},onSettings={settings=true;drawerOpen=false})
                         }
                         var drag by remember { mutableFloatStateOf(0f) }

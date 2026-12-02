@@ -3,7 +3,7 @@ package app.amorechat.android
 import java.util.UUID
 
 const val BACKEND_ORIGIN = "https://www.daykai.asia"
-const val APP_VERSION = "0.1.0"
+const val APP_VERSION = "0.1.2"
 fun newId(): String = UUID.randomUUID().toString()
 
 data class Attachment(
@@ -48,7 +48,7 @@ data class Preferences(
     val appearance: String = "system", val fontScale: Float = 1f,
     val foldReasoning: Boolean = true, val thinking: Boolean = false,
     val search: Boolean = false, val selectedModelId: String = "",
-    val avatarPath: String = "", val language: String = "system",
+    val avatarPath: String = "", val language: String = "zh-Hans",
     val voiceName: String = "", val muted: Boolean = true, val backgroundRefresh: Boolean = false,
     val selectedServerModel: String = "",
 )

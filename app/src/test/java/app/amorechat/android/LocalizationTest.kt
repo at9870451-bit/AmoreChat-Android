@@ -6,7 +6,7 @@ import java.util.Locale
 
 class LocalizationTest {
     @Test fun englishTraditionalAndSystemLanguageResolveImmediately() {
-        assertEquals("en",Localization.resolve("system",Locale.US))
+        assertEquals("zh-Hans",Localization.resolve("system",Locale.US))
         assertEquals("zh-Hant",Localization.resolve("system",Locale.TAIWAN))
         assertEquals("zh-Hans",Localization.resolve("system",Locale.CHINA))
         assertEquals("system",Localization.normalize("unknown"))

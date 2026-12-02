@@ -146,12 +146,15 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
         MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)) else Modifier),
         contentAlignment = if (user) Alignment.CenterEnd else Alignment.CenterStart) {
         when (row.kind) {
-            RowKind.Heading -> TextButton(onClick = onReasoning, modifier = Modifier.heightIn(min = 48.dp)) {
+            RowKind.Heading -> TextButton(onClick = onReasoning, modifier = Modifier.heightIn(min = 44.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                contentPadding = PaddingValues(horizontal = 2.dp)) {
                 Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                val duration = if (message.reasoningMillis > 0) " · ${message.reasoningMillis / 1000}.${message.reasoningMillis % 1000 / 100} 秒" else ""
-                Text((if (active) tr("思考中") else tr("思考过程")) + duration)
-                Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+                Spacer(Modifier.width(7.dp))
+                val seconds = if (message.reasoningMillis > 0) "${message.reasoningMillis / 1000}.${message.reasoningMillis % 1000 / 100} 秒" else ""
+                Text(if (active) "思考中" else if (seconds.isNotEmpty()) "已思考 (用时 $seconds)" else "已思考",
+                    style = MaterialTheme.typography.titleSmall)
+                Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
             }
             RowKind.Reasoning -> {
                 val context = LocalContext.current
