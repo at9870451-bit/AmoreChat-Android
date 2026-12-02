@@ -18,6 +18,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +31,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -48,6 +51,9 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     var cameraPath by rememberSaveable { mutableStateOf("") }
     var cameraBusy by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val dark = when (state.preferences.appearance) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
+    val composerBg = if (dark) Color(0xFF282829) else Color(0xFFF2F2F5)
+    val composerLine = if (dark) Color(0xFF424242) else Color(0xFFD9D9D9)
     val lifecycle = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -103,9 +109,9 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     var previewAttachment by remember { mutableStateOf<Attachment?>(null) }
     LaunchedEffect(state.currentSessionId, model?.id, state.account?.id) { searchConsent = false; error = "" }
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
-        .clip(RoundedCornerShape(29.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
-        .border(0.7.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(29.dp))
-        .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 6.dp)) {
+        .clip(RoundedCornerShape(29.dp)).background(composerBg)
+        .border(0.7.dp, composerLine, RoundedCornerShape(29.dp))
+        .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 3.dp)) {
         if (error.isNotBlank()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(error, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -129,7 +135,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
             }
         }
         if(voiceMode)HoldToTalkInput(vm,state) else BasicTextField(value = draft, onValueChange = vm::updateDraft,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(top = 4.dp)
+            modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(top = 2.dp)
                 .semantics { contentDescription = tr("消息草稿") },
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), maxLines = 5,
@@ -209,9 +215,10 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
 private fun BluePill(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, on: Boolean,
                      enabled: Boolean, onClick: () -> Unit) {
     val blue = MaterialTheme.colorScheme.primary
+    val darkBg = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Box(Modifier.height(44.dp).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
-        Surface(shape = RoundedCornerShape(50), color = blue.copy(alpha = if (on) 0.16f else 0.05f),
-            border = androidx.compose.foundation.BorderStroke(0.8.dp, blue.copy(alpha = if (enabled) 0.7f else 0.25f))) {
+        Surface(shape = RoundedCornerShape(50), color = if (on) (if (darkBg) Color(0xFF342B46) else Color(0xFFEEE8FB)) else MaterialTheme.colorScheme.surfaceContainerLow,
+            border = androidx.compose.foundation.BorderStroke(0.8.dp, if (on) (if (darkBg) Color(0xFF4A3E62) else Color(0xFFE4DAF8)) else blue.copy(alpha = if (enabled) 0.55f else 0.25f))) {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(icon, null, Modifier.size(15.dp), tint = blue.copy(alpha = if (enabled) 1f else 0.4f))

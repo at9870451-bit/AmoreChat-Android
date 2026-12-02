@@ -39,9 +39,11 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-internal fun ActionIcon(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun ActionIcon(icon: ImageVector, label: String, enabled: Boolean = true,
+                        tint: androidx.compose.ui.graphics.Color = androidx.compose.material3.LocalContentColor.current,
+                        onClick: () -> Unit) {
     IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp)) {
-        Icon(icon, contentDescription = label, modifier = Modifier.size(23.dp))
+        Icon(icon, contentDescription = label, modifier = Modifier.size(23.dp), tint = tint)
     }
 }
 

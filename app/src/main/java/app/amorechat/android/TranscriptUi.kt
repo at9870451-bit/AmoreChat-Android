@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -129,9 +130,10 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
             }
             item(key = "transcript-bottom") { Spacer(Modifier.height(1.dp)) }
         }
-        if (!latest && messages.isNotEmpty()) FilledTonalButton(onClick = { follow = true; located = null },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).heightIn(min = 48.dp)) {
-            Icon(Icons.Outlined.ArrowDownward, null, Modifier.size(18.dp)); Text(tr("跳到最新"))
+        if (!latest && messages.isNotEmpty()) FilledIconButton(onClick = { follow = true; located = null },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(44.dp),
+            shape = CircleShape, colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+            Icon(Icons.Outlined.ArrowDownward, tr("跳到最新"), Modifier.size(23.dp))
         }
     }
 }
@@ -176,7 +178,7 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
                     var select by remember { mutableStateOf(false) }
                     Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.widthIn(max = 300.dp).combinedClickable(onClick = {}, onLongClick = { select = true })) {
-                        SelectionContainer { Text(content, style = MaterialTheme.typography.bodyLarge,
+                        SelectionContainer { Text(content, style = MaterialTheme.typography.bodyLarge, fontSize = 16.5.sp,
                             modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) }
                     }
                     if (select) FullTextSelection(message.content) { select = false }
@@ -222,31 +224,35 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            ActionIcon(Icons.Outlined.ContentCopy, tr("复制完整消息"), enabled = message.content.isNotEmpty()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            val dim = MaterialTheme.colorScheme.onSurfaceVariant
+            ActionIcon(Icons.Outlined.ContentCopy, tr("复制完整消息"), enabled = message.content.isNotEmpty(), tint = dim) {
                 copyText(context, message.content)
             }
-            ActionIcon(Icons.Outlined.Share, tr("分享完整消息"), enabled = message.content.isNotEmpty()) {
-                scope.launch { shareFullText(context, message.content) }
+            if (!user) {
+                IconToggleButton(checked = message.vote == 1, onCheckedChange = { vm.vote(message.id, if (message.vote == 1) 0 else 1) },
+                    modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ThumbUp, tr("有帮助"),
+                    tint = if (message.vote == 1) MaterialTheme.colorScheme.primary else dim) }
+                IconToggleButton(checked = message.vote == -1, onCheckedChange = { vm.vote(message.id, if (message.vote == -1) 0 else -1) },
+                    modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ThumbDown, tr("没有帮助"),
+                    tint = if (message.vote == -1) MaterialTheme.colorScheme.primary else dim) }
             }
-            ActionIcon(Icons.Outlined.TextFields, tr("选择完整消息文本"), enabled = message.content.isNotEmpty()) { selection = true }
             ActionIcon(if (speaking) Icons.Outlined.StopCircle else Icons.Outlined.VolumeUp,
                 if (speaking) tr("停止朗读") else if (state.preferences.muted) tr("取消静音并朗读消息") else tr("朗读消息"),
-                enabled = speech != null && message.content.isNotEmpty() && !active) {
+                enabled = speech != null && message.content.isNotEmpty() && !active, tint = dim) {
                 if (speaking) speech?.stop() else {
                     if (state.preferences.muted) vm.preferences { it.copy(muted = false) }
                     speech?.configure(false, state.preferences.voiceName)
                     speech?.speak(message.id, message.content)
                 }
             }
-            if (!user) {
-                IconToggleButton(checked = message.vote == 1, onCheckedChange = { vm.vote(message.id, if (message.vote == 1) 0 else 1) },
-                    modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ThumbUp, tr("有帮助")) }
-                IconToggleButton(checked = message.vote == -1, onCheckedChange = { vm.vote(message.id, if (message.vote == -1) 0 else -1) },
-                    modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ThumbDown, tr("没有帮助")) }
+            ActionIcon(Icons.Outlined.Share, tr("分享完整消息"), enabled = message.content.isNotEmpty(), tint = dim) {
+                scope.launch { shareFullText(context, message.content) }
             }
+            ActionIcon(Icons.Outlined.TextFields, tr("选择完整消息文本"), enabled = message.content.isNotEmpty(), tint = dim) { selection = true }
             Box {
-                ActionIcon(Icons.Outlined.MoreHoriz, tr("更多消息操作")) { menu = true }
+                ActionIcon(Icons.Outlined.MoreHoriz, tr("更多消息操作"), tint = dim) { menu = true }
                 DropdownMenu(menu, { menu = false }) {
                     if (user) DropdownMenuItem(text = { Text(tr("从这里重新执行（新分支）")) }, enabled = !state.generating,
                         onClick = { menu = false; branch = true })
@@ -260,6 +266,9 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
                         enabled = !state.generating, onClick = { menu = false; delete = true })
                 }
             }
+            }
+            if (!user && !active && message.content.isNotEmpty()) ActionIcon(Icons.Outlined.Refresh, tr("重新生成"),
+                enabled = !state.generating, tint = dim) { vm.regenerate(message.id) }
         }
     }
     if (selection) FullTextSelection(message.content) { selection = false }

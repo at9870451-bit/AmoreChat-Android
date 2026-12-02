@@ -63,7 +63,7 @@ private fun MarkdownBody(content: String, modifier: Modifier = Modifier) {
     val color = MaterialTheme.colorScheme.onSurface.toArgb()
     val link = MaterialTheme.colorScheme.primary.toArgb()
     val code = MaterialTheme.colorScheme.surfaceContainerHigh.toArgb()
-    val textSize = with(density) { MaterialTheme.typography.bodyLarge.fontSize.toPx() }
+    val textSize = with(density) { 16.5.sp.toPx() }
     val renderer = remember(context, textSize, color, link, code) {
         Markwon.builder(context)
             .usePlugin(io.noties.markwon.inlineparser.MarkwonInlineParserPlugin.create())

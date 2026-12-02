@@ -148,33 +148,35 @@ fun AmoreApp(vm: AmoreViewModel) {
 
 @Composable
 private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Unit, onNew: () -> Unit, onMute:()->Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outline),
-            modifier = Modifier.size(44.dp).clickable(onClick = onHistory)) {
-            Box(contentAlignment = Alignment.Center) { MenuLines(MaterialTheme.colorScheme.onSurface) }
-        }
-        Box(Modifier.weight(1f).heightIn(min = 44.dp).clickable(onClick = onModel), contentAlignment = Alignment.Center) {
-            if (state.current?.messages.orEmpty().isNotEmpty()) {
-                TextButton(onClick = onModel, modifier = Modifier.heightIn(min = 44.dp)) {
-                    Text(state.current?.title ?: state.selectedModel?.name ?: "",
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onBackground)
+    Box(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.size(44.dp).clickable(onClick = onHistory)) {
+                Box(contentAlignment = Alignment.Center) { MenuLines(MaterialTheme.colorScheme.onSurface) }
+            }
+            Spacer(Modifier.weight(1f))
+            Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.height(44.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onMute, modifier = Modifier.size(44.dp)) {
+                        Icon(if (state.preferences.muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
+                            if (state.preferences.muted) "开启朗读" else "静音朗读", Modifier.size(21.dp))
+                    }
+                    IconButton(onClick = onNew, enabled = !state.loading && !state.generating,
+                        modifier = Modifier.size(44.dp)) {
+                        Icon(Icons.Outlined.AddComment, "新建对话", Modifier.size(21.dp))
+                    }
                 }
             }
         }
-        Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.height(44.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onMute, modifier = Modifier.size(44.dp)) {
-                    Icon(if (state.preferences.muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
-                        if (state.preferences.muted) "开启朗读" else "静音朗读", Modifier.size(21.dp))
-                }
-                IconButton(onClick = onNew, enabled = !state.loading && !state.generating,
-                    modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Outlined.AddComment, "新建对话", Modifier.size(21.dp))
-                }
+        Box(Modifier.align(Alignment.Center).widthIn(max = 160.dp).heightIn(min = 44.dp)
+            .clickable(enabled = state.current?.messages.orEmpty().isNotEmpty(), onClick = onModel),
+            contentAlignment = Alignment.Center) {
+            if (state.current?.messages.orEmpty().isNotEmpty()) {
+                Text(state.current?.title ?: state.selectedModel?.name ?: "", maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onBackground)
             }
         }
     }
