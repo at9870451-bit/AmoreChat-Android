@@ -41,8 +41,7 @@ fun SettingsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
         ModelsUi(vm, state) { page = SettingsPage.Home }
         return
     }
-    Column(Modifier.fillMaxSize().backgroundSettings()) {
-        PageHeader(tr(page.title), back)
+    IosSettingsSheet(title=tr(page.title),onClose=onClose,onBack=if(page==SettingsPage.Home)null else back) {
         when (page) {
             SettingsPage.Home -> SettingsHome(state) { page = it }
             SettingsPage.Account -> AccountUi(vm, state)
@@ -63,37 +62,29 @@ fun SettingsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
 
 @Composable
 private fun SettingsHome(state: AppState, open: (SettingsPage) -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp)) {
-        SectionCard(tr("账户")) {
-            SettingsRow(Icons.Outlined.AccountCircle, tr("账号管理"), state.account?.username ?: tr("访客 · 无需登录即可配置自己的模型")) { open(SettingsPage.Account) }
-            SettingsRow(Icons.Outlined.Bolt, tr("Token 额度"), state.account?.let { tokenText(it.balance) } ?: tr("登录后查看")) { open(SettingsPage.Account) }
-            SettingsRow(Icons.Outlined.Storage, tr("数据管理"), tr("本机导入、导出与清理")) { open(SettingsPage.Data) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(23.dp)) {
+        IosSettingsGroup("账户") {
+            IosSettingsRow(Icons.Outlined.AccountCircle,"账号管理",state.account?.username ?: tr("访客"),onClick={open(SettingsPage.Account)})
+            IosSettingsRow(Icons.Outlined.Bolt,"Token 额度",state.account?.let { tokenText(it.balance) } ?: "—",onClick={open(SettingsPage.Account)})
+            IosSettingsRow(Icons.Outlined.Storage,"数据管理",last=true,onClick={open(SettingsPage.Data)})
         }
-        SectionCard(tr("AI 模型")) {
-            SettingsRow(Icons.Outlined.AddCircleOutline, tr("添加模型 / 服务商"), state.selectedModel?.name ?: tr("尚未选择模型")) { open(SettingsPage.Models) }
+        IosSettingsGroup("AI 模型") {
+            IosSettingsRow(Icons.Outlined.AddCircleOutline,"添加模型 / 服务商",state.selectedModel?.name ?: "",last=true,onClick={open(SettingsPage.Models)})
         }
-        SectionCard(tr("应用")) {
-            SettingsRow(Icons.Outlined.DarkMode, tr("外观"), appearanceName(state.preferences.appearance)) { open(SettingsPage.Theme) }
-            SettingsRow(Icons.Outlined.TextFields, tr("字体大小"), tr("系统字号 × ${(state.preferences.fontScale * 100).toInt()}%")) { open(SettingsPage.Font) }
-            SettingsRow(Icons.Outlined.AutoAwesome, tr("个性化"), tr("本机头像与思考折叠")) { open(SettingsPage.Personalization) }
-            SettingsRow(Icons.Outlined.Language, tr("语言"), languageName(state.preferences.language)) { open(SettingsPage.Language) }
-            SettingsRow(Icons.Outlined.RecordVoiceOver, tr("系统语音"), state.preferences.voiceName.ifBlank { tr("系统默认语音") }) { open(SettingsPage.Voice) }
-            SettingsRow(Icons.Outlined.Sync, tr("后台刷新"), tr(if (state.preferences.backgroundRefresh) tr("已开启") else tr("已关闭"))) { open(SettingsPage.Background) }
+        IosSettingsGroup("应用") {
+            IosSettingsRow(Icons.Outlined.Language,"语言",languageName(state.preferences.language),onClick={open(SettingsPage.Language)})
+            IosSettingsRow(Icons.Outlined.DarkMode,"外观",tr(appearanceName(state.preferences.appearance)),disclosure="⌃⌄",onClick={open(SettingsPage.Theme)})
+            IosSettingsRow(Icons.Outlined.TextFields,"字体大小",last=false,disclosure="›",onClick={open(SettingsPage.Font)})
+            IosSettingsRow(Icons.Outlined.AutoAwesome,"个性化",last=false,onClick={open(SettingsPage.Personalization)})
+            IosSettingsRow(Icons.Outlined.Sync,"后台 App 刷新",tr(if(state.preferences.backgroundRefresh)"系统控制 · 已开启" else "系统控制"),last=true,onClick={open(SettingsPage.Background)})
         }
-        SectionCard(tr("关于")) {
-            SettingsRow(Icons.Outlined.HelpOutline, tr("帮助与反馈"), tr("服务端帮助与手动反馈")) { open(SettingsPage.Help) }
-            SettingsRow(Icons.Outlined.PrivacyTip, tr("隐私与服务说明")) { open(SettingsPage.Privacy) }
-            SettingsRow(Icons.Outlined.SystemUpdate, tr("检查更新"), "Android $APP_VERSION") { open(SettingsPage.Update) }
-            Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Outlined.Info, null, Modifier.size(22.dp))
-                Text("AmoreChat Android", Modifier.weight(1f))
-                Text(APP_VERSION, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+        IosSettingsGroup("语音") { IosSettingsRow(Icons.Outlined.VolumeUp,"朗读音色",last=true,onClick={open(SettingsPage.Voice)}) }
+        IosSettingsGroup("关于") {
+            IosSettingsRow(Icons.Outlined.Info,"检查更新",APP_VERSION,last=false,onClick={open(SettingsPage.Update)})
+            IosSettingsRow(Icons.Outlined.Description,"服务协议",last=false,onClick={open(SettingsPage.Privacy)})
+            IosSettingsRow(Icons.Outlined.HelpOutline,"帮助与反馈",last=true,onClick={open(SettingsPage.Help)})
         }
-        MutedNote("${languageName(state.preferences.language)} · Android 8.0+\n${tr("聊天保存在本机。Android 不保证后台持续生成；离开前可主动停止，进程终止后的未完成回复会标为中断。")}")
-        MutedNote(tr("语言切换立即应用于已接入的页面；部分页面与服务端内容尚未翻译。"))
     }
 }
 

@@ -39,6 +39,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -145,17 +147,47 @@ fun AmoreApp(vm: AmoreViewModel) {
 
 @Composable
 private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Unit, onNew: () -> Unit, onMute:()->Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 8.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        ActionIcon(Icons.Outlined.Menu, "打开历史对话", onClick = onHistory)
-        TextButton(onClick = onModel, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-            Text(state.selectedModel?.name ?: "选择模型", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
-            Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.padding(start = 4.dp).size(18.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.size(44.dp).clickable(onClick = onHistory)) {
+            Box(contentAlignment = Alignment.Center) { MenuLines() }
         }
-        ActionIcon(if(state.preferences.muted)Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp, if(state.preferences.muted)"开启朗读" else "静音朗读",onClick=onMute)
-        ActionIcon(Icons.Outlined.Edit, "新建对话", enabled = !state.loading && !state.generating, onClick = onNew)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            if (state.current?.messages.orEmpty().isNotEmpty()) {
+                TextButton(onClick = onModel, modifier = Modifier.heightIn(min = 44.dp)) {
+                    Text(state.current?.title ?: state.selectedModel?.name ?: "",
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onBackground)
+                }
+            }
+        }
+        Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.height(44.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onMute, modifier = Modifier.size(44.dp)) {
+                    Icon(if (state.preferences.muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
+                        if (state.preferences.muted) "开启朗读" else "静音朗读", Modifier.size(21.dp))
+                }
+                IconButton(onClick = onNew, enabled = !state.loading && !state.generating,
+                    modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Outlined.AddComment, "新建对话", Modifier.size(21.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Two stacked width-varied lines from the iOS header button. */
+@Composable
+private fun MenuLines() {
+    androidx.compose.foundation.Canvas(Modifier.size(18.dp)) {
+        val stroke = 1.6.dp.toPx()
+        drawLine(Color.Black, Offset(size.width * .12f, size.height * .36f), Offset(size.width * .88f, size.height * .36f),
+            stroke, StrokeCap.Round)
+        drawLine(Color.Black, Offset(size.width * .12f, size.height * .64f), Offset(size.width * .55f, size.height * .64f),
+            stroke, StrokeCap.Round)
     }
 }
 
@@ -175,19 +207,26 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
     val groups=remember(sessions,query) { sessions.groupBy { sessionGroup(it) } }
 
     Column(Modifier.fillMaxSize()) {
-        OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text(tr("搜索标题和正文")) },
-            leadingIcon = { Icon(Icons.Outlined.Search, null) }, shape = RoundedCornerShape(28.dp),
-            modifier = Modifier.fillMaxWidth().padding(12.dp))
-        TextButton(onClick = { vm.newSession(); onSelect() }, enabled = !state.generating && !state.loading,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp)) {
-            Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(8.dp)); Text(tr("新对话"))
+        Row(Modifier.fillMaxWidth().padding(start=16.dp,end=16.dp,top=12.dp,bottom=6.dp)
+            .height(48.dp).clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .border(0.7.dp,MaterialTheme.colorScheme.outlineVariant,RoundedCornerShape(28.dp)).padding(horizontal=14.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Outlined.Search,null,tint=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.size(19.dp))
+            BasicTextField(query,{query=it},modifier=Modifier.weight(1f),singleLine=true,
+                textStyle=MaterialTheme.typography.bodyLarge.copy(color=MaterialTheme.colorScheme.onSurface),
+                decorationBox={inner->Box { if(query.isEmpty())Text(tr("搜索对话内容…"),color=MaterialTheme.colorScheme.onSurfaceVariant);inner() }})
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            item(key = "heading") { MutedNote(if (query.isBlank()) "历史对话" else "找到 ${sessions.size} 段对话", Modifier.padding(8.dp)) }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (sessions.isEmpty()) item(key = "empty") { MutedNote(if (query.isBlank()) "还没有对话" else "未找到匹配内容", Modifier.padding(12.dp)) }
             groups.forEach { (group,members) ->
-              if(query.isBlank())item(key="group-$group") { MutedNote(tr(group),Modifier.padding(start=10.dp,top=14.dp,bottom=4.dp)) }
+              item(key="group-$group") {
+                Row(Modifier.fillMaxWidth().padding(top=14.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically) {
+                  Text(tr(group),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                  if(group==groups.keys.first()) Icon(Icons.Outlined.FormatListBulleted,tr("管理对话"),Modifier.size(19.dp),
+                      tint=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+              }
               items(members, key = { it.id }) { session ->
                 var menu by remember { mutableStateOf(false) }
                 val active = session.id == state.currentSessionId
@@ -196,16 +235,19 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                     .combinedClickable(enabled = !state.generating, onClick = { val match=session.messages.lastOrNull { it.content.contains(query,true)||it.reasoning.contains(query,true) }; if(query.isNotBlank()&&match!=null)vm.selectSearchResult(session.id,match.id) else vm.selectSession(session.id); onSelect() },
                         onLongClick = { menu = true }).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (session.pinned) Icon(Icons.Outlined.PushPin, "已置顶", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                    Column(Modifier.weight(1f).padding(vertical = 10.dp, horizontal = 4.dp)) {
-                        Text(session.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    Column(Modifier.weight(1f).padding(vertical = 11.dp, horizontal = 4.dp)) {
+                        Text(session.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 16.sp,
                             color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                         if (query.isNotBlank()) {
                             val matched = session.messages.firstOrNull { it.content.contains(query, true) }
                             if (matched != null) MutedNote(matched.content.take(120))
-                        } else MutedNote(SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(session.updatedAt)))
+                        }
                     }
                     Box {
-                        ActionIcon(Icons.Outlined.MoreHoriz, "管理对话", enabled = !state.generating, onClick = { menu = true })
+                        IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.Outlined.MoreHoriz, tr("管理对话"), Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         DropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem(text = { Text(if (session.pinned) "取消置顶" else "置顶") },
                                 onClick = { menu = false; vm.pinSession(session.id) })
@@ -218,15 +260,13 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
               }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Row(Modifier.fillMaxWidth().clickable(onClick = onSettings).heightIn(min = 72.dp).padding(horizontal = 16.dp),
+        Row(Modifier.fillMaxWidth().clickable(onClick = onSettings).heightIn(min = 68.dp).padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            LocalAvatar(state.preferences.avatarPath)
-            Column(Modifier.weight(1f)) {
-                Text(state.account?.username ?: "访客", maxLines = 1)
-                MutedNote("设置")
-            }
-            Icon(Icons.Outlined.Settings, "打开设置")
+            LocalAvatar(state.preferences.avatarPath, 32.dp)
+            Text(state.account?.username ?: "访客", maxLines = 1, fontSize = 16.sp)
+            Spacer(Modifier.weight(1f))
+            Icon(Icons.Outlined.MoreHoriz, tr("打开设置"), Modifier.size(21.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     rename?.let { target ->

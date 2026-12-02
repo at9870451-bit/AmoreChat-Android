@@ -100,10 +100,11 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
         }
     }
     Box(modifier.fillMaxWidth()) {
-        if (messages.isEmpty()) Column(Modifier.align(Alignment.Center).padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Text("🐋", fontSize = 38.sp)
-            Text(tr("你好，有什么我能帮你的吗？"), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        if (messages.isEmpty()) Column(Modifier.align(Alignment.Center).padding(bottom = 80.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            WhaleMark(Modifier.size(46.dp))
+            Text(tr("你好，有什么我能帮你的吗？"), fontSize = 19.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                textAlign = TextAlign.Center)
             if (state.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
         } else LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(scroll),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -135,7 +135,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), maxLines = 5,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             decorationBox = { inner ->
-                Box { if (draft.isEmpty()) Text(tr("发消息…"), color = MaterialTheme.colorScheme.onSurfaceVariant); inner() }
+                Box { if (draft.isEmpty()) Text(tr("发消息或按住说话"), color = MaterialTheme.colorScheme.onSurfaceVariant); inner() }
             })
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -150,7 +150,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
                     label = { Text(tr("智能搜索")) }, leadingIcon = { Icon(Icons.Outlined.Language, null, Modifier.size(16.dp)) })
             }
             Box {
-                ActionIcon(Icons.Outlined.AddCircleOutline, tr("拍照、照片、文件夹或语音文字"), enabled = ready) { attachments = true }
+                OutlineRoundButton(Icons.Outlined.Add, tr("拍照、照片、文件夹或语音文字"), enabled = ready) { attachments = true }
                 DropdownMenu(attachments, { attachments = false }) {
                     DropdownMenuItem(text = { Text(tr("拍照")) }, onClick = {
                         attachments = false; cameraBusy = true
@@ -191,17 +191,47 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
                     }, leadingIcon = { Icon(Icons.Outlined.Mic, null) })
                 }
             }
-            ActionIcon(if(voiceMode)Icons.Outlined.Keyboard else Icons.Outlined.Mic,tr(if(voiceMode)"键盘输入" else "按住说话"),enabled=!state.loading&&!state.generating) { voiceMode=!voiceMode }
-            FilledIconButton(onClick = { if (state.generating) vm.stop() else vm.send() },
-                enabled = state.generating || canSend, modifier = Modifier.size(48.dp), shape = CircleShape) {
+            OutlineRoundButton(if(voiceMode)Icons.Outlined.Keyboard else Icons.Outlined.Mic,
+                tr(if(voiceMode)"键盘输入" else "按住说话"), enabled=!state.loading&&!state.generating) { voiceMode=!voiceMode }
+            if (state.generating || canSend) FilledIconButton(onClick = { if (state.generating) vm.stop() else vm.send() },
+                enabled = true, modifier = Modifier.size(48.dp), shape = CircleShape) {
                 Icon(if (state.generating) Icons.Outlined.Stop else Icons.Outlined.ArrowUpward,
                     contentDescription = if (state.generating) tr("停止生成") else tr("发送消息"), modifier = Modifier.size(23.dp))
             }
         }
-        if (model == null && !state.loading) TextButton(onClick = onModels, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(tr("选择服务端模型，或添加自己的 API 模型"))
-        }
     }
     if (searchConsent) ConfirmAction(tr("开启智能搜索？"), tr("搜索会随消息发送给当前模型接口，可能额外计费。服务商需实际支持搜索；可随时关闭。"), tr("开启"),
         onDismiss = { searchConsent = false }) { searchConsent = false; vm.preferences { it.copy(search = true) } }
+}
+
+/** iOS mode chip: blue outline pill, tinted when on, disabled dimmed; 44dp touch area. */
+@Composable
+private fun BluePill(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, on: Boolean,
+                     enabled: Boolean, onClick: () -> Unit) {
+    val blue = MaterialTheme.colorScheme.primary
+    Box(Modifier.height(44.dp).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
+        Surface(shape = RoundedCornerShape(50), color = blue.copy(alpha = if (on) 0.16f else 0.05f),
+            border = androidx.compose.foundation.BorderStroke(0.8.dp, blue.copy(alpha = if (enabled) 0.7f else 0.25f))) {
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(icon, null, Modifier.size(15.dp), tint = blue.copy(alpha = if (enabled) 1f else 0.4f))
+                Text(label, style = MaterialTheme.typography.labelMedium,
+                    color = blue.copy(alpha = if (enabled) 1f else 0.4f))
+            }
+        }
+    }
+}
+
+/** Black 1.4dp outline circle with glyph, matching the composer's plus/voice buttons. */
+@Composable
+private fun OutlineRoundButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
+                               enabled: Boolean = true, onClick: () -> Unit) {
+    Box(Modifier.size(44.dp).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(30.dp).clip(CircleShape)
+            .border(1.4.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.35f), CircleShape),
+            contentAlignment = Alignment.Center) {
+            Icon(icon, label, Modifier.size(19.dp),
+                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.35f))
+        }
+    }
 }
