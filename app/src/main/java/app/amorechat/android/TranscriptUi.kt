@@ -12,12 +12,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -108,7 +110,7 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
                 textAlign = TextAlign.Center)
             if (state.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
         } else LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(scroll),
-            contentPadding = PaddingValues(start = 23.dp, end = 20.dp, top = 28.dp, bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            contentPadding = PaddingValues(start = 23.dp, end = 20.dp, top = 28.dp, bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
             if (windowStart > 0) item(key = "previous-window") {
                 TextButton(onClick = {
                     follow = false; start = (windowStart - 20).coerceAtLeast(0)
@@ -148,26 +150,29 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
         MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)) else Modifier),
         contentAlignment = if (user) Alignment.CenterEnd else Alignment.CenterStart) {
         when (row.kind) {
-            RowKind.Heading -> TextButton(onClick = onReasoning, modifier = Modifier.heightIn(min = 44.dp),
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary),
-                contentPadding = PaddingValues(horizontal = 2.dp)) {
-                Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(7.dp))
+            RowKind.Heading -> Row(Modifier.heightIn(min = 37.dp).clickable(onClick = onReasoning),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                 val seconds = if (message.reasoningMillis > 0) "${message.reasoningMillis / 1000}.${message.reasoningMillis % 1000 / 100} 秒" else ""
-                Text(if (active) "思考中" else if (seconds.isNotEmpty()) "已思考 (用时 $seconds)" else "已思考",
-                    style = MaterialTheme.typography.titleSmall)
-                Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
+                Text(if (active) "思考中" else if (seconds.isNotEmpty()) "已思考（用时 $seconds）" else "已思考",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                Icon(if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight, null, Modifier.size(15.dp),
+                    tint = MaterialTheme.colorScheme.primary)
             }
             RowKind.Reasoning -> {
                 val context = LocalContext.current
                 var select by remember { mutableStateOf(false) }
-                Column(Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant,
-                    RoundedCornerShape(10.dp)).padding(12.dp)) {
-                    SelectionContainer { Text(message.reasoning.substring(row.start, row.end),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    if (row.end == message.reasoning.length) Row {
-                        TextButton(onClick = { copyText(context, message.reasoning) }) { Text(tr("复制完整思考")) }
-                        TextButton(onClick = { select = true }) { Text(tr("选择思考文本")) }
+                Row(Modifier.fillMaxWidth().padding(start = 14.dp, bottom = 7.dp)) {
+                    Box(Modifier.width(1.dp).heightIn(min = 24.dp).align(Alignment.Top)
+                        .background(MaterialTheme.colorScheme.outlineVariant))
+                    Spacer(Modifier.width(11.dp))
+                    Column(Modifier.weight(1f)) {
+                        SelectionContainer { Text(message.reasoning.substring(row.start, row.end),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        if (row.end == message.reasoning.length) Row {
+                            TextButton(onClick = { copyText(context, message.reasoning) }) { Text(tr("复制完整思考")) }
+                            TextButton(onClick = { select = true }) { Text(tr("选择思考文本")) }
+                        }
                     }
                 }
                 if (select) FullTextSelection(message.reasoning) { select = false }
@@ -176,15 +181,17 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
                 val content = message.content.substring(row.start, row.end)
                 if (user) {
                     var select by remember { mutableStateOf(false) }
-                    Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.widthIn(max = 300.dp).combinedClickable(onClick = {}, onLongClick = { select = true })) {
-                        SelectionContainer { Text(content, style = MaterialTheme.typography.bodyLarge, fontSize = 16.5.sp,
-                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) }
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.widthIn(max = 300.dp).combinedClickable(onClick = {}, onLongClick = { select = true })) {
+                            SelectionContainer { Text(content, style = MaterialTheme.typography.bodyLarge, fontSize = 16.5.sp,
+                                modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) }
+                        }
                     }
                     if (select) FullTextSelection(message.content) { select = false }
                 } else Box(Modifier.widthIn(max = 590.dp)) { MarkdownUi(content) }
             }
-            RowKind.Actions -> MessageActions(vm, state, message, active)
+            RowKind.Actions -> if (!user) MessageActions(vm, state, message, active)
         }
     }
 }
@@ -200,7 +207,7 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
     var delete by remember { mutableStateOf(false) }
     var branch by remember { mutableStateOf(false) }
     val speaking = speech?.speakingId == message.id
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         message.attachments.forEach { AttachmentUi(it, Modifier.widthIn(max = if (user) 300.dp else 780.dp)
             .align(if (user) Alignment.End else Alignment.Start)) }
         if (active && message.content.isBlank()) Row(verticalAlignment = Alignment.CenterVertically,
@@ -225,50 +232,49 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
             }
         }
         val dim = MaterialTheme.colorScheme.onSurfaceVariant
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            ActionIcon(Icons.Outlined.ContentCopy, tr("复制完整消息"), enabled = message.content.isNotEmpty(), tint = dim) {
-                copyText(context, message.content)
-            }
-            if (!user) {
-                IconToggleButton(checked = message.vote == 1, onCheckedChange = { vm.vote(message.id, if (message.vote == 1) 0 else 1) },
-                    modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ThumbUp, tr("有帮助"),
-                    tint = if (message.vote == 1) MaterialTheme.colorScheme.primary else dim) }
-                IconToggleButton(checked = message.vote == -1, onCheckedChange = { vm.vote(message.id, if (message.vote == -1) 0 else -1) },
-                    modifier = Modifier.size(48.dp)) { Icon(Icons.Outlined.ThumbDown, tr("没有帮助"),
-                    tint = if (message.vote == -1) MaterialTheme.colorScheme.primary else dim) }
-            }
-            ActionIcon(if (speaking) Icons.Outlined.StopCircle else Icons.Outlined.VolumeUp,
-                if (speaking) tr("停止朗读") else if (state.preferences.muted) tr("取消静音并朗读消息") else tr("朗读消息"),
-                enabled = speech != null && message.content.isNotEmpty() && !active, tint = dim) {
-                if (speaking) speech?.stop() else {
-                    if (state.preferences.muted) vm.preferences { it.copy(muted = false) }
-                    speech?.configure(false, state.preferences.voiceName)
-                    speech?.speak(message.id, message.content)
-                }
-            }
-            ActionIcon(Icons.Outlined.Share, tr("分享完整消息"), enabled = message.content.isNotEmpty(), tint = dim) {
-                scope.launch { shareFullText(context, message.content) }
-            }
-            ActionIcon(Icons.Outlined.TextFields, tr("选择完整消息文本"), enabled = message.content.isNotEmpty(), tint = dim) { selection = true }
+        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            var copyMenu by remember { mutableStateOf(false) }
             Box {
-                ActionIcon(Icons.Outlined.MoreHoriz, tr("更多消息操作"), tint = dim) { menu = true }
-                DropdownMenu(menu, { menu = false }) {
-                    if (user) DropdownMenuItem(text = { Text(tr("从这里重新执行（新分支）")) }, enabled = !state.generating,
-                        onClick = { menu = false; branch = true })
-                    else {
-                        DropdownMenuItem(text = { Text(tr("重新生成")) }, enabled = !state.generating,
-                            onClick = { menu = false; vm.regenerate(message.id) })
-                        DropdownMenuItem(text = { Text(tr("继续回复")) }, enabled = !state.generating,
-                            onClick = { menu = false; vm.continueReply(message.id) })
-                    }
-                    DropdownMenuItem(text = { Text(tr("删除此条及后续"), color = MaterialTheme.colorScheme.error) },
-                        enabled = !state.generating, onClick = { menu = false; delete = true })
+                CompactAction(Icons.Outlined.ContentCopy, tr("复制或选择消息文本"), dim,
+                    enabled = message.content.isNotEmpty()) { copyMenu = true }
+                DropdownMenu(copyMenu, { copyMenu = false }) {
+                    DropdownMenuItem(text={Text(tr("复制全文"))}, enabled=message.content.isNotEmpty(),
+                        onClick={copyMenu=false;copyText(context,message.content)})
+                    DropdownMenuItem(text={Text(tr("选择文本"))}, enabled=message.content.isNotEmpty(),
+                        onClick={copyMenu=false;selection=true})
+                    DropdownMenuItem(text={Text(tr("重新生成"))}, enabled=!state.generating&&message.status=="done",
+                        onClick={copyMenu=false;vm.regenerate(message.id)})
+                    if(message.status in setOf("failed","error","interrupted")) DropdownMenuItem(
+                        text={Text(tr("继续回复"))}, enabled=!state.generating,
+                        onClick={copyMenu=false;vm.continueReply(message.id)})
+                    DropdownMenuItem(text={Text(tr("删除此条及后续"),color=MaterialTheme.colorScheme.error)},
+                        enabled=!state.generating,onClick={copyMenu=false;delete=true})
                 }
             }
+            if (message.status == "done" && message.content.isNotEmpty()) {
+                CompactAction(if (message.vote == 1) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, tr("赞同"),
+                    if (message.vote == 1) MaterialTheme.colorScheme.primary else dim,
+                    enabled = !speaking) { vm.vote(message.id, if (message.vote == 1) 0 else 1) }
+                CompactAction(if (message.vote == -1) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, tr("不赞同"),
+                    if (message.vote == -1) MaterialTheme.colorScheme.primary else dim,
+                    enabled = !speaking) { vm.vote(message.id, if (message.vote == -1) 0 else -1) }
+                CompactAction(if (speaking) Icons.Outlined.StopCircle else Icons.Outlined.VolumeUp,
+                    if (speaking) tr("停止朗读") else tr("朗读回复"), dim,
+                    enabled = speech != null && !active) {
+                    if (speaking) speech?.stop() else {
+                        if (state.preferences.muted) vm.preferences { it.copy(muted = false) }
+                        speech?.configure(false, state.preferences.voiceName)
+                        speech?.speak(message.id, message.content)
+                    }
+                }
+                CompactAction(Icons.Outlined.Share, tr("分享消息"), dim) {
+                    scope.launch { shareFullText(context, message.content) }
+                }
             }
-            if (!user && !active && message.content.isNotEmpty()) ActionIcon(Icons.Outlined.Refresh, tr("重新生成"),
-                enabled = !state.generating, tint = dim) { vm.regenerate(message.id) }
+            Spacer(Modifier.weight(1f))
+            if (message.status == "done" && message.content.isNotEmpty() && !active)
+                CompactAction(Icons.Outlined.Refresh, tr("重新生成"), dim, enabled = !state.generating) { vm.regenerate(message.id) }
         }
     }
     if (selection) FullTextSelection(message.content) { selection = false }
@@ -276,4 +282,13 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
         onDismiss = { branch = false }) { branch = false; vm.reexecute(message.id) }
     if (delete) ConfirmAction(tr("删除消息？"), tr("此消息及其后的本机消息会被删除，无法撤销。"), tr("删除"),
         onDismiss = { delete = false }, destructive = true) { delete = false; speech?.stop(); vm.deleteFrom(message.id) }
+}
+
+/** 32dp visual/tap unit and 20dp glyph matching the iOS compact message toolbar. */
+@Composable
+private fun CompactAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
+                          tint: Color, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(Modifier.size(32.dp).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, label, Modifier.size(20.dp), tint = if (enabled) tint else tint.copy(alpha = .35f))
+    }
 }

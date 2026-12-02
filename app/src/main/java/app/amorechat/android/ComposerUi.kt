@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,6 +39,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.util.Locale
 
 @Composable
@@ -52,8 +54,8 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     var cameraBusy by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val dark = when (state.preferences.appearance) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
-    val composerBg = if (dark) Color(0xFF282829) else Color(0xFFF2F2F5)
-    val composerLine = if (dark) Color(0xFF424242) else Color(0xFFD9D9D9)
+    val composerBg = if (dark) Color(0xFF28282A) else Color(0xFFF2F2F5)
+    val composerLine = if (dark) Color(0xFF4D4D4D) else Color(0xFFCCCCCC)
     val lifecycle = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -111,7 +113,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
         .clip(RoundedCornerShape(29.dp)).background(composerBg)
         .border(0.7.dp, composerLine, RoundedCornerShape(29.dp))
-        .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 3.dp)) {
+        .padding(start = 16.dp, end = 12.dp, top = 13.dp, bottom = 8.dp)) {
         if (error.isNotBlank()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(error, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -135,9 +137,9 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
             }
         }
         if(voiceMode)HoldToTalkInput(vm,state) else BasicTextField(value = draft, onValueChange = vm::updateDraft,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(top = 2.dp)
+            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
                 .semantics { contentDescription = tr("消息草稿") },
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.5.sp, color = MaterialTheme.colorScheme.onSurface),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), maxLines = 5,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             decorationBox = { inner ->
@@ -199,11 +201,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
             }
             OutlineRoundButton(if(voiceMode)Icons.Outlined.Keyboard else Icons.Outlined.Mic,
                 tr(if(voiceMode)"键盘输入" else "按住说话"), enabled=!state.loading&&!state.generating) { voiceMode=!voiceMode }
-            if (state.generating || canSend) FilledIconButton(onClick = { if (state.generating) vm.stop() else vm.send() },
-                enabled = true, modifier = Modifier.size(48.dp), shape = CircleShape) {
-                Icon(if (state.generating) Icons.Outlined.Stop else Icons.Outlined.ArrowUpward,
-                    contentDescription = if (state.generating) tr("停止生成") else tr("发送消息"), modifier = Modifier.size(23.dp))
-            }
+            if (state.generating || canSend) RoundSendAction(generating = state.generating, onClick = { if (state.generating) vm.stop() else vm.send() })
         }
     }
     if (searchConsent) ConfirmAction(tr("开启智能搜索？"), tr("搜索会随消息发送给当前模型接口，可能额外计费。服务商需实际支持搜索；可随时关闭。"), tr("开启"),
@@ -217,12 +215,12 @@ private fun BluePill(label: String, icon: androidx.compose.ui.graphics.vector.Im
     val blue = MaterialTheme.colorScheme.primary
     val darkBg = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Box(Modifier.height(44.dp).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
-        Surface(shape = RoundedCornerShape(50), color = if (on) (if (darkBg) Color(0xFF342B46) else Color(0xFFEEE8FB)) else MaterialTheme.colorScheme.surfaceContainerLow,
-            border = androidx.compose.foundation.BorderStroke(0.8.dp, if (on) (if (darkBg) Color(0xFF4A3E62) else Color(0xFFE4DAF8)) else blue.copy(alpha = if (enabled) 0.55f else 0.25f))) {
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
+        Surface(shape = RoundedCornerShape(50), color = if (on) (if (darkBg) Color(0xFF303F5E) else Color(0xFFD1E3FF)) else Color.Transparent,
+            border = androidx.compose.foundation.BorderStroke(0.8.dp, if (on) (if (darkBg) Color(0xFF33528A) else Color(0xFF8CABED)) else composerLine)) {
+            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(icon, null, Modifier.size(15.dp), tint = blue.copy(alpha = if (enabled) 1f else 0.4f))
-                Text(label, style = MaterialTheme.typography.labelMedium,
+                Icon(icon, null, Modifier.size(16.dp), tint = blue.copy(alpha = if (enabled) 1f else 0.4f))
+                Text(label, style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.5.sp),
                     color = blue.copy(alpha = if (enabled) 1f else 0.4f))
             }
         }
@@ -239,6 +237,17 @@ private fun OutlineRoundButton(icon: androidx.compose.ui.graphics.vector.ImageVe
             contentAlignment = Alignment.Center) {
             Icon(icon, label, Modifier.size(19.dp),
                 tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.35f))
+        }
+    }
+}
+
+@Composable
+private fun RoundSendAction(generating: Boolean, onClick: () -> Unit) {
+    Box(Modifier.size(44.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(30.dp).clip(CircleShape).background(Color(0xFF3B63D6)), contentAlignment = Alignment.Center) {
+            Icon(if (generating) Icons.Filled.Stop else Icons.Outlined.ArrowUpward,
+                if (generating) "停止生成" else "发送消息", Modifier.size(if (generating) 14.dp else 17.dp),
+                tint = Color.White)
         }
     }
 }

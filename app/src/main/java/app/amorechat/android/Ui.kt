@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -148,35 +149,31 @@ fun AmoreApp(vm: AmoreViewModel) {
 
 @Composable
 private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Unit, onNew: () -> Unit, onMute:()->Unit) {
-    Box(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier.size(44.dp).clickable(onClick = onHistory)) {
-                Box(contentAlignment = Alignment.Center) { MenuLines(MaterialTheme.colorScheme.onSurface) }
-            }
-            Spacer(Modifier.weight(1f))
-            Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.height(44.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onMute, modifier = Modifier.size(44.dp)) {
-                        Icon(if (state.preferences.muted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
-                            if (state.preferences.muted) "开启朗读" else "静音朗读", Modifier.size(21.dp))
-                    }
-                    IconButton(onClick = onNew, enabled = !state.loading && !state.generating,
-                        modifier = Modifier.size(44.dp)) {
-                        Icon(Icons.Outlined.AddComment, "新建对话", Modifier.size(21.dp))
-                    }
-                }
-            }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.68f)),
+            modifier = Modifier.size(44.dp).clickable(onClick = onHistory)) {
+            Box(contentAlignment = Alignment.Center) { MenuLines(MaterialTheme.colorScheme.onSurface) }
         }
-        Box(Modifier.align(Alignment.Center).widthIn(max = 160.dp).heightIn(min = 44.dp)
-            .clickable(enabled = state.current?.messages.orEmpty().isNotEmpty(), onClick = onModel),
-            contentAlignment = Alignment.Center) {
-            if (state.current?.messages.orEmpty().isNotEmpty()) {
-                Text(state.current?.title ?: state.selectedModel?.name ?: "", maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge,
+        if (state.current?.messages.orEmpty().isNotEmpty()) {
+            Box(Modifier.weight(1f).heightIn(min = 44.dp).clickable(onClick = onModel), contentAlignment = Alignment.CenterStart) {
+                Text(state.current?.title ?: "新对话", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontSize = 16.sp, style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onBackground)
+            }
+        } else Spacer(Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(1.dp),
+            modifier = Modifier.height(44.dp).clip(RoundedCornerShape(22.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .border(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.68f), RoundedCornerShape(22.dp))) {
+            IconButton(onClick = onMute, modifier = Modifier.size(44.dp)) {
+                Icon(if (state.preferences.muted) Icons.Outlined.VolumeOff else Icons.Filled.VolumeUp,
+                    if (state.preferences.muted) "开启朗读" else "静音朗读", Modifier.size(19.dp))
+            }
+            IconButton(onClick = onNew, enabled = !state.loading && !state.generating,
+                modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Outlined.AddComment, "新建对话", Modifier.size(20.dp))
             }
         }
     }
@@ -185,12 +182,10 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
 /** Two stacked width-varied lines from the iOS header button. */
 @Composable
 private fun MenuLines(color: Color) {
-    androidx.compose.foundation.Canvas(Modifier.size(18.dp)) {
-        val stroke = 1.6.dp.toPx()
-        drawLine(color, Offset(size.width * .12f, size.height * .36f), Offset(size.width * .88f, size.height * .36f),
-            stroke, StrokeCap.Round)
-        drawLine(color, Offset(size.width * .12f, size.height * .64f), Offset(size.width * .55f, size.height * .64f),
-            stroke, StrokeCap.Round)
+    androidx.compose.foundation.Canvas(Modifier.width(17.dp).height(14.6.dp)) {
+        val stroke = 1.65.dp.toPx()
+        drawLine(color, Offset(0f, stroke / 2), Offset(size.width, stroke / 2), stroke, StrokeCap.Round)
+        drawLine(color, Offset(0f, size.height - stroke / 2), Offset(9.dp.toPx(), size.height - stroke / 2), stroke, StrokeCap.Round)
     }
 }
 
