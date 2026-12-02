@@ -251,11 +251,8 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                     }
                     SwipeToDismissBox(state = swipe, enableDismissFromStartToEnd = false,
                         backgroundContent = {
-                            Row(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp))
-                                .background(Color(0xFFE8483F)).padding(horizontal = 18.dp),
-                                horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.Delete, tr("删除对话"), Modifier.size(22.dp), tint = Color.White)
-                            }
+                            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh))
                         }) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(16.dp))
                             .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
@@ -278,7 +275,7 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                                         onClick = { menu = false; vm.pinSession(session.id) })
                                     DropdownMenuItem(text = { Text(tr("重命名")) },
                                         onClick = { menu = false; rename = session; name = session.title })
-                                    DropdownMenuItem(text = { Text(tr("删除"), color = MaterialTheme.colorScheme.error) },
+                                    DropdownMenuItem(text = { Text(tr("删除")) },
                                         onClick = { menu = false; deleting = session })
                                 }
                             }
@@ -314,7 +311,7 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
             dismissButton = { TextButton(onClick = { rename = null }) { Text(tr("取消")) } })
     }
     deleting?.let { target -> ConfirmAction(tr("删除这段对话？"), tr("本机记录与对应附件将被移除，无法撤销。"), tr("删除对话"),
-        onDismiss = { deleting = null }, destructive = true) { vm.deleteSession(target.id); deleting = null } }
+        onDismiss = { deleting = null }, destructive = false) { vm.deleteSession(target.id); deleting = null } }
 }
 
 /**
