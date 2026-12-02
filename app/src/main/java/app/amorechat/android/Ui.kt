@@ -40,6 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
@@ -241,6 +242,8 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                 items(members, key = { it.id }) { session ->
                     var menu by remember { mutableStateOf(false) }
                     val active = session.id == state.currentSessionId
+                    val darkCanvas = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                    val selectedColor = if (darkCanvas) Color(0xFF272E3F) else Color(0xFFE8F2FF)
                     val swipe = rememberSwipeToDismissBoxState(
                         confirmValueChange = { it == SwipeToDismissBoxValue.EndToStart },
                         positionalThreshold = { it * 0.32f })
@@ -259,7 +262,7 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh))
                         }) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(16.dp))
-                            .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .background(if (active) selectedColor else Color.Transparent)
                             .combinedClickable(enabled = !state.generating, onClick = {
                                 vm.selectSession(session.id)
                                 if (!state.generating && vm.state.value.currentSessionId == session.id) onSelect()
