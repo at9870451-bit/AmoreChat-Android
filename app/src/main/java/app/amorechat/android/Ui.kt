@@ -262,7 +262,7 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh))
                         }) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(16.dp))
-                            .background(if (active) selectedColor else Color.Transparent)
+                            .background(if (active) selectedColor else MaterialTheme.colorScheme.background)
                             .combinedClickable(enabled = !state.generating, onClick = {
                                 vm.selectSession(session.id)
                                 if (!state.generating && vm.state.value.currentSessionId == session.id) onSelect()
