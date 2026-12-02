@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.Capsule
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -53,6 +54,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -191,112 +194,201 @@ private fun MenuLines(color: Color) {
 
 @Composable
 private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> Unit, onSettings: () -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
     var managing by rememberSaveable { mutableStateOf(false) }
     var rename by remember { mutableStateOf<ChatSession?>(null) }
     var name by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf<ChatSession?>(null) }
-    val sessions by produceState<List<ChatSession>>(emptyList(),state.sessions,query) {
-        delay(160)
-        value=withContext(Dispatchers.Default) {
-            state.sessions.filter { c->query.isBlank() || c.title.contains(query,true) || c.messages.any { it.content.contains(query,true)||it.reasoning.contains(query,true) } }
-                .sortedWith(compareByDescending<ChatSession>{it.pinned}.thenByDescending{it.updatedAt})
-        }
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) vm.setAvatar(uri)
     }
-    val groups=remember(sessions,query) { sessions.groupBy { sessionGroup(it) } }
-
+    val sessions = remember(state.sessions) {
+        state.sessions.sortedWith(compareByDescending<ChatSession> { it.pinned }.thenByDescending { it.updatedAt })
+    }
+    val groups = remember(sessions) { sessions.groupBy { sessionGroup(it) } }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start=16.dp,end=16.dp,top=12.dp,bottom=6.dp)
-            .height(48.dp).clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .border(0.7.dp,MaterialTheme.colorScheme.outlineVariant,RoundedCornerShape(28.dp)).padding(horizontal=14.dp),
-            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            Icon(Icons.Outlined.Search,null,tint=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.size(19.dp))
-            BasicTextField(query,{query=it},modifier=Modifier.weight(1f),singleLine=true,
-                textStyle=MaterialTheme.typography.bodyLarge.copy(color=MaterialTheme.colorScheme.onSurface),
-                decorationBox={inner->Box { if(query.isEmpty())Text(tr("搜索对话内容…"),color=MaterialTheme.colorScheme.onSurfaceVariant);inner() }})
-        }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (sessions.isEmpty()) item(key = "empty") { MutedNote(if (query.isBlank()) "还没有对话" else "未找到匹配内容", Modifier.padding(12.dp)) }
-            groups.forEach { (group,members) ->
-              item(key="group-$group") {
-                Row(Modifier.fillMaxWidth().padding(top=14.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically) {
-                  Text(tr(group),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                  if(group==groups.keys.first()) IconButton(onClick={managing=!managing},modifier=Modifier.size(44.dp)) {
-                      Icon(if(managing) Icons.Outlined.CheckCircle else Icons.Outlined.FormatListBulleted,
-                          tr(if(managing) "完成管理" else "管理对话"),Modifier.size(19.dp),
-                          tint=MaterialTheme.colorScheme.onSurfaceVariant)
-                  }
-                }
-              }
-              items(members, key = { it.id }) { session ->
-                var menu by remember { mutableStateOf(false) }
-                val active = session.id == state.currentSessionId
-                val swipe = rememberSwipeToDismissBoxState(
-                    confirmValueChange = { it == SwipeToDismissBoxValue.EndToStart },
-                    positionalThreshold = { it * 0.32f })
-                LaunchedEffect(swipe.currentValue) {
-                    if (swipe.currentValue == SwipeToDismissBoxValue.EndToStart) {
-                        deleting = session; swipe.reset()
-                    }
-                }
-                SwipeToDismissBox(state = swipe, enableDismissFromStartToEnd = false,
-                    backgroundContent = {
-                        Row(Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFFE8483F)).padding(horizontal = 18.dp),
-                            horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Delete, tr("删除对话"), Modifier.size(22.dp), tint = Color.White)
-                        }
-                    }) {
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                    .combinedClickable(enabled = !state.generating, onClick = { val match=session.messages.lastOrNull { it.content.contains(query,true)||it.reasoning.contains(query,true) }; if(query.isNotBlank()&&match!=null)vm.selectSearchResult(session.id,match.id) else vm.selectSession(session.id); onSelect() },
-                        onLongClick = { menu = true }).padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (session.pinned) Icon(Icons.Outlined.PushPin, "已置顶", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                    Column(Modifier.weight(1f).padding(vertical = 11.dp, horizontal = 4.dp)) {
-                        Text(session.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 16.sp,
-                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                        if (query.isNotBlank()) {
-                            val matched = session.messages.firstOrNull { it.content.contains(query, true) }
-                            if (matched != null) MutedNote(matched.content.take(120))
-                        }
-                    }
-                    if (active || managing) Box {
-                        IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
-                            Icon(Icons.Outlined.MoreHoriz, tr("管理对话"), Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        DropdownMenu(menu, { menu = false }) {
-                            DropdownMenuItem(text = { Text(if (session.pinned) "取消置顶" else "置顶") },
-                                onClick = { menu = false; vm.pinSession(session.id) })
-                            DropdownMenuItem(text = { Text(tr("重命名")) }, onClick = { menu = false; rename = session; name = session.title })
-                            DropdownMenuItem(text = { Text(tr("删除"), color = MaterialTheme.colorScheme.error) },
-                                onClick = { menu = false; deleting = session })
-                        }
-                    }
-                }
-                }
-              }
+        // iOS search is a capsule button that pushes a full-screen search view,
+        // not an always-focused text field inside the drawer.
+        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 26.dp, top = 12.dp)
+            .heightIn(min = 48.dp).clip(Capsule()).background(MaterialTheme.colorScheme.surface)
+            .border(0.55.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), Capsule())
+            .clickable { searchOpen = true }.padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Outlined.Search, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("搜索对话内容…"), fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Row(Modifier.fillMaxWidth().clickable(onClick = onSettings).heightIn(min = 68.dp).padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            LocalAvatar(state.preferences.avatarPath, 32.dp)
-            Text(state.account?.username ?: "访客", maxLines = 1, fontSize = 16.sp)
-            Spacer(Modifier.weight(1f))
-            Icon(Icons.Outlined.MoreHoriz, tr("打开设置"), Modifier.size(21.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(start = 10.dp, end = 20.dp, top = 12.dp, bottom = 12.dp)) {
+            if (sessions.isEmpty()) item(key = "empty") {
+                Text(tr("暂无历史对话"), Modifier.padding(start = 6.dp, top = 20.dp), fontSize = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            groups.forEach { (group, members) ->
+                item(key = "group-$group") {
+                    Row(Modifier.fillMaxWidth().heightIn(min = if (group == groups.keys.first()) 44.dp else 28.dp)
+                        .padding(top = if (group == groups.keys.first()) 0.dp else 16.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(tr(group), Modifier.weight(1f).padding(start = 6.dp), fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (group == groups.keys.first()) IconButton(onClick = { managing = !managing },
+                            modifier = Modifier.size(44.dp)) {
+                            Icon(if (managing) Icons.Outlined.CheckCircle else Icons.Outlined.FormatListBulleted,
+                                tr(if (managing) "完成管理" else "管理对话"), Modifier.size(17.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                items(members, key = { it.id }) { session ->
+                    var menu by remember { mutableStateOf(false) }
+                    val active = session.id == state.currentSessionId
+                    val swipe = rememberSwipeToDismissBoxState(
+                        confirmValueChange = { it == SwipeToDismissBoxValue.EndToStart },
+                        positionalThreshold = { it * 0.32f })
+                    LaunchedEffect(swipe.currentValue) {
+                        if (swipe.currentValue == SwipeToDismissBoxValue.EndToStart) {
+                            deleting = session; swipe.reset()
+                        }
+                    }
+                    SwipeToDismissBox(state = swipe, enableDismissFromStartToEnd = false,
+                        backgroundContent = {
+                            Row(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFFE8483F)).padding(horizontal = 18.dp),
+                                horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.Delete, tr("删除对话"), Modifier.size(22.dp), tint = Color.White)
+                            }
+                        }) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(16.dp))
+                            .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .combinedClickable(enabled = !state.generating, onClick = {
+                                vm.selectSession(session.id)
+                                if (!state.generating && vm.state.value.currentSessionId == session.id) onSelect()
+                            }, onLongClick = { menu = true }).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (session.pinned) Icon(Icons.Filled.PushPin, "已置顶", Modifier.size(13.dp),
+                                tint = MaterialTheme.colorScheme.primary)
+                            Text(session.title.ifBlank { tr("新对话") }, Modifier.weight(1f), maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, fontSize = 16.sp,
+                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                            if (active || managing) Box {
+                                IconButton(onClick = { menu = true }, modifier = Modifier.size(44.dp)) {
+                                    Icon(Icons.Outlined.MoreHoriz, tr("管理对话"), Modifier.size(20.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                DropdownMenu(menu, { menu = false }) {
+                                    DropdownMenuItem(text = { Text(if (session.pinned) "取消置顶" else "置顶") },
+                                        onClick = { menu = false; vm.pinSession(session.id) })
+                                    DropdownMenuItem(text = { Text(tr("重命名")) },
+                                        onClick = { menu = false; rename = session; name = session.title })
+                                    DropdownMenuItem(text = { Text(tr("删除"), color = MaterialTheme.colorScheme.error) },
+                                        onClick = { menu = false; deleting = session })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(start = 16.dp, end = 20.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.weight(1f).heightIn(min = 44.dp).clickable {
+                runCatching { avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LocalAvatar(state.preferences.avatarPath, 32.dp)
+                Text(state.account?.username ?: "访客", maxLines = 1, fontSize = 16.sp)
+            }
+            IconButton(onClick = onSettings, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Outlined.MoreHoriz, tr("打开设置"), Modifier.size(21.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
+    if (searchOpen) HistorySearchDialog(vm, state, onClose = { searchOpen = false },
+        onSelect = { sessionId, messageId ->
+            searchOpen = false
+            vm.selectSearchResult(sessionId, messageId); onSelect()
+        })
     rename?.let { target ->
         AlertDialog(onDismissRequest = { rename = null }, title = { Text(tr("重命名对话")) },
-            text = { OutlinedTextField(name, { name = it }, label = { Text(tr("对话标题")) }, singleLine = true) },
+            text = { OutlinedTextField(name, { name = it }, label = { Text(tr("对话名称")) }, singleLine = true) },
             confirmButton = { TextButton(onClick = { vm.renameSession(target.id, name.trim()); rename = null },
-                enabled = name.isNotBlank() && !state.generating, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("保存")) } },
-            dismissButton = { TextButton(onClick = { rename = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("取消")) } })
+                enabled = name.isNotBlank() && !state.generating) { Text(tr("保存")) } },
+            dismissButton = { TextButton(onClick = { rename = null }) { Text(tr("取消")) } })
     }
-    deleting?.let { target -> ConfirmAction("删除对话？", "“${target.title}”将从本机移除，无法撤销。", "删除",
+    deleting?.let { target -> ConfirmAction(tr("删除这段对话？"), tr("本机记录与对应附件将被移除，无法撤销。"), tr("删除对话"),
         onDismiss = { deleting = null }, destructive = true) { vm.deleteSession(target.id); deleting = null } }
+}
+
+/**
+ * Full-screen search view matching iOS HistorySearchView: match titles and message
+ * bodies, show one nearest matching snippet per conversation and jump to that message.
+ */
+@Composable
+private fun HistorySearchDialog(vm: AmoreViewModel, state: AppState, onClose: () -> Unit,
+                                onSelect: (String, String) -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+    val results by produceState<List<Pair<ChatSession, ChatMessage>>>(emptyList(), state.sessions, query) {
+        delay(160)
+        value = withContext(Dispatchers.Default) {
+            state.sessions.mapNotNull { session ->
+                val match = session.messages.lastOrNull {
+                    it.content.contains(query, true) || it.reasoning.contains(query, true)
+                }
+                if (session.title.contains(query, true) && match == null)
+                    session to (session.messages.lastOrNull() ?: ChatMessage(role = "assistant"))
+                else if (match != null) session to match else null
+            }.sortedByDescending { it.second.createdAt }
+        }
+    }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconButton(onClick = onClose, modifier = Modifier.size(44.dp)) {
+                        Icon(Icons.Outlined.ArrowBack, tr("返回"))
+                    }
+                    Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(Capsule())
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .border(0.55.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), Capsule())
+                        .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Outlined.Search, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        BasicTextField(query, { query = it }, Modifier.weight(1f), singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                            decorationBox = { inner -> Box {
+                                if (query.isEmpty()) Text(tr("搜索对话内容…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                inner()
+                            } })
+                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Outlined.Close, tr("清空搜索"), Modifier.size(17.dp))
+                        }
+                    }
+                }
+                if (query.isBlank()) {
+                    Text(tr("搜索会话标题和消息正文"), Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else if (results.isEmpty()) {
+                    Text(tr("未找到匹配内容"), Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+                    items(results, key = { it.first.id }) { (session, message) ->
+                        Column(Modifier.fillMaxWidth().clickable {
+                            focus.clearFocus(); onSelect(session.id, message.id)
+                        }.padding(vertical = 10.dp).heightIn(min = 54.dp)) {
+                            Text(session.title.ifBlank { tr("新对话") }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                fontSize = 16.sp)
+                            if (message.content.isNotBlank()) {
+                                Text(message.content.replace('\n', ' '), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                }
+            }
+        }
+    }
 }
 
 private fun sessionGroup(session:ChatSession):String {
