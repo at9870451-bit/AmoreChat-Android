@@ -34,11 +34,19 @@ jobs:
           SIGNING_STORE_PATH: ${{ runner.temp }}/amorechat-release.p12
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
         run: ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease
-      - name: Verify APK signature and manifest
+      - name: Verify APK signature, manifest and R8 hardening
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
+          MAP=app/build/outputs/mapping/release/mapping.txt
+          test -s "$MAP"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > signature.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > manifest-summary.txt
+          unzip -p "$APK" 'classes*.dex' | strings > dex-strings.txt
+          # Renamed app internals, while the manifest components keep their entry names.
+          ! grep -q 'Lapp/amorechat/android/AmoreViewModel;' dex-strings.txt
+          ! grep -q 'Lapp/amorechat/android/HttpAmoreApi;' dex-strings.txt
+          grep -q 'Lapp/amorechat/android/MainActivity;' dex-strings.txt
+          grep -q 'app.amorechat.android.AmoreViewModel -> ' "$MAP"
           sha256sum "$APK" > SHA256SUMS
           git rev-parse HEAD > SOURCE-COMMIT.txt
       - uses: actions/upload-artifact@v4
@@ -52,6 +60,7 @@ jobs:
             app/build/reports/lint-results-release.*
             signature.txt
             manifest-summary.txt
+            app/build/outputs/mapping/release/mapping.txt
             SHA256SUMS
             SOURCE-COMMIT.txt
           retention-days: 14
