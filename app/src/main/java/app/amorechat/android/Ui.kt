@@ -154,7 +154,7 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
             modifier = Modifier.size(44.dp).clickable(onClick = onHistory)) {
             Box(contentAlignment = Alignment.Center) { MenuLines() }
         }
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+        Box(Modifier.weight(1f).heightIn(min = 44.dp).clickable(onClick = onModel), contentAlignment = Alignment.Center) {
             if (state.current?.messages.orEmpty().isNotEmpty()) {
                 TextButton(onClick = onModel, modifier = Modifier.heightIn(min = 44.dp)) {
                     Text(state.current?.title ?: state.selectedModel?.name ?: "",
