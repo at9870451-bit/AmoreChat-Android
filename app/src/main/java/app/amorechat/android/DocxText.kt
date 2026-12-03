@@ -40,13 +40,13 @@ internal object DocxText {
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
             when (event) {
-                XmlPullParser.START_TAG -> when (parser.name) {
+                XmlPullParser.START_TAG -> when (parser.name.substringAfter(':')) {
                     "t" -> inText = true
                     "tab" -> result.append('\t')
                     "br", "cr" -> result.append('\n')
                 }
                 XmlPullParser.TEXT -> if (inText) result.append(parser.text)
-                XmlPullParser.END_TAG -> when (parser.name) {
+                XmlPullParser.END_TAG -> when (parser.name.substringAfter(':')) {
                     "t" -> inText = false
                     "p" -> if (result.isNotEmpty() && result.last() != '\n') result.append('\n')
                 }
