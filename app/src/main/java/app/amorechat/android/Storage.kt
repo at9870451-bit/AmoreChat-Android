@@ -383,17 +383,23 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
                 return when {
                     imageSignature(bytes) -> {
                         if (declared.isNotEmpty() && !declared.startsWith("image/") && declared != "application/octet-stream") invalidAttachment()
-                        val jpeg = jpeg(bytes, 1600)
-                        val target = File(media(), "$id.jpg")
-                        writeAtomic(target, jpeg)
-                        Attachment(id, name.substringBeforeLast('.', name) + ".jpg", "image/jpeg", target.path)
+                        val jpeg = runCatching { jpeg(bytes, 1600) }.getOrNull()
+                        if (jpeg != null) {
+                            val target = File(media(), "$id.jpg")
+                            writeAtomic(target, jpeg)
+                            Attachment(id, name.substringBeforeLast('.', name) + ".jpg", "image/jpeg", target.path)
+                        } else {
+                            val ext = name.substringAfterLast('.', "").lowercase().takeIf { it.matches(Regex("[a-z0-9]{1,10}")) } ?: "img"
+                            val target = File(media(), "$id.$ext"); writeAtomic(target, bytes)
+                            Attachment(id, name, declared.ifBlank { "application/octet-stream" }, target.path, localOnly = true)
+                        }
                     }
                     bytes.size >= 5 && bytes.copyOfRange(0, 5).contentEquals(byteArrayOf(37, 80, 68, 70, 45)) -> {
                         if (declared !in setOf("", "application/pdf", "application/octet-stream")) invalidAttachment()
-                        val text = PdfText.extract(bytes)
+                        val text = runCatching { PdfText.extract(bytes) }.getOrNull()
                         val target = File(media(), "$id.pdf")
                         writeAtomic(target, bytes)
-                        Attachment(id, name, "application/pdf", target.path, text)
+                        Attachment(id, name, "application/pdf", target.path, text.orEmpty(), localOnly = text == null)
                     }
                     else -> {
                         val ext = name.substringAfterLast('.', "").lowercase()
@@ -410,11 +416,16 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
                                 (declared in setOf("", "application/octet-stream") && ext in setOf("txt", "md", "csv", "json", "log"))
                             if (plain) {
                                 if (bytes.size > TEXT_LIMIT) throw AppFailure("attachment_limit", "纯文本附件不能超过 64 MiB。")
-                                val text = Wire.utf8(bytes).removePrefix("\uFEFF")
-                                if (text.any { it.code < 32 && it !in "\r\n\t" }) invalidAttachment()
-                                val target = File(media(), "$id.txt")
-                                writeAtomic(target, text.toByteArray(Charsets.UTF_8))
-                                Attachment(id, name, "text/plain", target.path, text)
+                                val text = runCatching { Wire.utf8(bytes).removePrefix("\uFEFF") }
+                                    .getOrNull()?.takeIf { value -> value.none { it.code < 32 && it !in "\r\n\t" } }
+                                if (text != null) {
+                                    val target = File(media(), "$id.txt")
+                                    writeAtomic(target, text.toByteArray(Charsets.UTF_8))
+                                    Attachment(id, name, "text/plain", target.path, text)
+                                } else {
+                                    val target = File(media(), "$id.bin"); writeAtomic(target, bytes)
+                                    Attachment(id, name, "application/octet-stream", target.path, localOnly = true)
+                                }
                             } else {
                                 // Any other ordinary document is retained locally and shared, but
                                 // never sent to a model unless extraction is explicitly supported.

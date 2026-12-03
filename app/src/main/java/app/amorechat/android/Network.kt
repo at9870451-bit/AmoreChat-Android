@@ -403,7 +403,7 @@ internal suspend fun chatBody(request: ChatRequest, media: File,persona:String="
                     val uri = "data:${attachment.mime};base64,${Base64.getEncoder().encodeToString(bytes)}"
                     images.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", uri)))
                 }
-                attachment.mime.startsWith("text/") || attachment.mime == "application/json" || (attachment.mime == "application/pdf" && attachment.text.isNotBlank() && !attachment.missing) -> {
+                attachment.text.isNotBlank() && !attachment.missing -> {
                     if (attachment.text.length > 1_048_576 || attachment.text.indexOf('\u0000') >= 0) throw localFailure("attachment")
                     text.append("\n\n[附件：").append(attachment.name.take(200)).append("]\n").append(attachment.text)
                 }
