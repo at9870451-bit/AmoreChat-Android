@@ -9,6 +9,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
 import java.util.Locale
 
 class AmoreViewModel private constructor(application: Application,
@@ -272,6 +273,7 @@ class AmoreViewModel private constructor(application: Application,
     private fun generate(sessionId:String,history:List<ChatMessage>,resume:ChatMessage?=null) {
         val model=mutable.value.selectedModel ?: run { notice("请先选择可用模型。");return }
         if(mutable.value.generating)return
+        val marketPrompt = mutable.value.sessions.firstOrNull { it.id == sessionId }?.marketPrompt
         val outgoing=ChatPolicy.outgoing(history)
         val answer=resume?.copy(status="streaming",failure="") ?: ChatMessage(role="assistant",status="streaming")
         if(resume==null)updateSession(sessionId) { it.copy(messages=history+answer) }
@@ -298,7 +300,7 @@ class AmoreViewModel private constructor(application: Application,
                 val compacted=compactHistory(sessionId,outgoing,model,credential,ticket)
                 val requestHistory=if(resume==null)compacted else compacted+ChatMessage(role="user",content="请从上一条未完成回复的末尾继续，不要重复已有内容。")
                 if(!ChatPolicy.validContext(requestHistory))throw AppFailure("context","本次有界压缩后仍超出接口消息范围；原文未裁剪，请新建对话或整理历史。")
-                val request=ChatRequest(model,requestHistory,opts.thinking&&model.thinking,opts.search&&model.search,s.marketPrompt)
+                val request=ChatRequest(model,requestHistory,opts.thinking&&model.thinking,opts.search&&model.search,marketPrompt)
                 var retried=false
                 while(true) {
                     try {

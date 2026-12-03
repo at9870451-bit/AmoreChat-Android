@@ -241,9 +241,9 @@ object ImportCodec {
                         ImportMedia.references(f, id).forEachIndexed { refIndex, ref ->
                             val attachmentID = stable("file|$id|$nodeID|$index" + if (refIndex == 0) "" else "|$refIndex")
                             val mime = safeMime(ref.mime)
-                            if (ref.path != null && zip.hasOriginal(ref.path)) {
+                            if (ref.path != null && zip?.hasOriginal(ref.path) == true) {
                                 originals[attachmentID] = ImportOriginal(attachmentID, ref.name, mime) {
-                                    zip.original(ref.path) ?: Wire.fail("import_zip")
+                                    zip?.original(ref.path ?: "") ?: Wire.fail("import_zip")
                                 }
                             } else warnings.add("部分附件原件缺失；已标记，不会访问外部链接或猜测文件路径。")
                             attachments.add(Attachment(attachmentID, ref.name, mime, missing = true))

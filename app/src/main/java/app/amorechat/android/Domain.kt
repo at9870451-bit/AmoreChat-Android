@@ -1,5 +1,6 @@
 package app.amorechat.android
 
+import java.io.File
 import java.util.UUID
 
 const val BACKEND_ORIGIN = "https://www.daykai.asia"

@@ -14,6 +14,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -24,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Public market. List/download anonymous; upload requires the existing account. */
 @Composable
@@ -155,7 +158,7 @@ private fun MarketDetailDialog(vm: AmoreViewModel, state: AppState, item: Market
                 }
                 OutlinedButton(onClick = { history = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(tr("选择历史会话注入")) }
                 Button(onClick = {
-                    run { val text = vm.marketText(item); vm.newSessionWithMarket(text, item.title); "已新建会话并注入。"; onDismiss() }
+                    run { val text = vm.marketText(item); vm.newSessionWithMarket(text, item.title); "已新建会话并注入。" }
                 }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(tr("一键注入新会话")) }
                 if (signedIn) OutlinedButton(onClick = { deleting = true }, enabled = !busy) { Text(tr("删除自己上传的内容")) }
             }
