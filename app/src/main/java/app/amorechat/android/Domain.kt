@@ -107,11 +107,12 @@ interface AmoreApi {
     suspend fun publicConfig(): PublicConfig
     suspend fun help(): HelpPage
     suspend fun feedback(token: String, content: String, contact: String, requestId: String): String
-    suspend fun marketItems(kind: String, query: String): List<MarketItem>
-    suspend fun marketLimit(): Long
-    suspend fun marketDownload(item: MarketItem, destination: File)
-    suspend fun marketUpload(token: String, file: File, name: String, kind: MarketKind, title: String, description: String): MarketItem
-    suspend fun marketDelete(token: String, id: Long)
+    suspend fun marketItems(kind: String, query: String): List<MarketItem> = emptyList()
+    suspend fun marketLimit(): Long = 0
+    suspend fun marketDownload(item: MarketItem, destination: File) = Unit
+    suspend fun marketUpload(token: String, file: File, name: String, kind: MarketKind, title: String, description: String): MarketItem =
+        throw AppFailure("protocol", "市场未实现")
+    suspend fun marketDelete(token: String, id: Long) = Unit
     suspend fun discover(baseUrl:String,apiKey:String,appendV1:Boolean):List<String> = discover(baseUrl,apiKey)
     suspend fun discover(baseUrl: String, apiKey: String): List<String>
 }
@@ -130,7 +131,8 @@ interface ArchiveRepository {
     suspend fun load(): Archive
     suspend fun save(archive: Archive)
     suspend fun prepareImport(bytes: ByteArray, name: String, existing: List<ChatSession>): ImportPreview
-    suspend fun prepareImportFile(file: java.io.File, name: String, existing: List<ChatSession>): ImportPreview
+    suspend fun prepareImportFile(file: File, name: String, existing: List<ChatSession>): ImportPreview =
+        prepareImport(file.readBytes(), name, existing)
     suspend fun export(archive: Archive): ByteArray
     suspend fun attachment(uri: android.net.Uri): Attachment
     suspend fun avatar(uri: android.net.Uri): String
