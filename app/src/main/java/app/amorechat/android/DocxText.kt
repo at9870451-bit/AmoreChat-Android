@@ -1,10 +1,10 @@
 package app.amorechat.android
 
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.StringReader
 import java.util.zip.ZipInputStream
-import org.xmlpull.v1.XmlPullParser
-import org.xmlpull.v1.XmlPullParserFactory
+import javax.xml.parsers.DocumentBuilderFactory
+import org.w3c.dom.Node
 
 /** XML text extraction from a user-selected DOCX; no external parser or converter. */
 internal object DocxText {
@@ -33,26 +33,32 @@ internal object DocxText {
             }
         }
         val source = xml ?: Wire.fail("attachment_invalid")
-        val parser = XmlPullParserFactory.newInstance().newPullParser()
-        parser.setInput(StringReader(decode(source)))
-        val result = StringBuilder()
-        var inText = false
-        var event = parser.eventType
-        while (event != XmlPullParser.END_DOCUMENT) {
-            when (event) {
-                XmlPullParser.START_TAG -> when (parser.name.substringAfter(':')) {
-                    "t" -> inText = true
-                    "tab" -> result.append('\t')
-                    "br", "cr" -> result.append('\n')
-                }
-                XmlPullParser.TEXT -> if (inText) result.append(parser.text)
-                XmlPullParser.END_TAG -> when (parser.name.substringAfter(':')) {
-                    "t" -> inText = false
-                    "p" -> if (result.isNotEmpty() && result.last() != '\n') result.append('\n')
-                }
-            }
-            event = parser.next()
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
         }
+        val document = factory.newDocumentBuilder().parse(ByteArrayInputStream(decode(source).toByteArray()))
+        val result = StringBuilder()
+        fun walk(node: Node) {
+            var child = node.firstChild
+            while (child != null) {
+                if (child.nodeType == Node.ELEMENT_NODE) {
+                    when (child.localName ?: child.nodeName.substringAfter(':')) {
+                        "t" -> result.append(child.textContent)
+                        "tab" -> result.append('\t')
+                        "br", "cr" -> result.append('\n')
+                        "p" -> { walk(child); if (result.isNotEmpty() && result.last() != '\n') result.append('\n') }
+                        else -> walk(child)
+                    }
+                } else if (child.nodeType == Node.TEXT_NODE && node.localName == "t") {
+                    result.append(child.nodeValue)
+                }
+                child = child.nextSibling
+            }
+        }
+        walk(document.documentElement)
         val value = result.toString().trim()
         if (value.isEmpty()) Wire.fail("attachment_invalid")
         return value
