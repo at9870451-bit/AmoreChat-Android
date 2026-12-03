@@ -329,7 +329,53 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
     }
 
     override suspend fun attachment(uri: Uri): Attachment = withContext(Dispatchers.IO) {
-        synchronized(diskLock) { storageBoundary("attachment_invalid") { storePicked(picked(uri)) } }
+        synchronized(diskLock) { storageBoundary("attachment_invalid") { storeLocalFile(uri) } }
+    }
+
+    /** Local selection has no app-side byte ceiling: stream to private cache first.
+     *  Small supported files keep text/image extraction; oversized files stay as local
+     *  attachments instead of being rejected. */
+    private fun storeLocalFile(uri: Uri): Attachment {
+        if (uri.scheme != "content" || uri.authority.isNullOrBlank()) invalidAttachment()
+        val resolver = context.contentResolver
+        var name = "附件"
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0 && !cursor.isNull(index)) name = cursor.getString(index)
+            }
+        }
+        name = name.filter { it.code >= 32 && it != '/' && it != '\\' }.take(240).ifBlank { "附件" }
+        val declared = resolver.getType(uri)?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        val temp = File.createTempFile("amore-local-", ".part", context.cacheDir)
+        try {
+            var total = 0L
+            resolver.openInputStream(uri)?.use { input ->
+                temp.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buffer); if (n < 0) break
+                        total += n; output.write(buffer, 0, n)
+                    }
+                }
+            } ?: invalidAttachment()
+            if (total <= 0) invalidAttachment()
+            if (total <= ATTACHMENT_LIMIT) {
+                val bytes = temp.readBytes()
+                temp.delete()
+                return storePicked(Picked(name, declared, bytes))
+            }
+            val ext = name.substringAfterLast('.', "").lowercase()
+                .takeIf { it.matches(Regex("[a-z0-9]{1,10}")) } ?: "bin"
+            val id = newId()
+            val target = File(media(), "$id.$ext")
+            if (!temp.renameTo(target)) {
+                temp.inputStream().use { input -> target.outputStream().use { output -> input.copyTo(output) } }
+                temp.delete()
+            }
+            return Attachment(id, name, declared.ifBlank { "application/octet-stream" },
+                target.path, localOnly = true)
+        } finally { temp.delete() }
     }
     private fun storePicked(picked: Picked): Attachment {
                 val (name, declared, bytes) = picked
