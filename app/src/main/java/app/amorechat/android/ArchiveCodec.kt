@@ -89,7 +89,7 @@ object ArchiveCodec {
                     val a=Wire.obj(raw)
                     Attachment(Wire.id(a),Wire.string(a,"name","附件"),Wire.string(a,"mime","application/octet-stream"),
                         Wire.string(a,"localPath"),Wire.string(a,"text"),Wire.bool(a,"missing",false),Wire.bool(a,"localOnly",false))
-                })
+                }, Wire.string(s,"marketPrompt").takeIf { it.isNotBlank() })
         }
         Wire.unique(sessions.map { it.id })
         return sessions
@@ -178,6 +178,7 @@ object ArchiveCodec {
                 .put("localPath",if(portable)"" else a.localPath).put("localOnly",a.localOnly)
                 .put("missing",a.missing || (portable && a.localPath.isNotEmpty()))
         }))
+        .put("marketPrompt", s.marketPrompt ?: JSONObject.NULL)
         .put("messages", Wire.array(s.messages.map { m ->
             JSONObject().put("id", m.id).put("role", m.role).put("content", m.content).put("reasoning", m.reasoning)
                 .put("createdAt", m.createdAt).put("status", m.status).put("failure", m.failure)

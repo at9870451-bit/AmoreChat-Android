@@ -28,11 +28,11 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 
 private const val SECRET_LIMIT = 1024 * 1024
-private const val ATTACHMENT_LIMIT = 8 * 1024 * 1024
+private const val ATTACHMENT_LIMIT = 64 * 1024 * 1024
 private const val TEXT_LIMIT = ATTACHMENT_LIMIT
-private const val FOLDER_LIMIT = 32 * 1024 * 1024
+private const val FOLDER_LIMIT = 64 * 1024 * 1024
 private val pendingImports = java.util.IdentityHashMap<ImportPreview, Set<String>>()
-private val ownedMediaName = Regex("[0-9a-fA-F-]{36}\\.(jpg|jpeg|png|gif|webp|pdf|txt|bin)")
+private val ownedMediaName = Regex("[0-9a-fA-F-]{36}\\.[a-z0-9]{1,10}")
 private val diskLock = Any() // One process-wide lock also serializes separately constructed repositories.
 private val blockedArchives = HashSet<String>()
 
@@ -237,10 +237,16 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
         }
     }
     override suspend fun prepareImport(bytes: ByteArray, name: String, existing: List<ChatSession>): ImportPreview =
+        preparePlan { ImportCodec.plan(bytes, name, existing) }
+
+    override suspend fun prepareImportFile(file: File, name: String, existing: List<ChatSession>): ImportPreview =
+        preparePlan { ImportCodec.planFile(file, name, existing) }
+
+    private suspend fun preparePlan(createPlan: () -> ImportPlan): ImportPreview =
         withContext(Dispatchers.IO) {
             synchronized(diskLock) {
                 storageBoundary("attachment_invalid") {
-                    val plan = ImportCodec.plan(bytes, name, existing)
+                    val plan = createPlan()
                     val created = linkedSetOf<String>()
                     try {
                         val warnings = plan.preview.warnings.toMutableSet()
@@ -345,15 +351,32 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
                     }
                     else -> {
                         val ext = name.substringAfterLast('.', "").lowercase()
-                        if (ext in setOf("html", "htm", "svg", "js", "exe", "apk", "zip") ||
-                            declared !in setOf("", "text/plain", "text/markdown", "text/csv", "application/json", "application/octet-stream") ||
-                            (declared in setOf("", "application/octet-stream") && ext !in setOf("txt", "md", "csv", "json", "log"))) invalidAttachment()
-                        if (bytes.size > TEXT_LIMIT) throw AppFailure("attachment_limit", "纯文本附件不能超过 8 MiB。")
-                        val text = Wire.utf8(bytes).removePrefix("\uFEFF")
-                        if (text.any { it.code < 32 && it !in "\r\n\t" }) invalidAttachment()
-                        val target = File(media(), "$id.txt")
-                        writeAtomic(target, text.toByteArray(Charsets.UTF_8))
-                        Attachment(id, name, "text/plain", target.path, text)
+                            .takeIf { it.matches(Regex("[a-z0-9]{1,10}")) } ?: "bin"
+                        val docx = ext == "docx" || declared == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        if (docx) {
+                            val text = runCatching { DocxText.extract(bytes) }.getOrNull()
+                            val target = File(media(), "$id.docx")
+                            writeAtomic(target, bytes)
+                            if (text != null) Attachment(id, name, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", target.path, text)
+                            else Attachment(id, name, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", target.path, localOnly = true)
+                        } else {
+                            val plain = declared in setOf("text/plain", "text/markdown", "text/csv", "application/json") ||
+                                (declared in setOf("", "application/octet-stream") && ext in setOf("txt", "md", "csv", "json", "log"))
+                            if (plain) {
+                                if (bytes.size > TEXT_LIMIT) throw AppFailure("attachment_limit", "纯文本附件不能超过 64 MiB。")
+                                val text = Wire.utf8(bytes).removePrefix("\uFEFF")
+                                if (text.any { it.code < 32 && it !in "\r\n\t" }) invalidAttachment()
+                                val target = File(media(), "$id.txt")
+                                writeAtomic(target, text.toByteArray(Charsets.UTF_8))
+                                Attachment(id, name, "text/plain", target.path, text)
+                            } else {
+                                // Any other ordinary document is retained locally and shared, but
+                                // never sent to a model unless extraction is explicitly supported.
+                                val target = File(media(), "$id.$ext")
+                                writeAtomic(target, bytes)
+                                Attachment(id, name, declared.ifBlank { "application/octet-stream" }, target.path, localOnly = true)
+                            }
+                        }
                     }
                 }
     }
@@ -406,7 +429,7 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
         return Attachment(original.attachmentId, original.name, mime, target.path, text, localOnly = localOnly)
     }
 
-    /** Iterative SAF traversal: at most 64 files, 64 directories, depth 8 and 32 MiB actual bytes. */
+    /** Iterative SAF traversal: at most 64 files, 64 directories, depth 8 and 64 MiB actual bytes. */
     override suspend fun importFolder(uri: Uri): List<Attachment> = withContext(Dispatchers.IO) {
         synchronized(diskLock) {
             storageBoundary("attachment_invalid") {
@@ -432,10 +455,10 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
                                     queue.add(child to depth + 1)
                                 } else {
                                     if (files.size >= 64) throw AppFailure("folder_limit", "文件夹最多导入 64 个文件；未导入。")
-                                    if (!cursor.isNull(2) && cursor.getLong(2) > FOLDER_LIMIT - total) throw AppFailure("folder_limit", "文件夹总大小超过 32 MiB；未导入。")
+                                    if (!cursor.isNull(2) && cursor.getLong(2) > FOLDER_LIMIT - total) throw AppFailure("folder_limit", "文件夹总大小超过 64 MiB；未导入。")
                                     val picked = picked(DocumentsContract.buildDocumentUriUsingTree(uri, child))
                                     total += picked.bytes.size
-                                    if (total > FOLDER_LIMIT) throw AppFailure("folder_limit", "文件夹总大小超过 32 MiB；未导入。")
+                                    if (total > FOLDER_LIMIT) throw AppFailure("folder_limit", "文件夹总大小超过 64 MiB；未导入。")
                                     files.add(storePicked(picked))
                                 }
                             }
@@ -484,7 +507,7 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
         return Picked(name, mime, bytes)
     }
 
-    private fun invalidAttachment(): Nothing = throw AppFailure("attachment_invalid", "仅支持安全的图片、UTF-8 纯文本和本机 PDF；未上传任何内容。")
+    private fun invalidAttachment(): Nothing = throw AppFailure("attachment_invalid", "仅支持安全的图片、文本、PDF、DOCX 及普通文件；未上传任何内容。")
 }
 
 private fun imageSignature(b: ByteArray): Boolean {

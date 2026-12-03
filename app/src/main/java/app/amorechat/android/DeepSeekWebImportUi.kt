@@ -25,7 +25,7 @@ import java.util.UUID
 
 internal object DeepSeekWebImportPolicy {
     const val ORIGIN = "https://chat.deepseek.com"
-    const val MAX_BYTES = 64 * 1024 * 1024
+    const val MAX_BYTES = 1024 * 1024 * 1024
     const val CHUNK_BYTES = 48 * 1024
     const val DEADLINE_MS = 10 * 60 * 1000L
     private fun host(value: String): String? = runCatching {

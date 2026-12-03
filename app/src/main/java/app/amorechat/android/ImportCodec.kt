@@ -35,17 +35,38 @@ object ImportCodec {
             if (name.endsWith(".zip", ignoreCase = true)) Wire.fail("import_zip")
             json(Wire.parse(bytes, ArchiveCodec.MAX_BYTES), warnings)
         }
-        if (sessions.size > 4096 || sessions.sumOf { it.messages.size.toLong() } > 50000) Wire.fail("import_limit")
+        finish(sessions, warnings, originals, existing)
+    }
+
+    /** Picked archives are mapped from disk; no whole-file heap copy. */
+    internal fun planFile(file: java.io.File, name: String, existing: List<ChatSession> = emptyList()): ImportPlan = Wire.safe("import_invalid") {
+        val warnings = linkedSetOf<String>()
+        val originals = linkedMapOf<String, ImportOriginal>()
+        val zip = SafeImportZip.map(file)
+        val sessions = if (zip.files.containsKey("manifest.json") || zip.files.containsKey("chat_session_index.json")) {
+            official(zip, warnings, originals)
+        } else {
+            val path = zip.files.keys.singleOrNull { it == "conversations.json" || it.endsWith("/conversations.json") }
+                ?: Wire.fail("import_unsupported")
+            warnings.add("压缩包中的附件原件未提取；不会抓取外部链接。")
+            json(Wire.parse(zip.files.getValue(path), SafeImportZip.MAX_ENTRY), warnings)
+        }
+        finish(sessions, warnings, originals, existing)
+    }
+
+    private fun finish(sessions: List<ChatSession>, warnings: MutableSet<String>,
+                       originals: Map<String, ImportOriginal>, existing: List<ChatSession>): ImportPlan {
+        if (sessions.size > 65_535 || sessions.sumOf { it.messages.size.toLong() } > 1_000_000) Wire.fail("import_limit")
         val textSize = sessions.sumOf { s -> s.messages.sumOf { m ->
             m.content.toByteArray(Charsets.UTF_8).size.toLong() + m.reasoning.toByteArray(Charsets.UTF_8).size +
                 m.attachments.sumOf { it.text.toByteArray(Charsets.UTF_8).size.toLong() }
         } }
-        if (textSize > 24L * 1024 * 1024) Wire.fail("import_limit")
+        if (textSize > 2L * 1024 * 1024 * 1024) Wire.fail("import_limit")
         val seen = existing.mapTo(HashSet()) { it.id.lowercase(Locale.ROOT) }
         var duplicates = 0
         val result = sessions.filter { if (seen.add(it.id.lowercase(Locale.ROOT))) true else { duplicates++; false } }
         val retained = result.flatMap { it.messages }.flatMap { it.attachments }.mapTo(HashSet()) { it.id }
-        ImportPlan(ImportPreview(result, duplicates, warnings.toList()), originals.values.filter { it.attachmentId in retained })
+        return ImportPlan(ImportPreview(result, duplicates, warnings.toList()), originals.values.filter { it.attachmentId in retained })
     }
 
     private fun json(value: Any, warnings: MutableSet<String>): List<ChatSession> {
@@ -67,7 +88,7 @@ object ImportCodec {
             }
             else -> Wire.fail("import_unsupported")
         }
-        if (list.size > 4096) Wire.fail("import_limit")
+        if (list.size > 65_535) Wire.fail("import_limit")
         return list.flatMap { raw ->
             val s = Wire.obj(raw)
             val messages = Wire.list(s, "messages")
@@ -174,7 +195,7 @@ object ImportCodec {
                 .put("pinned", Wire.bool(entry, "pinned", Wire.bool(s, "pinned", false)))
             val branches = deepSession(normalized, warnings, zip, originals)
             totalMessages += branches.sumOf { it.messages.size.toLong() }
-            if (result.size + branches.size > 4096 || totalMessages > 50000) Wire.fail("import_limit")
+            if (result.size + branches.size > 65_535 || totalMessages > 1_000_000) Wire.fail("import_limit")
             result.addAll(branches)
         }
         return result
@@ -219,11 +240,11 @@ object ImportCodec {
                     "FILE", "IMAGE" -> {
                         ImportMedia.references(f, id).forEachIndexed { refIndex, ref ->
                             val attachmentID = stable("file|$id|$nodeID|$index" + if (refIndex == 0) "" else "|$refIndex")
-                            val bytes = ref.path?.let { zip?.original(it) }
                             val mime = safeMime(ref.mime)
-                            if (bytes != null) {
-                                if (bytes.size > ImportMedia.MAX_BYTES) Wire.fail("import_limit")
-                                originals[attachmentID] = ImportOriginal(attachmentID, ref.name, mime, bytes)
+                            if (ref.path != null && zip.hasOriginal(ref.path)) {
+                                originals[attachmentID] = ImportOriginal(attachmentID, ref.name, mime) {
+                                    zip.original(ref.path) ?: Wire.fail("import_zip")
+                                }
                             } else warnings.add("部分附件原件缺失；已标记，不会访问外部链接或猜测文件路径。")
                             attachments.add(Attachment(attachmentID, ref.name, mime, missing = true))
                         }
@@ -338,146 +359,3 @@ object ImportCodec {
     private fun digest(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
 }
 
-/** ZIP32 stored/deflate subset, validated entirely in memory. Never extracts a supplied path. */
-internal class SafeImportZip(private val b: ByteArray) {
-    companion object {
-        const val MAX_ENTRY = 16 * 1024 * 1024
-        const val MAX_EXPANDED = 128 * 1024 * 1024
-        const val MAX_ENTRIES = 1024
-    }
-    private data class Entry(val path: String, val name: ByteArray, val flags: Int, val method: Int,
-        val crc: Long, val compressed: Int, val expanded: Int, val offset: Int, var start: Int = 0)
-    val files: Map<String, ByteArray>
-    private val originals: Map<String, Entry>
-    fun original(path: String): ByteArray? {
-        val entry = originals[path] ?: return null
-        if (entry.expanded > ImportMedia.MAX_BYTES) Wire.fail("import_limit")
-        return decode(entry, true)
-    }
-    private fun bad(): Nothing = Wire.fail("import_zip")
-    private fun u16(p: Int): Int {
-        if (p < 0 || p > b.size - 2) bad()
-        return (b[p].toInt() and 255) or ((b[p + 1].toInt() and 255) shl 8)
-    }
-    private fun u32(p: Int): Long = u16(p).toLong() or (u16(p + 2).toLong() shl 16)
-    private fun size(p: Int, max: Int): Int = u32(p).also { if (it > max) bad() }.toInt()
-    init {
-        if (b.size !in 22..ArchiveCodec.MAX_BYTES) bad()
-        val end = (b.size - 22 downTo maxOf(0, b.size - 22 - 65535)).firstOrNull {
-            u32(it) == 0x06054b50L && it + 22 + u16(it + 20) == b.size
-        } ?: bad()
-        val count = u16(end + 10)
-        if (count !in 1..MAX_ENTRIES || u16(end + 4) != 0 || u16(end + 6) != 0 || u16(end + 8) != count) bad()
-        val centralSize = size(end + 12, end)
-        val central = size(end + 16, end)
-        if (centralSize != end - central) bad()
-        var cursor = central
-        var expanded = 0L
-        val entries = mutableListOf<Entry>()
-        val paths = HashSet<String>()
-        repeat(count) {
-            if (cursor > end - 46 || u32(cursor) != 0x02014b50L) bad()
-            val flags = u16(cursor + 8)
-            val method = u16(cursor + 10)
-            if (flags and 0x080e.inv() != 0 || method !in setOf(0, 8) || u16(cursor + 34) != 0) bad()
-            val compressed = size(cursor + 20, b.size)
-            val length = size(cursor + 24, MAX_ENTRY)
-            val offset = size(cursor + 42, central)
-            expanded += length
-            if (expanded > MAX_EXPANDED || offset >= central || (method == 0 && compressed != length)) bad()
-            val nameSize = u16(cursor + 28)
-            val extraSize = u16(cursor + 30)
-            val commentSize = u16(cursor + 32)
-            val next = cursor + 46 + nameSize + extraSize + commentSize
-            if (nameSize !in 1..1024 || next > end) bad()
-            val name = b.copyOfRange(cursor + 46, cursor + 46 + nameSize)
-            if (flags and 0x800 == 0 && name.any { (it.toInt() and 255) > 127 }) bad()
-            val path = Normalizer.normalize(Wire.utf8(name), Normalizer.Form.NFC)
-            val parts = path.removeSuffix("/").split('/')
-            if (path.startsWith('/') || path.any { it == '\\' || it == ':' || it == '%' || it.code < 32 || it.code == 127 || Character.getType(it) == Character.FORMAT.toInt() } ||
-                parts.any { it.isEmpty() || it == "." || it == ".." || it.endsWith('.') || it.endsWith(' ') } ||
-                !paths.add(path.removeSuffix("/").lowercase(Locale.ROOT))) bad()
-            extra(cursor + 46 + nameSize, extraSize)
-            val fileType = (u32(cursor + 38) ushr 16).toInt() and 0xf000
-            if (fileType !in setOf(0, 0x8000, 0x4000) || (fileType == 0x4000 && !path.endsWith('/')) ||
-                (path.endsWith('/') && (length != 0 || fileType == 0x8000))) bad()
-            entries.add(Entry(path, name, flags, method, u32(cursor + 16), compressed, length, offset))
-            cursor = next
-        }
-        if (cursor != end) bad()
-        val filePaths = entries.filter { !it.path.endsWith('/') }.mapTo(HashSet()) { it.path.lowercase(Locale.ROOT) }
-        for (e in entries) {
-            val parts = e.path.removeSuffix("/").split('/')
-            for (depth in 1 until parts.size) if (parts.take(depth).joinToString("/").lowercase(Locale.ROOT) in filePaths) bad()
-        }
-        entries.sortBy { it.offset }
-        if (entries.first().offset != 0) bad() // No executable/self-extracting prefix.
-        for ((index, e) in entries.withIndex()) {
-            val boundary = if (index == entries.lastIndex) central else entries[index + 1].offset
-            val p = e.offset
-            if (p > boundary - 30 || u32(p) != 0x04034b50L || u16(p + 6) != e.flags || u16(p + 8) != e.method || u16(p + 26) != e.name.size) bad()
-            val extras = u16(p + 28)
-            val start = p + 30 + e.name.size + extras
-            if (start > boundary || e.compressed > boundary - start || !b.copyOfRange(p + 30, p + 30 + e.name.size).contentEquals(e.name)) bad()
-            extra(p + 30 + e.name.size, extras)
-            e.start = start
-            val finish = start + e.compressed
-            if (e.flags and 8 == 0) {
-                if (u32(p + 14) != e.crc || u32(p + 18) != e.compressed.toLong() || u32(p + 22) != e.expanded.toLong() || finish != boundary) bad()
-            } else {
-                if (boundary - finish < 12) bad()
-                val marker = if (u32(finish) == 0x08074b50L) 4 else 0
-                if (boundary - finish != marker + 12 || u32(finish + marker) != e.crc ||
-                    u32(finish + marker + 4) != e.compressed.toLong() || u32(finish + marker + 8) != e.expanded.toLong()) bad()
-            }
-        }
-        val result = linkedMapOf<String, ByteArray>()
-        for (e in entries) {
-            // Untrusted attachments/user.json are CRC-checked and discarded, never decoded or opened.
-            val keep = e.path != "user.json" && (e.path == "manifest.json" || e.path == "chat_session_index.json" ||
-                e.path.endsWith("conversations.json") || e.path.matches(Regex("chat_sessions/[^/]+\\.json")))
-            val data = decode(e, keep)
-            if (!e.path.endsWith('/')) result[e.path] = data
-        }
-        files = result
-        originals = entries.filter { it.path.matches(Regex("chat_sessions/[^/]+_files/.+")) && !it.path.endsWith('/') }
-            .associateBy { it.path }
-    }
-
-    private fun extra(start: Int, count: Int) {
-        if (start < 0 || count > b.size - start) bad()
-        var p = start
-        while (p < start + count) {
-            if (p > start + count - 4 || u16(p) == 1) bad() // ZIP64 rejected.
-            p += 4 + u16(p + 2)
-            if (p > start + count) bad()
-        }
-    }
-    private fun decode(e: Entry, keep: Boolean): ByteArray {
-        val crc = CRC32()
-        val output = if (keep) ByteArrayOutputStream(minOf(e.expanded, 64 * 1024)) else null
-        var count = 0
-        fun emit(bytes: ByteArray, offset: Int, length: Int) {
-            if (length > e.expanded - count) bad()
-            count += length
-            crc.update(bytes, offset, length)
-            output?.write(bytes, offset, length)
-        }
-        if (e.method == 0) emit(b, e.start, e.compressed)
-        else {
-            val inflater = Inflater(true)
-            try {
-                inflater.setInput(b, e.start, e.compressed)
-                val buffer = ByteArray(16 * 1024)
-                while (!inflater.finished()) {
-                    val length = inflater.inflate(buffer)
-                    if (length > 0) emit(buffer, 0, length)
-                    else if (!inflater.finished()) bad()
-                }
-                if (inflater.remaining != 0) bad()
-            } finally { inflater.end() }
-        }
-        if (count != e.expanded || crc.value != e.crc) bad()
-        return output?.toByteArray() ?: ByteArray(0)
-    }
-}

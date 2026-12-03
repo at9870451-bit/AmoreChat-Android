@@ -62,7 +62,7 @@ class ArchiveCodecTest {
     @Test fun expandedFieldsRoundTripAndCompactionExportIsOptIn() {
         val old = sample()
         val cache = CompactionState("摘要", listOf("m"), "not-verified-by-codec", "m")
-        val a = old.copy(sessions = old.sessions.map { s -> s.copy(compaction = cache, messages = s.messages.map { m ->
+        val a = old.copy(sessions = old.sessions.map { s -> s.copy(compaction = cache, marketPrompt = "【合成人设】\n背景", messages = s.messages.map { m ->
             m.copy(vote = -1, reasoningMillis = Long.MAX_VALUE, attachments = m.attachments +
                 Attachment("meta", "metadata.json", "application/json", text = """{"tool":"合成"}""", localOnly = true))
         }) }, preferences = old.preferences.copy(language = "en", voiceName = "voice", muted = false, backgroundRefresh = true),

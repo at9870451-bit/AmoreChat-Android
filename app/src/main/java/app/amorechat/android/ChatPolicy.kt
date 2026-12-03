@@ -12,6 +12,6 @@ object ChatPolicy {
     fun branch(session: ChatSession, userMessageId: String): ChatSession? {
         val index=session.messages.indexOfFirst { it.id==userMessageId && it.role=="user" }
         if(index<0)return null
-        return ChatSession(title=session.title+" · 重新执行",messages=session.messages.take(index+1).map { it.copy(id=newId()) })
+        return ChatSession(title=session.title+" · 重新执行",messages=session.messages.take(index+1).map { it.copy(id=newId()) }, marketPrompt=session.marketPrompt)
     }
 }

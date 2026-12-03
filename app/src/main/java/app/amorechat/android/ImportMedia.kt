@@ -4,7 +4,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.text.Normalizer
 
-internal data class ImportOriginal(val attachmentId: String, val name: String, val mime: String, val bytes: ByteArray)
+/** Attachment is decoded from the mapped ZIP only when Storage copies it, so a
+ *  large archive does not hold every original in the heap at once. */
+internal class ImportOriginal(val attachmentId: String, val name: String, val mime: String,
+                              private val loader: () -> ByteArray) {
+    val bytes: ByteArray get() = loader()
+}
 internal data class ImportPlan(val preview: ImportPreview, val originals: List<ImportOriginal>)
 
 /** Pure helpers. Never interpret URL/basename as an export_path or perform external reads. */

@@ -298,7 +298,7 @@ class AmoreViewModel private constructor(application: Application,
                 val compacted=compactHistory(sessionId,outgoing,model,credential,ticket)
                 val requestHistory=if(resume==null)compacted else compacted+ChatMessage(role="user",content="请从上一条未完成回复的末尾继续，不要重复已有内容。")
                 if(!ChatPolicy.validContext(requestHistory))throw AppFailure("context","本次有界压缩后仍超出接口消息范围；原文未裁剪，请新建对话或整理历史。")
-                val request=ChatRequest(model,requestHistory,opts.thinking&&model.thinking,opts.search&&model.search)
+                val request=ChatRequest(model,requestHistory,opts.thinking&&model.thinking,opts.search&&model.search,s.marketPrompt)
                 var retried=false
                 while(true) {
                     try {
@@ -414,17 +414,35 @@ class AmoreViewModel private constructor(application: Application,
     fun setAvatar(uri:Uri) { viewModelScope.launch { try { val path=repository.avatar(uri);preferences { it.copy(avatarPath=path) } }catch(e:Exception){notice(safe(e,"无法设置头像。"))} } }
     fun prepareImport(uri:Uri) {
         viewModelScope.launch {
+            val temp=java.io.File.createTempFile("amore-import-", ".zip",
+                getApplication<Application>().cacheDir)
             try {
-                val bytes=withContext(io) {
+                val preview=withContext(io) {
                     getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
-                        val out=java.io.ByteArrayOutputStream();val buffer=ByteArray(8192)
-                        while(true){val n=input.read(buffer);if(n<0)break;if(out.size()+n>64*1024*1024)throw AppFailure("size","导入文件超过 64 MiB。");out.write(buffer,0,n)}
-                        out.toByteArray()
+                        temp.outputStream().buffered().use { out ->
+                            val buffer=ByteArray(64*1024);var total=0L
+                            while(true) {
+                                val n=input.read(buffer)
+                                if(n<0) break
+                                total+=n
+                                if(total>1024L*1024*1024) throw AppFailure("size","导入文件超过 1 GiB。")
+                                out.write(buffer,0,n)
+                            }
+                        }
                     } ?: throw AppFailure("file","无法打开导入文件。")
+                    val zip=temp.inputStream().use { input ->
+                        val head=ByteArray(4); val n=input.read(head)
+                        n==4 && head[0]==0x50.toByte() && head[1]==0x4b.toByte()
+                    }
+                    if(zip) repository.prepareImportFile(temp,uri.lastPathSegment.orEmpty(),mutable.value.sessions)
+                    else {
+                        if(temp.length()>ArchiveCodec.MAX_BYTES) throw AppFailure("size","JSON 文件超过 64 MiB。")
+                        repository.prepareImport(temp.readBytes(),uri.lastPathSegment.orEmpty(),mutable.value.sessions)
+                    }
                 }
-                val preview=repository.prepareImport(bytes,uri.lastPathSegment.orEmpty(),mutable.value.sessions)
                 mutable.update { it.copy(importPreview=preview) }
             }catch(e:Exception){notice(safe(e,"导入格式无法识别，原有聊天没有改变。"))}
+            finally { temp.delete() }
         }
     }
     fun commitImport() {
@@ -441,6 +459,89 @@ class AmoreViewModel private constructor(application: Application,
             mutable.update { it.copy(importPreview=preview) }
         }catch(e:Exception){notice(safe(e,"官方ZIP无法校验，原有聊天未改变。"))} }
     }
+    suspend fun marketItems(kind: MarketKind?, query: String): List<MarketItem> =
+        withContext(io) { api.marketItems(kind?.api ?: "ALL", query) }
+    suspend fun marketLimit(): Long = withContext(io) { api.marketLimit() }
+    suspend fun marketDelete(id: Long) = read { token -> withContext(io) { api.marketDelete(token, id) } }
+    suspend fun marketUpload(uri: Uri, kind: MarketKind, title: String, description: String): MarketItem {
+        if (title.trim().isEmpty() || title.length > 120 || description.length > 1000) throw AppFailure("validation", "标题需为 1–120 字，说明不能超过 1000 字。")
+        val context = getApplication<Application>()
+        val temp = File.createTempFile("amore-market-", ".upload", context.cacheDir)
+        try {
+            val name = withContext(io) {
+                var value = "市场文件"
+                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst() && !it.isNull(0)) value = it.getString(0)
+                }
+                value.filter { it.code >= 32 && it != '/' && it != '\\' }.take(180).ifBlank { "市场文件" }
+            }
+            val ext = name.substringAfterLast('.', "").lowercase()
+            if (ext !in setOf("txt", "text", "md", "markdown", "json", "docx", "doc", "pdf")) throw AppFailure("validation", "只支持 txt、md、text、json、docx、doc、pdf。")
+            val max = marketLimit()
+            withContext(io) {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    temp.outputStream().buffered().use { out ->
+                        val buffer = ByteArray(64 * 1024); var total = 0L
+                        while (true) {
+                            val n = input.read(buffer); if (n < 0) break
+                            total += n
+                            if (total > max) throw AppFailure("too_large", "文件超过后台上传上限。")
+                            out.write(buffer, 0, n)
+                        }
+                        if (total <= 0) throw AppFailure("validation", "文件为空。")
+                    }
+                } ?: throw AppFailure("file", "无法读取所选文件。")
+            }
+            return read { token -> withContext(io) { api.marketUpload(token, temp, name, kind, title.trim(), description.trim()) } }
+        } finally { temp.delete() }
+    }
+    suspend fun marketDownload(item: MarketItem, destination: Uri): String {
+        val context = getApplication<Application>()
+        val temp = File.createTempFile("amore-market-", ".download", context.cacheDir)
+        try {
+            withContext(io) { api.marketDownload(item, temp) }
+            withContext(io) {
+                context.contentResolver.openOutputStream(destination, "wt")?.use { out ->
+                    temp.inputStream().buffered().use { it.copyTo(out) }
+                } ?: throw AppFailure("file", "无法写入所选位置。")
+            }
+            return item.fileName
+        } finally { temp.delete() }
+    }
+    suspend fun marketText(item: MarketItem): String {
+        val context = getApplication<Application>()
+        val temp = File.createTempFile("amore-market-", ".context", context.cacheDir)
+        try {
+            withContext(io) { api.marketDownload(item, temp) }
+            return withContext(io) { MarketDocuments.text(temp, item.fileName) }
+        } finally { temp.delete() }
+    }
+    fun injectMarketContext(text: String, title: String, sessionId: String? = null) {
+        if (text.isBlank() || text.toByteArray().size > 2 * 1024 * 1024) { notice("人设或世界书内容为空或超过 2 MB，无法注入。"); return }
+        val target = sessionId ?: mutable.value.currentSessionId.takeIf { it.isNotBlank() }
+        if (target == null) { newSessionWithMarket(text, title); return }
+        val safeTitle = title.replace('\n', ' ').take(80)
+        val block = "【$safeTitle】\n${text.trim()}"
+        updateSession(target) { s ->
+            val previous = s.marketPrompt?.trim().orEmpty()
+            s.copy(marketPrompt = (if (previous.isEmpty()) block else previous + "\n\n" + block).take(2_000_000),
+                updatedAt = System.currentTimeMillis())
+        }
+        notice("已注入市场内容；后续消息会携带该背景。")
+    }
+    fun newSessionWithMarket(text: String, title: String) {
+        if (mutable.value.loading || mutable.value.generating) { notice("请先停止生成或等待载入完成。"); return }
+        val safeTitle = title.replace('\n', ' ').take(80)
+        val session = ChatSession(title = safeTitle.ifBlank { "新对话" },
+            marketPrompt = "【$safeTitle】\n${text.trim()}".take(2_000_000))
+        mutable.update { it.copy(sessions = listOf(session) + it.sessions, currentSessionId = session.id) }
+        persist(); notice("已新建会话并注入市场背景。")
+    }
+    fun clearMarketContext() {
+        val id = mutable.value.currentSessionId
+        if (id.isNotBlank()) updateSession(id) { it.copy(marketPrompt = null, updatedAt = System.currentTimeMillis()) }
+    }
+
     fun dismissImport() {
         val preview=mutable.value.importPreview
         mutable.update { it.copy(importPreview=null) }

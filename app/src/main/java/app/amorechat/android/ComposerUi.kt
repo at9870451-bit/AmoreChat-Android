@@ -196,7 +196,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
                 }
                 AttachmentTile("文件", Icons.Outlined.AttachFile, Modifier.weight(1f)) {
                     attachments = false
-                    runCatching { filePicker.launch(arrayOf("image/*", "text/*", "application/json", "application/pdf")) }
+                    runCatching { filePicker.launch(arrayOf("*/*")) }
                         .onFailure { error = tr("设备没有可用的文件选择器。") }
                 }
             }

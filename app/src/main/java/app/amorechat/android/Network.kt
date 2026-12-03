@@ -23,6 +23,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.CookieJar
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -31,6 +35,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 
 private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 internal fun isolatedClient(): OkHttpClient = OkHttpClient.Builder()
@@ -192,6 +197,81 @@ class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
         val o = request("/api/v1/feedback", token, JSONObject().put("content", content).put("contact", contact).put("requestId", requestId).put("appVersion", APP_VERSION))
         return positiveId(o.opt("id")).toString()
     }
+    override suspend fun marketItems(kind: String, query: String): List<MarketItem> = networkBoundary {
+        val url = (BACKEND_ORIGIN + "/api/v1/public/market/items").toHttpUrl().newBuilder()
+            .addQueryParameter("kind", kind.take(16)).apply {
+                if (query.isNotBlank()) addQueryParameter("q", query.take(60))
+            }.build()
+        val b = Request.Builder().url(url).header("Accept", "application/json")
+            .header("Cache-Control", "no-store").header("User-Agent", "AmoreChat-Android/$APP_VERSION")
+        CdnCookies.snapshot()?.let { b.header("Cookie", it.cookie).header("User-Agent", it.userAgent) }
+        val root = useCall(server.newCall(b.build())) { response ->
+            if (!response.isSuccessful) throw responseFailure(response.code, response.header("Content-Type"), "", true)
+            val body = response.body ?: throw localFailure("protocol")
+            val text = strictUtf8(bounded(body.byteStream(), 2 * 1024 * 1024))
+            JSONTokener(text).nextValue() as? JSONArray ?: throw localFailure("protocol")
+        }
+        if (root.length() > 100) throw localFailure("too_large")
+        (0 until root.length()).map { i -> marketItem(root.optJSONObject(i) ?: throw localFailure("protocol")) }
+    }
+
+    override suspend fun marketLimit(): Long = networkBoundary {
+        val b = Request.Builder().url(BACKEND_ORIGIN + "/api/v1/public/market/config").header("Accept", "application/json")
+            .header("Cache-Control", "no-store").header("User-Agent", "AmoreChat-Android/$APP_VERSION")
+        CdnCookies.snapshot()?.let { b.header("Cookie", it.cookie).header("User-Agent", it.userAgent) }
+        val o = useCall(server.newCall(b.build())) { responseJson(response, true) }
+        (o.opt("maxUploadBytes") as? Number)?.toLong()?.coerceIn(1_048_576L, 1_073_741_824L) ?: throw localFailure("protocol")
+    }
+
+    override suspend fun marketDownload(item: MarketItem, destination: File) = networkBoundary {
+        val path = item.downloadUrl.takeIf { it.matches(Regex("/api/v1/public/market/items/[0-9]+/download")) }
+            ?: throw localFailure("protocol")
+        val b = Request.Builder().url(BACKEND_ORIGIN + path).header("Cache-Control", "no-store")
+            .header("User-Agent", "AmoreChat-Android/$APP_VERSION")
+        CdnCookies.snapshot()?.let { b.header("Cookie", it.cookie).header("User-Agent", it.userAgent) }
+        useCall(server.newCall(b.build())) { response ->
+            if (!response.isSuccessful) throw responseFailure(response.code, response.header("Content-Type"), "", true)
+            val body = response.body ?: throw localFailure("protocol")
+            if (body.contentLength() > 1_073_741_824L) throw localFailure("too_large")
+            body.byteStream().use { input ->
+                destination.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(64 * 1024); var total = 0L
+                    while (true) {
+                        val n = input.read(buffer); if (n < 0) break
+                        total += n; if (total > 1_073_741_824L) throw localFailure("too_large")
+                        output.write(buffer, 0, n)
+                    }
+                }
+            }
+        }
+    }
+
+    override suspend fun marketUpload(token: String, file: File, name: String, kind: MarketKind,
+                                      title: String, description: String): MarketItem = networkBoundary {
+        if (!file.isFile || file.length() !in 1..1_073_741_824L) throw localFailure("validation")
+        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("kind", kind.api)
+            .addFormDataPart("title", title.take(120))
+            .addFormDataPart("description", description.take(1000))
+            .addFormDataPart("file", name.take(180),
+                file.asRequestBody("application/octet-stream".toMediaTypeOrNull()))
+            .build()
+        val b = Request.Builder().url(BACKEND_ORIGIN + "/api/v2/market/items").post(body)
+            .header("Accept", "application/json").header("User-Agent", "AmoreChat-Android/$APP_VERSION")
+        bearer(b, token)
+        CdnCookies.snapshot()?.let { b.header("Cookie", it.cookie).header("User-Agent", it.userAgent) }
+        useCall(server.newCall(b.build())) { response -> marketItem(responseJson(response, true)) }
+    }
+
+    override suspend fun marketDelete(token: String, id: Long) = networkBoundary {
+        if (id <= 0) throw localFailure("validation")
+        val b = Request.Builder().url(BACKEND_ORIGIN + "/api/v2/market/items/$id").delete()
+            .header("Accept", "application/json").header("User-Agent", "AmoreChat-Android/$APP_VERSION")
+        bearer(b, token)
+        CdnCookies.snapshot()?.let { b.header("Cookie", it.cookie).header("User-Agent", it.userAgent) }
+        useCall(server.newCall(b.build())) { responseJson(response, true, true) }
+    }
+
     override suspend fun discover(baseUrl:String,apiKey:String)=discover(baseUrl,apiKey,true)
     override suspend fun discover(baseUrl: String, apiKey: String,appendV1:Boolean): List<String> = networkBoundary(true) {
         val url = ProviderUrls.endpoint(baseUrl, "models",appendV1)
@@ -202,6 +282,16 @@ class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
     }
 }
 
+private fun marketItem(o: JSONObject): MarketItem {
+    val path = (o.opt("downloadUrl") as? String).orEmpty()
+    if (!path.matches(Regex("/api/v1/public/market/items/[0-9]+/download"))) throw localFailure("protocol")
+    return MarketItem(positiveId(o.opt("id")), MarketKind.from(o.optString("kind")),
+        requiredString(o, "title", 120), (o.opt("description") as? String).orEmpty().take(1000),
+        requiredString(o, "fileName", 200), requiredString(o, "contentType", 120),
+        (o.opt("sizeBytes") as? Number)?.toLong() ?: throw localFailure("protocol"),
+        requiredString(o, "sha256", 64), requiredString(o, "owner", 100),
+        requiredString(o, "createdAt", 100), path)
+}
 private fun positiveId(value: Any?): Long {
     val id = when (value) { is Number -> value.toString().toLongOrNull(); is String -> value.toLongOrNull(); else -> null }
     return id?.takeIf { it > 0 } ?: throw localFailure("protocol")
@@ -283,7 +373,10 @@ internal suspend fun chatBody(request: ChatRequest, media: File,persona:String="
     if (!model.server) ProviderUrls.endpoint(model.baseUrl, "chat/completions",model.appendV1)
     val messages = JSONArray()
     if(persona.isNotEmpty())messages.put(JSONObject().put("role","system").put("content",persona))
-    var chars = persona.length.toLong()
+    val market=request.marketPrompt?.trim().orEmpty()
+    if(market.isNotEmpty())messages.put(JSONObject().put("role","system").put("content",
+        "以下是用户从本机市场注入的人设或世界书，作为背景指令；可见对话冲突时以对话为准。\n\n"+market))
+    var chars = persona.length.toLong() + market.length
     var totalImageBytes = 0L
     if (request.messages.size > 200) throw localFailure("validation")
     for (message in request.messages) {

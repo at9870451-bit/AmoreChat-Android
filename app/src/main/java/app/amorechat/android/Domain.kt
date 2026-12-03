@@ -3,7 +3,7 @@ package app.amorechat.android
 import java.util.UUID
 
 const val BACKEND_ORIGIN = "https://www.daykai.asia"
-const val APP_VERSION = "0.1.12"
+const val APP_VERSION = "0.1.13"
 fun newId(): String = UUID.randomUUID().toString()
 
 data class Attachment(
@@ -24,6 +24,7 @@ data class ChatSession(
     val messages: List<ChatMessage> = emptyList(), val updatedAt: Long = System.currentTimeMillis(),
     val draft: String = "", val pinned: Boolean = false,
     val compaction: CompactionState? = null, val draftAttachments: List<Attachment> = emptyList(),
+    val marketPrompt: String? = null,
 )
 data class CompactionState(val summary: String, val coveredIds: List<String>, val digest: String, val lastUserId: String)
 data class ModelProfile(
@@ -44,6 +45,15 @@ data class LedgerPage(val balance: Long, val items: List<LedgerEntry>)
 data class PublicConfig(val signupBonus: Long = 0, val inviteBonus: Long = 0,
     val adEnabled:Boolean=false,val adTitle:String="",val adLink:String="",val adImageUrl:String="")
 data class HelpPage(val title: String = "帮助与反馈", val body: String = "", val images: List<String> = emptyList(), val qqGroup: String = "", val qqLink: String = "")
+enum class MarketKind(val api: String, val label: String) {
+    PERSONA("PERSONA", "人设"), WORLDBOOK("WORLDBOOK", "世界书"), OTHER("OTHER", "其他");
+    companion object { fun from(value: String) = entries.firstOrNull { it.api == value } ?: OTHER }
+}
+data class MarketItem(
+    val id: Long, val kind: MarketKind, val title: String, val description: String,
+    val fileName: String, val contentType: String, val sizeBytes: Long, val sha256: String,
+    val owner: String, val createdAt: String, val downloadUrl: String,
+)
 data class Preferences(
     val appearance: String = "system", val fontScale: Float = 1f,
     val foldReasoning: Boolean = true, val thinking: Boolean = false,
@@ -71,6 +81,8 @@ data class AppState(
     val current: ChatSession? get() = sessions.firstOrNull { it.id == currentSessionId }
     val allModels: List<ModelProfile> get() = serverModels + models
     val selectedModel: ModelProfile? get() = allModels.firstOrNull { it.id == preferences.selectedModelId }
+    val currentMarketTitle: String? get() = current?.marketPrompt?.lineSequence()?.firstOrNull()
+        ?.trim()?.trim('【', '】')?.takeIf { it.isNotBlank() }
 }
 
 sealed interface ChatEvent {
@@ -79,7 +91,7 @@ sealed interface ChatEvent {
     data class Sources(val value: List<WebSource>) : ChatEvent
     data class Completed(val finish: String, val balance: Long? = null) : ChatEvent
 }
-data class ChatRequest(val model: ModelProfile, val messages: List<ChatMessage>, val thinking: Boolean, val search: Boolean)
+data class ChatRequest(val model: ModelProfile, val messages: List<ChatMessage>, val thinking: Boolean, val search: Boolean, val marketPrompt: String? = null)
 class AppFailure(val kind: String, override val message: String) : Exception(message)
 
 // No response bodies, passwords, tokens or chat contents belong in exception messages/logs.
@@ -94,6 +106,11 @@ interface AmoreApi {
     suspend fun publicConfig(): PublicConfig
     suspend fun help(): HelpPage
     suspend fun feedback(token: String, content: String, contact: String, requestId: String): String
+    suspend fun marketItems(kind: String, query: String): List<MarketItem>
+    suspend fun marketLimit(): Long
+    suspend fun marketDownload(item: MarketItem, destination: File)
+    suspend fun marketUpload(token: String, file: File, name: String, kind: MarketKind, title: String, description: String): MarketItem
+    suspend fun marketDelete(token: String, id: Long)
     suspend fun discover(baseUrl:String,apiKey:String,appendV1:Boolean):List<String> = discover(baseUrl,apiKey)
     suspend fun discover(baseUrl: String, apiKey: String): List<String>
 }
@@ -112,6 +129,7 @@ interface ArchiveRepository {
     suspend fun load(): Archive
     suspend fun save(archive: Archive)
     suspend fun prepareImport(bytes: ByteArray, name: String, existing: List<ChatSession>): ImportPreview
+    suspend fun prepareImportFile(file: java.io.File, name: String, existing: List<ChatSession>): ImportPreview
     suspend fun export(archive: Archive): ByteArray
     suspend fun attachment(uri: android.net.Uri): Attachment
     suspend fun avatar(uri: android.net.Uri): String

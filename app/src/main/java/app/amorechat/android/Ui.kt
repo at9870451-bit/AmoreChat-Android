@@ -70,23 +70,25 @@ fun AmoreApp(vm: AmoreViewModel) {
     var models by rememberSaveable { mutableStateOf(false) }
     var picker by remember { mutableStateOf(false) }
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
+    var market by rememberSaveable { mutableStateOf(false) }
     val keyboard=LocalSoftwareKeyboardController.current
     val focus=LocalFocusManager.current
     val density=LocalDensity.current
     val scope = rememberCoroutineScope()
     val width = minOf(340.dp, LocalConfiguration.current.screenWidthDp.dp * 0.783f)
-    BackHandler(enabled = models || (!settings && drawerOpen)) {
-        if (models) models = false else drawerOpen=false
+    BackHandler(enabled = market || models || (!settings && drawerOpen)) {
+        when { market -> market = false; models -> models = false; else -> drawerOpen = false }
     }
-    LaunchedEffect(drawerOpen,settings,models) { if(drawerOpen||settings||models) { keyboard?.hide();focus.clearFocus() } }
+    LaunchedEffect(drawerOpen,settings,models,market) { if(drawerOpen||settings||models||market) { keyboard?.hide();focus.clearFocus() } }
     AmoreTheme(state.preferences) {
       AppLanguage(state.preferences.language) {
        val speech=rememberSpeechController(state.preferences,state.currentSessionId)
-       LaunchedEffect(drawerOpen,settings,models) { if(drawerOpen||settings||models)speech.stop() }
+       LaunchedEffect(drawerOpen,settings,models,market) { if(drawerOpen||settings||models||market)speech.stop() }
        CompositionLocalProvider(LocalSpeechController provides speech) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 when {
+                    market -> MarketScreen(vm, state) { market = false }
                     models -> ModelsUi(vm, state) { models = false }
                     settings -> SettingsUi(vm, state, onClose = { settings = false })
                     else -> BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -114,7 +116,19 @@ fun AmoreApp(vm: AmoreViewModel) {
                                 }) {
                             Column(Modifier.fillMaxSize()) {
                                 ChatHeader(state,onHistory={drawerOpen=true},onModel={picker=true},onNew=vm::newSession,
-                                    onMute={vm.preferences { it.copy(muted=!it.muted) }})
+                                    onMarket={market=true}, onMute={vm.preferences { it.copy(muted=!it.muted) }})
+                                state.currentMarketTitle?.let { title ->
+                                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Icon(Icons.Outlined.MenuBook, null, Modifier.size(14.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(tr("已注入：") + title, Modifier.weight(1f), fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        IconButton(onClick = vm::clearMarketContext, modifier = Modifier.size(32.dp)) {
+                                            Icon(Icons.Outlined.Close, tr("移除市场上下文"), Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
                                 Transcript(vm,state,Modifier.weight(1f))
                                 Composer(vm,state,onModels={models=true})
                             }
@@ -156,7 +170,7 @@ fun AmoreApp(vm: AmoreViewModel) {
 }
 
 @Composable
-private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Unit, onNew: () -> Unit, onMute:()->Unit) {
+private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Unit, onNew: () -> Unit, onMarket: () -> Unit, onMute:()->Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer,
@@ -179,9 +193,16 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
                 Icon(if (state.preferences.muted) Icons.Outlined.VolumeOff else Icons.Filled.VolumeUp,
                     if (state.preferences.muted) "开启朗读" else "静音朗读", Modifier.size(19.dp))
             }
-            IconButton(onClick = onNew, enabled = !state.loading && !state.generating,
-                modifier = Modifier.size(44.dp)) {
-                Icon(Icons.Outlined.AddComment, "新建对话", Modifier.size(20.dp))
+            var newMenu by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { newMenu = true }, enabled = !state.loading && !state.generating,
+                    modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Outlined.AddComment, "新建对话或打开市场", Modifier.size(20.dp))
+                }
+                DropdownMenu(newMenu, { newMenu = false }) {
+                    DropdownMenuItem(text = { Text(tr("新建对话")) }, onClick = { newMenu = false; onNew() })
+                    DropdownMenuItem(text = { Text(tr("人设与世界书市场")) }, onClick = { newMenu = false; onMarket() })
+                }
             }
         }
     }
