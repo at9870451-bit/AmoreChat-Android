@@ -15,7 +15,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.io.ByteArrayInputStream
 
-private const val MANUAL_HEALTH_URL = "https://www.daykai.asia/api/v1/public/health"
+private const val MANUAL_HEALTH_URL = "http://www.daykai.asia/api/v1/public/health"
 
 /** Created only inside the user's explicitly opened dialog. No auth data or JS bridge. */
 @SuppressLint("SetJavaScriptEnabled")

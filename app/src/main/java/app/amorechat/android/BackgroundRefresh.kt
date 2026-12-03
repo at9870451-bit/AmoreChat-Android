@@ -24,7 +24,7 @@ internal object BackgroundRefreshPolicy {
     const val MAX_RESPONSE_BYTES = 64 * 1024
     const val PATH = "/api/v1/public/config"
     fun usable(origin: String, fetchedAt: Long, now: Long): Boolean =
-        origin == BACKEND_ORIGIN && runCatching { URI(origin).scheme == "https" }.getOrDefault(false) &&
+        origin == BACKEND_ORIGIN && runCatching { URI(origin).scheme in setOf("http", "https") }.getOrDefault(false) &&
             fetchedAt > 0 && now > 0 && fetchedAt <= now + 300_000 && fetchedAt >= now - MAX_AGE_MS
 }
 

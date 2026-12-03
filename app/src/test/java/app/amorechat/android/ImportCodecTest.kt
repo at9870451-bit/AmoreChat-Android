@@ -59,16 +59,18 @@ class ImportCodecTest {
         assertTrue(image.missing)
         assertTrue(s.messages.single().attachments.single { it.localOnly }.text.contains("localURL"))
     }
-    @Test fun officialBranchesDeterministicAndInterruptedNotSuccessful() {
+    @Test fun officialLongChatAndBranchesStayOneDeterministicConversation() {
         val bytes = official(session(branch = true))
         val preview = ImportCodec.prepare(bytes, "synthetic.zip")
-        assertEquals(2, preview.sessions.size)
-        assertEquals("failed", preview.sessions.first().messages.last().status)
-        assertEquals(ArchiveCodec.INTERRUPTED, preview.sessions.first().messages.last().failure)
-        assertEquals("done", preview.sessions.last().messages.last().status)
-        assertEquals(listOf("user", "assistant"), preview.sessions.first().messages.map { it.role })
+        assertEquals(1, preview.sessions.size)
+        val only = preview.sessions.single()
+        assertEquals(listOf("user", "assistant"), only.messages.map { it.role })
+        assertEquals("failed", only.messages.last().status)
+        assertEquals(ArchiveCodec.INTERRUPTED, only.messages.last().failure)
+        assertTrue(only.title == "合成 DeepSeek")
+        assertTrue(preview.warnings.any { it.contains("历史编辑分支") })
         assertEquals(preview, ImportCodec.prepare(bytes, "renamed.zip"))
-        assertEquals(2, ImportCodec.prepare(bytes, "synthetic.zip", preview.sessions).duplicates)
+        assertEquals(1, ImportCodec.prepare(bytes, "synthetic.zip", preview.sessions).duplicates)
         assertFalse(preview.toString().contains("SYNTHETIC_ACCOUNT_NEVER_IMPORT"))
     }
     @Test fun unknownToolAndRiskFragmentsNeverBecomeContext() {

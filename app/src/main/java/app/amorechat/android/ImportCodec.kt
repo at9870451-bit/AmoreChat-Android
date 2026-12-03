@@ -265,21 +265,28 @@ object ImportCodec {
             else Wire.integer(s.get("current_message_id")).also { if (!nodes.containsKey(it)) Wire.fail("import_invalid") }
         val endpoints = listOf(current) + nodes.keys.filter { it != current && it !in hasChildren }.sorted()
         if (endpoints.size > 256) Wire.fail("import_limit")
-        var messageCount = 0
-        return endpoints.map { endpoint ->
-            val path = mutableListOf<ChatMessage>()
+        fun path(endpoint: Long): List<ChatMessage> {
+            val result = mutableListOf<ChatMessage>()
             var next: Long? = endpoint
             val visited = HashSet<Long>()
             while (next != null) {
-                if (!visited.add(next) || ++messageCount > 50000) Wire.fail("import_limit")
+                if (!visited.add(next) || result.size > 50_000) Wire.fail("import_limit")
                 val node = nodes[next] ?: Wire.fail("import_invalid")
-                path.add(node.message)
+                result.add(node.message)
                 next = node.parent
             }
-            ChatSession(stable("chat||$id|$endpoint"),
-                (title + if (endpoint != current) "（分支 $endpoint）" else "").take(100), path.asReversed(), updated,
-                pinned = pinned && endpoint == current)
+            return result.asReversed()
         }
+        // One source chat stays one local conversation, no matter how long it is.
+        // Prefer the saved current path; otherwise use the longest leaf path. Other
+        // historical edit branches are not turned into separate chat records.
+        val chosen = if (s.has("current_message_id") && !s.isNull("current_message_id")) {
+            path(current)
+        } else {
+            endpoints.map { it to path(it) }.maxByOrNull { it.second.size }!!.second
+        }
+        if (endpoints.size > 1) warnings.add("该聊天含 ${endpoints.size - 1} 个历史编辑分支，已按主线导入为一个会话；分支内容未展开。")
+        return listOf(ChatSession(stable("chat||$id"), title.take(100), chosen, updated, pinned = pinned))
     }
 
     private fun metadata(m: JSONObject, source: String): List<Attachment> = listOf(Attachment(

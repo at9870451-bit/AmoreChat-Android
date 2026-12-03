@@ -45,7 +45,7 @@ object CdnCookies {
 
 internal fun exactServerOrigin(raw: String): Boolean = try {
     val uri = URI(raw)
-    uri.scheme == "https" && uri.host.equals("www.daykai.asia", true) &&
+    uri.scheme in setOf("http", "https") && uri.host.equals(BACKEND_HOST, true) &&
         uri.rawUserInfo == null && (uri.port == -1 || uri.port == 443) &&
         raw.none { it.isWhitespace() || it.isISOControl() || it == '\\' }
 } catch (_: Exception) { false }

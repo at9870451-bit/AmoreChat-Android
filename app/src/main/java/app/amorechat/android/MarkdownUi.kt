@@ -16,6 +16,7 @@ import io.noties.markwon.AbstractMarkwonPlugin
 import io.noties.markwon.Markwon
 import io.noties.markwon.MarkwonConfiguration
 import io.noties.markwon.MarkwonVisitor
+import org.commonmark.node.SoftLineBreak
 import io.noties.markwon.core.MarkwonTheme
 import io.noties.markwon.ext.latex.JLatexMathPlugin
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
@@ -81,6 +82,11 @@ private fun MarkdownBody(content: String, modifier: Modifier = Modifier) {
                     builder.linkColor(link).codeBackgroundColor(code).codeBlockBackgroundColor(code)
                 }
                 override fun configureVisitor(builder: MarkwonVisitor.Builder) {
+                    // Markwon renders a soft line break as a space by default. Chat models
+                    // use single newlines for intentional line breaks; preserve them.
+                    builder.on(SoftLineBreak::class.java) { visitor, _ ->
+                        visitor.builder().append('\n')
+                    }
                     // Override the Image visitor: no image loader, no remote fetch, no automatic external open.
                     builder.on(Image::class.java) { visitor, image ->
                         visitor.builder().append("[图片未加载：")

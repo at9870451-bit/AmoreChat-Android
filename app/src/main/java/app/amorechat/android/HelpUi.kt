@@ -74,7 +74,7 @@ internal fun HelpUi(vm: AmoreViewModel, state: AppState) {
         }
     }
     previewImage?.let { url -> PublicHelpImageDialog(url) { previewImage = null } }
-    if (cdnConsent) ConfirmAction(tr("打开官方网络验证？"), tr("将用受限 WebView 访问 https://www.daykai.asia/api/v1/public/health。只允许同一 HTTPS 源，不携带登录凭据或 API Key，不开放文件、第三方 Cookie 或原生桥接。验证需你亲自完成；完成后只保存本次 guard / guarddata 与验证浏览器标识到内存，关闭应用后失效。"), tr("打开"),
+    if (cdnConsent) ConfirmAction(tr("打开官方网络验证？"), tr("将用受限 WebView 访问 http://www.daykai.asia/api/v1/public/health。只允许同一 HTTP 源，不携带登录凭据或 API Key，不开放文件、第三方 Cookie 或原生桥接。验证需你亲自完成；完成后只保存本次 guard / guarddata 与验证浏览器标识到内存，关闭应用后失效。"), tr("打开"),
         onDismiss = { cdnConsent = false }) { cdnConsent = false; cdnOpen = true }
     if (cdnOpen) CdnVerificationDialog { cdnOpen = false }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text(tr("确认发送反馈？")) }, text = {
@@ -114,7 +114,7 @@ internal fun PrivacyUi() {
 /** Exact same-origin public image paths only, never the authenticated API/CDN client. */
 internal fun allowsPublicHelpImage(value: String): Boolean = runCatching {
     val u = java.net.URI(value)
-    u.scheme == "https" && u.host == java.net.URI(BACKEND_ORIGIN).host && u.port in listOf(-1, 443) &&
+    u.scheme in setOf("http", "https") && u.host == java.net.URI(BACKEND_ORIGIN).host && u.port in listOf(-1, 80, 443) &&
         u.rawUserInfo == null && u.rawQuery == null && u.rawFragment == null &&
         u.rawPath.matches(Regex("/api/v1/public/(help-image|ad-image)/[0-9a-f-]{36}\\.(png|jpg)"))
 }.getOrDefault(false)
