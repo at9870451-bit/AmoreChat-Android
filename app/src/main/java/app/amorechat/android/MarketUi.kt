@@ -158,7 +158,7 @@ private fun MarketDetailDialog(vm: AmoreViewModel, state: AppState, item: Market
                 }
                 OutlinedButton(onClick = { history = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(tr("选择历史会话注入")) }
                 Button(onClick = {
-                    run { val text = vm.marketText(item); vm.newSessionWithMarket(text, item.title); "已新建会话并注入。" }
+                    run { val text = vm.marketText(item); vm.newSessionWithMarket(text, item.title); "已新建会话并注入。" }; onDismiss()
                 }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(tr("一键注入新会话")) }
                 if (signedIn) OutlinedButton(onClick = { deleting = true }, enabled = !busy) { Text(tr("删除自己上传的内容")) }
             }

@@ -536,7 +536,7 @@ class AmoreViewModel private constructor(application: Application,
         val safeTitle = title.replace('\n', ' ').take(80)
         val session = ChatSession(title = safeTitle.ifBlank { "新对话" },
             marketPrompt = "【$safeTitle】\n${text.trim()}".take(2_000_000))
-        mutable.update { it.copy(sessions = listOf(session) + it.sessions, currentSessionId = session.id) }
+        mutable.update { it.copy(sessions = listOf(session) + it.sessions, currentSessionId = session.id, pendingAttachments = emptyList()) }
         persist(); notice("已新建会话并注入市场背景。")
     }
     fun clearMarketContext() {
