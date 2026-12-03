@@ -219,7 +219,7 @@ class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
         val b = Request.Builder().url(BACKEND_ORIGIN + "/api/v1/public/market/config").header("Accept", "application/json")
             .header("Cache-Control", "no-store").header("User-Agent", "AmoreChat-Android/$APP_VERSION")
         CdnCookies.snapshot()?.let { b.header("Cookie", it.cookie).header("User-Agent", it.userAgent) }
-        val o = useCall(server.newCall(b.build())) { responseJson(response, true) }
+        val o = useCall(server.newCall(b.build())) { response -> responseJson(response, true) }
         (o.opt("maxUploadBytes") as? Number)?.toLong()?.coerceIn(1_048_576L, 1_073_741_824L) ?: throw localFailure("protocol")
     }
 
@@ -269,7 +269,8 @@ class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
             .header("Accept", "application/json").header("User-Agent", "AmoreChat-Android/$APP_VERSION")
         bearer(b, token)
         CdnCookies.snapshot()?.let { b.header("Cookie", it.cookie).header("User-Agent", it.userAgent) }
-        useCall(server.newCall(b.build())) { responseJson(response, true, true) }
+        useCall(server.newCall(b.build())) { response -> responseJson(response, true, true) }
+        Unit
     }
 
     override suspend fun discover(baseUrl:String,apiKey:String)=discover(baseUrl,apiKey,true)

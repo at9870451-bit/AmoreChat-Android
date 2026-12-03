@@ -174,7 +174,9 @@ internal class SafeImportZip private constructor(private val b: ByteBuffer) {
         } else {
             val inflater = Inflater(true)
             try {
-                inflater.setInput(b.duplicate().position(e.start).limit(e.start + e.compressed))
+                val compressedBytes = ByteArray(e.compressed)
+                for (i in compressedBytes.indices) compressedBytes[i] = b.get(e.start + i)
+                inflater.setInput(compressedBytes)
                 val buffer = ByteArray(16 * 1024)
                 while (!inflater.finished()) {
                     val length = inflater.inflate(buffer)
