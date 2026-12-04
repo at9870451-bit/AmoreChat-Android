@@ -18,10 +18,10 @@ class ContextJsonTest {
         val raw = """{"name":"合成世界","entries":{"0":{"comment":"地点","key":["城"],"content":"城的描述"},"1":{"comment":"人物","key":"甲","content":"甲的描述"}}}"""
         val (name, text) = ContextJson.world(raw, "fallback")
         assertEquals("合成世界", name)
-        assertTrue(text.contains("## 地点"))
-        assertTrue(text.contains("触发词：城"))
         assertTrue(text.contains("城的描述"))
-        assertTrue(text.contains("## 人物"))
+        assertTrue(text.contains("甲的描述"))
+        assertFalse(text.contains("触发词"))
+        assertFalse(text.contains("## 地点"))
         assertFalse(text.contains("\"entries\""))
     }
     @Test fun marketReadableUsesStructuredText() {

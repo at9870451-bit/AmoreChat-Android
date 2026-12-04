@@ -85,11 +85,8 @@ internal object ContextJson {
         }
         val content = entry.optString("content").ifBlank { entry.optString("text") }
         if (content.isBlank()) return ""
-        return buildString {
-            append("## ").append(title)
-            if (keys.isNotEmpty()) append("（触发词：").append(keys.joinToString("、")).append("）")
-            append('\n').append(content.trim())
-        }
+        // Only the entry body is model-facing; comments and trigger keys stay metadata.
+        return content.trim()
     }
 
     private fun readable(o: JSONObject): String {
