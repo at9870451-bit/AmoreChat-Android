@@ -41,7 +41,7 @@ internal fun MarketScreen(vm: AmoreViewModel, state: AppState, onClose: () -> Un
     var detail by remember { mutableStateOf<MarketItem?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) uploadUri = uri
     }
     LaunchedEffect(Unit) { runCatching { vm.marketLimit() }.onSuccess { limit = it } }
@@ -61,8 +61,7 @@ internal fun MarketScreen(vm: AmoreViewModel, state: AppState, onClose: () -> Un
             Text(tr("人设与世界书市场"), Modifier.weight(1f), fontSize = 18.sp)
             IconButton(onClick = {
                 focus.clearFocus(); keyboard?.hide()
-                picker.launch(arrayOf("text/*", "application/json", "application/pdf",
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword"))
+                picker.launch("*/*")
             }) { Icon(Icons.Outlined.UploadFile, tr("上传人设或世界书")) }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,

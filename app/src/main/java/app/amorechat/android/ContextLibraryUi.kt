@@ -102,7 +102,7 @@ private fun WorldBookEditor(vm: AmoreViewModel, initial: WorldBook, onDismiss: (
     var value by remember(initial.id) { mutableStateOf(initial) }
     var error by remember { mutableStateOf("") }
     var importing by remember { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
             importing = true; error = ""
             scope.launch {
@@ -127,7 +127,7 @@ private fun WorldBookEditor(vm: AmoreViewModel, initial: WorldBook, onDismiss: (
                 label = { Text(tr("简介")) }, minLines = 2, modifier = Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
-                    runCatching { picker.launch(arrayOf("*/*")) }.onFailure { error = tr("无法打开文件选择器。") }
+                    runCatching { picker.launch("*/*") }.onFailure { error = tr("无法打开文件选择器。") }
                 }, enabled = !importing) { Icon(Icons.Outlined.UploadFile, null, Modifier.size(17.dp)); Spacer(Modifier.width(5.dp)); Text(tr("导入 docx/md/txt/pdf")) }
                 if (importing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             }
@@ -219,7 +219,7 @@ private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: (
     var tab by rememberSaveable(initial.id) { mutableIntStateOf(0) }
     var importError by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) scope.launch {
             runCatching { vm.importContextText(uri) }.onSuccess { (_, text) ->
                 val p = ContextJson.persona(text)
@@ -252,7 +252,7 @@ private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: (
                         label = { Text(tr("简介")) }, minLines = 2, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value.basic, { value = value.copy(basic = it) },
                         label = { Text(tr("基础设置")) }, minLines = 6, modifier = Modifier.fillMaxWidth())
-                    OutlinedButton(onClick = { runCatching { picker.launch(arrayOf("application/json", "text/*")) }.onFailure { importError = tr("无法打开文件选择器。") } }) {
+                    OutlinedButton(onClick = { runCatching { picker.launch("*/*") }.onFailure { importError = tr("无法打开文件选择器。") } }) {
                         Icon(Icons.Outlined.UploadFile, null, Modifier.size(17.dp)); Spacer(Modifier.width(5.dp)); Text(tr("导入角色卡 JSON"))
                     }
                     if (importError.isNotBlank()) Text(importError, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
