@@ -19,6 +19,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Composable
@@ -66,7 +69,7 @@ internal fun MembershipDialog(vm: AmoreViewModel, account: Account, onDismiss: (
                 Text("Token 余额 ${tokenText(account.balance)}", fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 account.membershipPlan?.let { plan ->
-                    Text(if (account.membershipExpiresAt.isNullOrBlank()) plan else "$plan · 到期 ${beijing(account.membershipExpiresAt)}",
+                    Text(if (account.membershipExpiresAt.isNullOrBlank()) plan else "$plan · 到期 ${beijingTime(account.membershipExpiresAt)}（北京时间）",
                         fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
                 }
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
@@ -133,4 +136,10 @@ internal fun MembershipDialog(vm: AmoreViewModel, account: Account, onDismiss: (
     }
 }
 
-private fun beijing(value: String): String = value.replace("T", " ").removeSuffix("Z").take(16)
+internal fun beijingTime(value: String?): String {
+    if (value.isNullOrBlank()) return "—"
+    return runCatching {
+        Instant.parse(value).atZone(ZoneId.of("Asia/Shanghai"))
+            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+    }.getOrDefault(value.replace("T", " ").removeSuffix("Z").take(16))
+}

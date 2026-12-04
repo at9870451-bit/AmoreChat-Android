@@ -81,7 +81,7 @@ internal fun AccountUi(vm: AmoreViewModel, state: AppState) {
                         MutedNote(tr("会员"))
                         Text(account.membershipPlan?.takeIf { it.isNotBlank() } ?: tr("未开通按时间会员"),
                             style = MaterialTheme.typography.titleMedium)
-                        if (!account.membershipExpiresAt.isNullOrBlank()) MutedNote("到期：" + account.membershipExpiresAt.replace("T", " ").take(16) + "（北京时间）")
+                        if (!account.membershipExpiresAt.isNullOrBlank()) MutedNote("到期：" + beijingTime(account.membershipExpiresAt) + "（北京时间）")
                         OutlinedButton(onClick = { membership = true }, enabled = !state.accountBusy,
                             modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Outlined.Star, null); Spacer(Modifier.width(6.dp)); Text(tr("会员与充值")) }
                         MutedNote(tr("Token 余额"))
