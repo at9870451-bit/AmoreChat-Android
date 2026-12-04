@@ -108,9 +108,11 @@ private fun WorldBookEditor(vm: AmoreViewModel, initial: WorldBook, onDismiss: (
             scope.launch {
                 runCatching { vm.importContextText(uri) }
                     .onSuccess { (name, text) ->
+                        val ext = name.substringAfterLast('.', "").lowercase()
+                        val parsed = if (ext == "json") ContextJson.world(text, name.substringBeforeLast('.').take(80)) else name.substringBeforeLast('.').take(80) to text
                         value = value.copy(
-                            name = value.name.ifBlank { name.substringBeforeLast('.').take(80) },
-                            content = text)
+                            name = value.name.ifBlank { parsed.first.take(80) },
+                            content = parsed.second)
                     }
                     .onFailure { error = it.message ?: tr("导入失败。") }
                 importing = false
@@ -154,7 +156,7 @@ internal fun PersonaScreen(vm: AmoreViewModel, onBack: () -> Unit) {
 
     val newPersona = remember(creating) { if (creating) PersonaProfile() else null }
     if (editing != null || newPersona != null) {
-        PersonaEditor(editing ?: newPersona!!, onBack = { editing = null; creating = false }) { saved ->
+        PersonaEditor(vm, editing ?: newPersona!!, onBack = { editing = null; creating = false }) { saved ->
             val exists = library.personas.any { it.id == saved.id }
             val next = if (exists) library.copy(personas = library.personas.map { if (it.id == saved.id) saved else it })
             else library.copy(personas = library.personas + saved, selectedPersonaId = saved.id)
@@ -212,9 +214,23 @@ internal fun PersonaScreen(vm: AmoreViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun PersonaEditor(initial: PersonaProfile, onBack: () -> Unit, onSave: (PersonaProfile) -> Unit) {
+private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: () -> Unit, onSave: (PersonaProfile) -> Unit) {
     var value by remember(initial.id) { mutableStateOf(initial) }
     var tab by rememberSaveable(initial.id) { mutableIntStateOf(0) }
+    var importError by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            runCatching { vm.importContextText(uri) }.onSuccess { (_, text) ->
+                val p = ContextJson.persona(text)
+                if (p == null) importError = tr("不是可识别的角色卡 JSON。")
+                else value = value.copy(
+                    name = p.name.ifBlank { value.name }, description = p.description.ifBlank { value.description },
+                    basic = p.basic.ifBlank { value.basic }, systemPrompt = p.systemPrompt.ifBlank { value.systemPrompt },
+                    instruction = p.instruction.ifBlank { value.instruction })
+            }.onFailure { importError = it.message ?: tr("导入失败。") }
+        }
+    }
     val tabs = listOf(tr("基础设置"), tr("提示词"), tr("记忆"))
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         PageHeader(if (initial.name.isBlank()) tr("新增人设") else tr("编辑人设"), onBack = onBack, trailing = {
@@ -236,6 +252,10 @@ private fun PersonaEditor(initial: PersonaProfile, onBack: () -> Unit, onSave: (
                         label = { Text(tr("简介")) }, minLines = 2, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value.basic, { value = value.copy(basic = it) },
                         label = { Text(tr("基础设置")) }, minLines = 6, modifier = Modifier.fillMaxWidth())
+                    OutlinedButton(onClick = { runCatching { picker.launch(arrayOf("application/json", "text/*")) }.onFailure { importError = tr("无法打开文件选择器。") } }) {
+                        Icon(Icons.Outlined.UploadFile, null, Modifier.size(17.dp)); Spacer(Modifier.width(5.dp)); Text(tr("导入角色卡 JSON"))
+                    }
+                    if (importError.isNotBlank()) Text(importError, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                     Text(tr("全局注入类型"), fontWeight = FontWeight.SemiBold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlobalInjectionType.entries.forEach { type ->

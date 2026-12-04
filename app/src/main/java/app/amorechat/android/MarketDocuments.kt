@@ -11,7 +11,7 @@ internal object MarketDocuments {
                 if (file.length() > 16L * 1024 * 1024) throw AppFailure("too_large", "文本超过 16 MiB，无法注入。")
                 val value = Wire.utf8(file.readBytes()).removePrefix("\uFEFF")
                 if (value.any { it.code < 32 && it !in "\r\n\t" }) throw AppFailure("attachment_invalid", "文件不是有效 UTF-8 文本。")
-                value
+                if (ext == "json") ContextJson.readable(value) else value
             }
             "docx" -> DocxText.extract(file.readBytes())
             "pdf" -> PdfText.extract(file.readBytes())
