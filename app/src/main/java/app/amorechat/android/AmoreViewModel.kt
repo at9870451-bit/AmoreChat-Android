@@ -77,6 +77,41 @@ class AmoreViewModel private constructor(application: Application,
         s.copy(messages=s.messages.map { if (it.id==id) change(it) else it },updatedAt=System.currentTimeMillis())
     }
     fun updateDraft(text: String) { mutable.value.current?.let { c -> updateSession(c.id) { it.copy(draft=text) } } }
+
+    fun contextLibrary(): ContextLibrary = ContextLibrary.decode(mutable.value.preferences.contextJson)
+    fun updateContextLibrary(library: ContextLibrary) {
+        preferences { it.copy(contextJson = library.encode()) }
+    }
+    suspend fun importContextText(uri: Uri): Pair<String, String> = withContext(io) {
+        val resolver = getApplication<Application>().contentResolver
+        var name = "导入文本"
+        resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (i >= 0 && !c.isNull(i)) name = c.getString(i)
+            }
+        }
+        val ext = name.substringAfterLast('.', "").lowercase()
+        val bytes = resolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024); var total = 0
+            while (true) {
+                val n = input.read(buffer); if (n < 0) break
+                total += n; if (total > 64 * 1024 * 1024) throw AppFailure("too_large", "世界书文本超过 64 MiB。")
+                out.write(buffer, 0, n)
+            }
+            out.toByteArray()
+        } ?: throw AppFailure("attachment_invalid", "无法读取所选文件。")
+        val text = when (ext) {
+            "docx" -> DocxText.extract(bytes)
+            "pdf" -> PdfText.extract(bytes)
+            "txt", "text", "md", "markdown", "json", "yaml", "yml" -> Wire.utf8(bytes).removePrefix("\uFEFF")
+            else -> throw AppFailure("attachment_invalid", "支持 docx、pdf、md、txt、json 文件。")
+        }.trim()
+        if (text.isEmpty()) throw AppFailure("attachment_invalid", "文件没有可导入的文字。")
+        name to text
+    }
+
     fun newSession() {
         if (mutable.value.generating) { notice("请先停止当前回复。") ; return }
         val session=ChatSession()
@@ -274,6 +309,10 @@ class AmoreViewModel private constructor(application: Application,
         val model=mutable.value.selectedModel ?: run { notice("请先选择可用模型。");return }
         if(mutable.value.generating)return
         val marketPrompt = mutable.value.sessions.firstOrNull { it.id == sessionId }?.marketPrompt
+        val stateNow = mutable.value
+        val library = ContextLibrary.decode(stateNow.preferences.contextJson)
+        val lastUser = history.lastOrNull { it.role == "user" }?.content.orEmpty()
+        val libraryPrompt = library.injectionText(lastUser, stateNow.sessions, sessionId, System.currentTimeMillis())
         val outgoing=ChatPolicy.outgoing(history)
         val answer=resume?.copy(status="streaming",failure="") ?: ChatMessage(role="assistant",status="streaming")
         if(resume==null)updateSession(sessionId) { it.copy(messages=history+answer) }
@@ -300,7 +339,7 @@ class AmoreViewModel private constructor(application: Application,
                 val compacted=compactHistory(sessionId,outgoing,model,credential,ticket)
                 val requestHistory=if(resume==null)compacted else compacted+ChatMessage(role="user",content="请从上一条未完成回复的末尾继续，不要重复已有内容。")
                 if(!ChatPolicy.validContext(requestHistory))throw AppFailure("context","本次有界压缩后仍超出接口消息范围；原文未裁剪，请新建对话或整理历史。")
-                val request=ChatRequest(model,requestHistory,opts.thinking&&model.thinking,opts.search&&model.search,marketPrompt)
+                val request=ChatRequest(model,requestHistory,opts.thinking&&model.thinking,opts.search&&model.search,marketPrompt,libraryPrompt)
                 var retried=false
                 while(true) {
                     try {

@@ -25,7 +25,7 @@ object ArchiveCodec {
             .put("foldReasoning", p.foldReasoning).put("thinking", p.thinking).put("search", p.search)
             .put("selectedModelId", p.selectedModelId).put("avatarPath", if (portable) "" else p.avatarPath)
             .put("language", p.language).put("voiceName", p.voiceName).put("muted", p.muted)
-            .put("backgroundRefresh", p.backgroundRefresh).put("selectedServerModel",p.selectedServerModel))
+            .put("backgroundRefresh", p.backgroundRefresh).put("selectedServerModel",p.selectedServerModel).put("contextJson", p.contextJson))
         if (portable) root.put("notice", "仅含文字与附件缺失标记，不含原图、附件原件、头像、账号缓存或凭据。")
         val bytes = root.toString().toByteArray(Charsets.UTF_8)
         if (bytes.size > MAX_BYTES) Wire.fail("archive_too_large")
@@ -48,7 +48,7 @@ object ArchiveCodec {
             Wire.bool(p, "foldReasoning", true), Wire.bool(p, "thinking", false),
             Wire.bool(p, "search", false), Wire.string(p, "selectedModelId"), Wire.string(p, "avatarPath"),
             Wire.string(p, "language", "zh-Hans"), Wire.string(p, "voiceName"), Wire.bool(p, "muted", true),
-            Wire.bool(p, "backgroundRefresh", false),Wire.string(p,"selectedServerModel",""))
+            Wire.bool(p, "backgroundRefresh", false),Wire.string(p,"selectedServerModel",""),Wire.string(p,"contextJson",""))
         Archive(sessions, models, Wire.string(root, "selectedSessionId"), preferences)
     }
 
@@ -198,7 +198,7 @@ object ArchiveCodec {
 internal object Wire {
     fun fail(kind: String): Nothing = throw AppFailure(kind, when (kind) {
         "archive_version" -> "归档版本不受支持；原文件未修改。"
-        "archive_too_large", "import_limit" -> "文件或展开后的内容超过安全上限；未导入。"
+        "archive_too_large", "import_limit" -> "文件结构过大或条目数异常；本机导入上限为 1 GiB，请拆分后重试。"
         "import_zip" -> "ZIP 已损坏、加密或含不安全条目；未导入。"
         "import_unsupported" -> "不支持此导入结构；未导入。"
         "archive_invalid" -> "归档配置无效，未覆盖原文件。"

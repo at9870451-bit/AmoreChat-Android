@@ -1,0 +1,303 @@
+package app.amorechat.android
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun WorldBookScreen(vm: AmoreViewModel, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var library by remember { mutableStateOf(vm.contextLibrary()) }
+    var editing by remember { mutableStateOf<WorldBook?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    fun save(next: ContextLibrary) { library = next; vm.updateContextLibrary(next) }
+
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        PageHeader(tr("世界书"), onBack = onBack, trailing = {
+            IconButton(onClick = { creating = true }) {
+                Icon(Icons.Outlined.Add, tr("新增世界书"), Modifier.size(22.dp))
+            }
+        })
+        if (library.worldBooks.isEmpty()) {
+            Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center) {
+                Icon(Icons.Outlined.MenuBook, null, Modifier.size(44.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                Text(tr("还没有世界书"), fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                Text(tr("添加名称、简介，并从 docx、md、txt 或 pdf 导入正文。"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                Spacer(Modifier.height(16.dp))
+                Button(onClick = { creating = true }) { Text(tr("新增世界书")) }
+            }
+        } else LazyColumn(Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                Text(tr("启用的世界书会作为独立系统上下文注入每次请求，不显示在聊天正文。"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            }
+            items(library.worldBooks, key = { it.id }) { book ->
+                Surface(shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth().clickable { editing = book }) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(book.name.ifBlank { tr("未命名世界书") }, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (book.description.isNotBlank()) Text(book.description,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(if (book.content.isBlank()) tr("暂无正文") else tr("${book.content.length} 字"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                        }
+                        Switch(checked = book.enabled, onCheckedChange = { on ->
+                            save(library.copy(worldBooks = library.worldBooks.map {
+                                if (it.id == book.id) it.copy(enabled = on) else it
+                            }))
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    val newDraft = remember(creating) { if (creating) WorldBook() else null }
+    val draft = editing ?: newDraft
+    if (draft != null) {
+        WorldBookEditor(vm, draft, onDismiss = { editing = null; creating = false }) { saved ->
+            val next = if (library.worldBooks.any { it.id == saved.id })
+                library.copy(worldBooks = library.worldBooks.map { if (it.id == saved.id) saved else it })
+            else library.copy(worldBooks = library.worldBooks + saved)
+            save(next); editing = null; creating = false
+        }
+    }
+}
+
+@Composable
+private fun WorldBookEditor(vm: AmoreViewModel, initial: WorldBook, onDismiss: () -> Unit,
+                            onSave: (WorldBook) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var value by remember(initial.id) { mutableStateOf(initial) }
+    var error by remember { mutableStateOf("") }
+    var importing by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            importing = true; error = ""
+            scope.launch {
+                runCatching { vm.importContextText(uri) }
+                    .onSuccess { (name, text) ->
+                        value = value.copy(
+                            name = value.name.ifBlank { name.substringBeforeLast('.').take(80) },
+                            content = text)
+                    }
+                    .onFailure { error = it.message ?: tr("导入失败。") }
+                importing = false
+            }
+        }
+    }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(tr("世界书")) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(value.name, { value = value.copy(name = it.take(120)) },
+                label = { Text(tr("名称")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value.description, { value = value.copy(description = it.take(1000)) },
+                label = { Text(tr("简介")) }, minLines = 2, modifier = Modifier.fillMaxWidth())
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    runCatching { picker.launch(arrayOf("*/*")) }.onFailure { error = tr("无法打开文件选择器。") }
+                }, enabled = !importing) { Icon(Icons.Outlined.UploadFile, null, Modifier.size(17.dp)); Spacer(Modifier.width(5.dp)); Text(tr("导入 docx/md/txt/pdf")) }
+                if (importing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            }
+            OutlinedTextField(value.content, { value = value.copy(content = it) },
+                label = { Text(tr("正文")) }, minLines = 8, maxLines = 16, modifier = Modifier.fillMaxWidth())
+            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("启用"), Modifier.weight(1f))
+                Switch(checked = value.enabled, onCheckedChange = { value = value.copy(enabled = it) })
+            }
+        }
+    }, confirmButton = {
+        TextButton(onClick = {
+            if (value.name.isBlank() && value.content.isBlank()) { error = tr("请填写名称或正文。"); return@TextButton }
+            onSave(value.copy(name = value.name.trim().ifBlank { "世界书" }))
+        }) { Text(tr("保存")) }
+    }, dismissButton = { TextButton(onClick = onDismiss) { Text(tr("取消")) } })
+}
+
+@Composable
+internal fun PersonaScreen(vm: AmoreViewModel, onBack: () -> Unit) {
+    var library by remember { mutableStateOf(vm.contextLibrary()) }
+    var editing by remember { mutableStateOf<PersonaProfile?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    fun save(next: ContextLibrary) { library = next; vm.updateContextLibrary(next) }
+
+    val newPersona = remember(creating) { if (creating) PersonaProfile() else null }
+    if (editing != null || newPersona != null) {
+        PersonaEditor(editing ?: newPersona!!, onBack = { editing = null; creating = false }) { saved ->
+            val exists = library.personas.any { it.id == saved.id }
+            val next = if (exists) library.copy(personas = library.personas.map { if (it.id == saved.id) saved else it })
+            else library.copy(personas = library.personas + saved, selectedPersonaId = saved.id)
+            save(next); editing = null; creating = false
+        }
+        return
+    }
+
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        PageHeader(tr("人设"), onBack = onBack, trailing = {
+            IconButton(onClick = { creating = true }) {
+                Icon(Icons.Outlined.Add, tr("新增人设"), Modifier.size(22.dp))
+            }
+        })
+        if (library.personas.isEmpty()) {
+            Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center) {
+                Icon(Icons.Outlined.Person, null, Modifier.size(44.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                Text(tr("还没有人设"), fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                Text(tr("基础设置、提示词和长期记忆会作为独立系统上下文注入。"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                Spacer(Modifier.height(16.dp))
+                Button(onClick = { creating = true }) { Text(tr("新增人设")) }
+            }
+        } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                Text(tr("同时只启用一个人设；点按编辑，勾选切换当前人设。"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            }
+            items(library.personas, key = { it.id }) { persona ->
+                Surface(shape = RoundedCornerShape(18.dp),
+                    color = if (persona.id == library.selectedPersonaId) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth().clickable { editing = persona }) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(persona.name.ifBlank { tr("未命名人设") }, fontWeight = FontWeight.SemiBold)
+                            if (persona.description.isNotBlank()) Text(persona.description,
+                                fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(tr("注入类型：${persona.globalInjectionType.label}"), fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        RadioButton(selected = persona.id == library.selectedPersonaId, onClick = {
+                            save(library.copy(selectedPersonaId = if (library.selectedPersonaId == persona.id) "" else persona.id))
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersonaEditor(initial: PersonaProfile, onBack: () -> Unit, onSave: (PersonaProfile) -> Unit) {
+    var value by remember(initial.id) { mutableStateOf(initial) }
+    var tab by rememberSaveable(initial.id) { mutableIntStateOf(0) }
+    val tabs = listOf(tr("基础设置"), tr("提示词"), tr("记忆"))
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        PageHeader(if (initial.name.isBlank()) tr("新增人设") else tr("编辑人设"), onBack = onBack, trailing = {
+            TextButton(onClick = {
+                onSave(value.copy(name = value.name.trim().ifBlank { tr("未命名人设") }))
+            }) { Text(tr("保存"), fontWeight = FontWeight.SemiBold) }
+        })
+        TabRow(selectedTabIndex = tab) {
+            tabs.forEachIndexed { i, title -> Tab(selected = tab == i, onClick = { tab = i },
+                text = { Text(title) }) }
+        }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when (tab) {
+                0 -> {
+                    OutlinedTextField(value.name, { value = value.copy(name = it.take(120)) },
+                        label = { Text(tr("人设名称")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value.description, { value = value.copy(description = it.take(1000)) },
+                        label = { Text(tr("简介")) }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value.basic, { value = value.copy(basic = it) },
+                        label = { Text(tr("基础设置")) }, minLines = 6, modifier = Modifier.fillMaxWidth())
+                    Text(tr("全局注入类型"), fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlobalInjectionType.entries.forEach { type ->
+                            FilterChip(selected = value.globalInjectionType == type,
+                                onClick = { value = value.copy(globalInjectionType = type) },
+                                label = { Text(type.label) })
+                        }
+                    }
+                    Text(tr("选择“自动”时不添加类型标签。"), fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                1 -> {
+                    OutlinedTextField(value.systemPrompt, { value = value.copy(systemPrompt = it) },
+                        label = { Text(tr("系统提示词")) }, minLines = 5, modifier = Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text(tr("独立对话系统提示")); Text(tr("与普通系统提示词分开保存"),
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Switch(checked = value.independentEnabled, onCheckedChange = { value = value.copy(independentEnabled = it) })
+                    }
+                    OutlinedTextField(value.independentPrompt, { value = value.copy(independentPrompt = it) },
+                        label = { Text(tr("独立对话系统提示词")) }, minLines = 4, modifier = Modifier.fillMaxWidth(),
+                        enabled = value.independentEnabled)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text(tr("独立对话指令注入")); Text(tr("作为额外指令发送"),
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Switch(checked = value.instructionEnabled, onCheckedChange = { value = value.copy(instructionEnabled = it) })
+                    }
+                    OutlinedTextField(value.instruction, { value = value.copy(instruction = it) },
+                        label = { Text(tr("指令")) }, minLines = 4, modifier = Modifier.fillMaxWidth(),
+                        enabled = value.instructionEnabled)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text(tr("追加当前时间")); Text(tr("每次请求注入本机当前时间"),
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Switch(checked = value.appendTime, onCheckedChange = { value = value.copy(appendTime = it) })
+                    }
+                }
+                else -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text(tr("使用长期记忆")); Text(tr("保存并启用记忆检索"),
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Switch(checked = value.memoryEnabled, onCheckedChange = { value = value.copy(memoryEnabled = it) })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text(tr("允许回忆过去对话")); Text(tr("只在开启长期记忆后生效"),
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Switch(checked = value.recallPast, onCheckedChange = { value = value.copy(recallPast = it) },
+                            enabled = value.memoryEnabled)
+                    }
+                    NumberField(tr("记忆注入条数"), value.memoryCount, 0, 50) { value = value.copy(memoryCount = it) }
+                    NumberField(tr("世界书注入条数"), value.worldBookCount, 0, 50) { value = value.copy(worldBookCount = it) }
+                    Text(tr("记忆检索只读取本机已有会话，按当前问题做有限关键词匹配，不请求服务器，也不上传统计。"),
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.height(40.dp))
+        }
+    }
+}
+
+@Composable
+private fun NumberField(label: String, value: Int, min: Int, max: Int, onChange: (Int) -> Unit) {
+    OutlinedTextField(value.toString(), { raw ->
+        raw.filter { it.isDigit() }.take(2).toIntOrNull()?.let { onChange(it.coerceIn(min, max)) }
+    }, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+}

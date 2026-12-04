@@ -71,23 +71,26 @@ fun AmoreApp(vm: AmoreViewModel) {
     var picker by remember { mutableStateOf(false) }
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
     var market by rememberSaveable { mutableStateOf(false) }
+    var contextPage by rememberSaveable { mutableStateOf("") }
     val keyboard=LocalSoftwareKeyboardController.current
     val focus=LocalFocusManager.current
     val density=LocalDensity.current
     val scope = rememberCoroutineScope()
     val width = minOf(340.dp, LocalConfiguration.current.screenWidthDp.dp * 0.783f)
-    BackHandler(enabled = market || models || (!settings && drawerOpen)) {
-        when { market -> market = false; models -> models = false; else -> drawerOpen = false }
+    BackHandler(enabled = market || models || contextPage.isNotBlank() || (!settings && drawerOpen)) {
+        when { market -> market = false; models -> models = false; contextPage.isNotBlank() -> contextPage = ""; else -> drawerOpen = false }
     }
-    LaunchedEffect(drawerOpen,settings,models,market) { if(drawerOpen||settings||models||market) { keyboard?.hide();focus.clearFocus() } }
+    LaunchedEffect(drawerOpen,settings,models,market,contextPage) { if(drawerOpen||settings||models||market||contextPage.isNotBlank()) { keyboard?.hide();focus.clearFocus() } }
     AmoreTheme(state.preferences) {
       AppLanguage(state.preferences.language) {
        val speech=rememberSpeechController(state.preferences,state.currentSessionId)
-       LaunchedEffect(drawerOpen,settings,models,market) { if(drawerOpen||settings||models||market)speech.stop() }
+       LaunchedEffect(drawerOpen,settings,models,market,contextPage) { if(drawerOpen||settings||models||market||contextPage.isNotBlank())speech.stop() }
        CompositionLocalProvider(LocalSpeechController provides speech) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 when {
+                    contextPage == "persona" -> PersonaScreen(vm) { contextPage = "" }
+                    contextPage == "worldbook" -> WorldBookScreen(vm) { contextPage = "" }
                     market -> MarketScreen(vm, state) { market = false }
                     models -> ModelsUi(vm, state) { models = false }
                     settings -> SettingsUi(vm, state, onClose = { settings = false })
@@ -116,7 +119,8 @@ fun AmoreApp(vm: AmoreViewModel) {
                                 }) {
                             Column(Modifier.fillMaxSize()) {
                                 ChatHeader(state,onHistory={drawerOpen=true},onModel={picker=true},onNew=vm::newSession,
-                                    onMarket={market=true}, onMute={vm.preferences { it.copy(muted=!it.muted) }})
+                                    onMarket={market=true}, onPersona={contextPage="persona"}, onWorldBook={contextPage="worldbook"},
+                                    onMute={vm.preferences { it.copy(muted=!it.muted) }})
                                 state.currentMarketTitle?.let { title ->
                                     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -170,7 +174,7 @@ fun AmoreApp(vm: AmoreViewModel) {
 }
 
 @Composable
-private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Unit, onNew: () -> Unit, onMarket: () -> Unit, onMute:()->Unit) {
+private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Unit, onNew: () -> Unit, onMarket: () -> Unit, onPersona: () -> Unit, onWorldBook: () -> Unit, onMute:()->Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer,
@@ -201,6 +205,8 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
                 }
                 DropdownMenu(newMenu, { newMenu = false }) {
                     DropdownMenuItem(text = { Text(tr("新建对话")) }, onClick = { newMenu = false; onNew() })
+                    DropdownMenuItem(text = { Text(tr("人设")) }, onClick = { newMenu = false; onPersona() })
+                    DropdownMenuItem(text = { Text(tr("世界书")) }, onClick = { newMenu = false; onWorldBook() })
                     DropdownMenuItem(text = { Text(tr("人设与世界书市场")) }, onClick = { newMenu = false; onMarket() })
                 }
             }

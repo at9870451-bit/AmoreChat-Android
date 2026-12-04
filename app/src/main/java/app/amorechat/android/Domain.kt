@@ -5,7 +5,7 @@ import java.util.UUID
 
 const val BACKEND_HOST = "www.daykai.asia"
 const val BACKEND_ORIGIN = "http://$BACKEND_HOST"
-const val APP_VERSION = "0.1.16"
+const val APP_VERSION = "0.1.17"
 fun newId(): String = UUID.randomUUID().toString()
 
 data class Attachment(
@@ -63,6 +63,7 @@ data class Preferences(
     val avatarPath: String = "", val language: String = "zh-Hans",
     val voiceName: String = "", val muted: Boolean = true, val backgroundRefresh: Boolean = false,
     val selectedServerModel: String = "",
+    val contextJson: String = "",
 )
 data class Archive(
     val sessions: List<ChatSession> = emptyList(), val models: List<ModelProfile> = emptyList(),
@@ -93,7 +94,7 @@ sealed interface ChatEvent {
     data class Sources(val value: List<WebSource>) : ChatEvent
     data class Completed(val finish: String, val balance: Long? = null) : ChatEvent
 }
-data class ChatRequest(val model: ModelProfile, val messages: List<ChatMessage>, val thinking: Boolean, val search: Boolean, val marketPrompt: String? = null)
+data class ChatRequest(val model: ModelProfile, val messages: List<ChatMessage>, val thinking: Boolean, val search: Boolean, val marketPrompt: String? = null, val libraryPrompt: String? = null)
 class AppFailure(val kind: String, override val message: String) : Exception(message)
 
 // No response bodies, passwords, tokens or chat contents belong in exception messages/logs.

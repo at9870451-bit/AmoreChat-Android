@@ -21,8 +21,8 @@ internal class SafeImportZip private constructor(private val b: ByteBuffer) {
 
     companion object {
         const val MAX_BYTES = 1024 * 1024 * 1024
-        const val MAX_ENTRY = 256 * 1024 * 1024
-        const val MAX_EXPANDED = 2_000_000_000L
+        const val MAX_ENTRY = 1_024 * 1024 * 1024
+        const val MAX_EXPANDED = 4_000_000_000L
         const val MAX_ENTRIES = 65_535
 
         fun map(file: File): SafeImportZip {

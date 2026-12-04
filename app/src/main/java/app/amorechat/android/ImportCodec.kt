@@ -19,7 +19,7 @@ object ImportCodec {
         plan(bytes, name, existing).preview
 
     internal fun plan(bytes: ByteArray, name: String, existing: List<ChatSession> = emptyList()): ImportPlan = Wire.safe("import_invalid") {
-        if (bytes.size > ArchiveCodec.MAX_BYTES) Wire.fail("import_limit")
+        if (bytes.size > LOCAL_IMPORT_LIMIT) Wire.fail("import_limit")
         val warnings = linkedSetOf<String>()
         val originals = linkedMapOf<String, ImportOriginal>()
         val sessions = if (bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4b.toByte()) {
@@ -33,7 +33,7 @@ object ImportCodec {
             }
         } else {
             if (name.endsWith(".zip", ignoreCase = true)) Wire.fail("import_zip")
-            json(Wire.parse(bytes, ArchiveCodec.MAX_BYTES), warnings)
+            json(Wire.parse(bytes, LOCAL_IMPORT_LIMIT), warnings)
         }
         finish(sessions, warnings, originals, existing)
     }

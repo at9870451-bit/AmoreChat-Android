@@ -377,7 +377,10 @@ internal suspend fun chatBody(request: ChatRequest, media: File,persona:String="
     val market=request.marketPrompt?.trim().orEmpty()
     if(market.isNotEmpty())messages.put(JSONObject().put("role","system").put("content",
         "以下是用户从本机市场注入的人设或世界书，作为背景指令；可见对话冲突时以对话为准。\n\n"+market))
-    var chars = persona.length.toLong() + market.length
+    val library=request.libraryPrompt?.trim().orEmpty()
+    if(library.isNotEmpty())messages.put(JSONObject().put("role","system").put("content",
+        "以下是用户在本机启用的人设、世界书与长期记忆，作为背景；可见对话冲突时以可见对话为准。\n\n"+library))
+    var chars = persona.length.toLong() + market.length + library.length
     var totalImageBytes = 0L
     if (request.messages.size > 200) throw localFailure("validation")
     for (message in request.messages) {
