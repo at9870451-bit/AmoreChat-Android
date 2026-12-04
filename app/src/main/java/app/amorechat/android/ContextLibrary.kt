@@ -116,6 +116,7 @@ data class ContextLibrary(
         if (cleaned.isEmpty()) return emptyList()
         val out = LinkedHashSet<String>()
         cleaned.split(' ').filter { it.length >= 2 }.take(30).forEach { out.add(it.take(24)) }
+        if (out.isEmpty() && cleaned.length == 1) out.add(cleaned)
         if (out.isEmpty()) for (i in 0 until cleaned.length - 1) out.add(cleaned.substring(i, i + 2))
         return out.take(30)
     }
