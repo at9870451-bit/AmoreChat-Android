@@ -441,6 +441,17 @@ class AmoreViewModel private constructor(application: Application,
         val branch=ChatPolicy.branch(s,messageId) ?: return
         mutable.update { it.copy(sessions=listOf(branch)+it.sessions,currentSessionId=branch.id) };persist();generate(branch.id,branch.messages)
     }
+    fun editUserMessage(messageId:String,text:String) {
+        if(mutable.value.generating){notice("请先停止当前回复。");return}
+        val clean=text.trim()
+        if(clean.isEmpty()){notice("消息内容不能为空。");return}
+        val s=mutable.value.current?:return
+        val index=s.messages.indexOfFirst { it.id==messageId&&it.role=="user" }
+        if(index<0){notice("只能编辑自己发送的消息。");return}
+        if(clean.length>300_000){notice("消息超过 300,000 字符。");return}
+        updateSession(s.id) { it.copy(messages=it.messages.take(index)+it.messages[index].copy(content=clean),updatedAt=System.currentTimeMillis()) }
+        persist();notice("消息已修改，后续回复已移除；可重新发送。")
+    }
     fun deleteFrom(messageId:String) {
         if(mutable.value.generating)return
         val s=mutable.value.current ?: return

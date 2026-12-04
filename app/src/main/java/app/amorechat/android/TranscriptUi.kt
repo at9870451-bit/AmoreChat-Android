@@ -190,15 +190,33 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
             RowKind.Content -> {
                 val content = message.content.substring(row.start, row.end)
                 if (user) {
+                    val context = LocalContext.current
                     var select by remember { mutableStateOf(false) }
+                    var menu by remember { mutableStateOf(false) }
+                    var edit by remember { mutableStateOf(false) }
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.widthIn(max = 300.dp).combinedClickable(onClick = {}, onLongClick = { select = true })) {
-                            SelectionContainer { Text(content, style = MaterialTheme.typography.bodyLarge, fontSize = 16.5.sp,
-                                modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) }
+                        Box {
+                            Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.widthIn(max = 300.dp).combinedClickable(onClick = {}, onLongClick = { menu = true })) {
+                                SelectionContainer { Text(content, style = MaterialTheme.typography.bodyLarge, fontSize = 16.5.sp,
+                                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) }
+                            }
+                            DropdownMenu(menu, { menu = false }) {
+                                DropdownMenuItem(text={Text(tr("复制全文"))}, enabled=message.content.isNotEmpty(),
+                                    onClick={menu=false;copyText(context,message.content)})
+                                DropdownMenuItem(text={Text(tr("选择文本"))}, enabled=message.content.isNotEmpty(),
+                                    onClick={menu=false;select=true})
+                                DropdownMenuItem(text={Text(tr("编辑内容"))}, enabled=!state.generating,
+                                    onClick={menu=false;edit=true})
+                                DropdownMenuItem(text={Text(tr("重新执行"))}, enabled=!state.generating,
+                                    onClick={menu=false;vm.reexecute(message.id)})
+                                DropdownMenuItem(text={Text(tr("删除此条及后续"),color=MaterialTheme.colorScheme.error)},
+                                    enabled=!state.generating,onClick={menu=false;vm.deleteFrom(message.id)})
+                            }
                         }
                     }
                     if (select) FullTextSelection(message.content) { select = false }
+                    if (edit) EditMessageDialog(message.content, onDismiss={edit=false}) { text -> edit=false;vm.editUserMessage(message.id,text) }
                 } else Box(Modifier.widthIn(max = 590.dp)) { MarkdownUi(content) }
             }
             RowKind.Actions -> if (!user) MessageActions(vm, state, message, active)
@@ -292,6 +310,15 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
         onDismiss = { branch = false }) { branch = false; vm.reexecute(message.id) }
     if (delete) ConfirmAction(tr("删除消息？"), tr("此消息及其后的本机消息会被删除，无法撤销。"), tr("删除"),
         onDismiss = { delete = false }, destructive = true) { delete = false; speech?.stop(); vm.deleteFrom(message.id) }
+}
+
+@Composable
+private fun EditMessageDialog(initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var text by remember(initial) { mutableStateOf(initial) }
+    AlertDialog(onDismissRequest=onDismiss, title={Text(tr("编辑内容"))},
+        text={OutlinedTextField(text,{text=it},Modifier.fillMaxWidth().heightIn(min=160.dp),label={Text(tr("消息内容"))})},
+        confirmButton={TextButton(onClick={onSave(text)},enabled=text.isNotBlank()){Text(tr("保存"))}},
+        dismissButton={TextButton(onClick=onDismiss){Text(tr("取消"))}})
 }
 
 /** 32dp visual/tap unit and 20dp glyph matching the iOS compact message toolbar. */
