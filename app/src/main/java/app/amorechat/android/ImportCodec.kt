@@ -15,6 +15,7 @@ import java.util.zip.Inflater
 
 /** Pure, bounded importer. No extraction, attachment reads, account reads, HTTP or persistence. */
 object ImportCodec {
+    private const val LOCAL_IMPORT_LIMIT = 1_024 * 1024 * 1024
     fun prepare(bytes: ByteArray, name: String, existing: List<ChatSession> = emptyList()): ImportPreview =
         plan(bytes, name, existing).preview
 
