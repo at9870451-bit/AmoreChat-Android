@@ -197,6 +197,42 @@ class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
         val o = request("/api/v1/feedback", token, JSONObject().put("content", content).put("contact", contact).put("requestId", requestId).put("appVersion", APP_VERSION))
         return positiveId(o.opt("id")).toString()
     }
+    override suspend fun membershipPlans(): List<MembershipPlan> = networkBoundary {
+        val b = serverRequest("/api/v1/public/membership/plans")
+        val root = useCall(server.newCall(b)) { response ->
+            val body = response.body ?: throw localFailure("protocol")
+            JSONTokener(strictUtf8(bounded(body.byteStream(), 2 * 1024 * 1024))).nextValue() as? JSONArray ?: throw localFailure("protocol")
+        }
+        (0 until minOf(root.length(), 200)).map { membershipPlan(root.getJSONObject(it)) }
+    }
+
+    override suspend fun membershipProviders(): List<MembershipProvider> = networkBoundary {
+        val b = serverRequest("/api/v1/public/membership/providers")
+        val root = useCall(server.newCall(b)) { response ->
+            val body = response.body ?: throw localFailure("protocol")
+            JSONTokener(strictUtf8(bounded(body.byteStream(), 512 * 1024))).nextValue() as? JSONArray ?: throw localFailure("protocol")
+        }
+        (0 until minOf(root.length(), 20)).map { val o = root.getJSONObject(it)
+            MembershipProvider(positiveId(o.opt("id")), requiredString(o, "code", 16), requiredString(o, "name", 60),
+                o.optString("channel", "alipay"), o.optBoolean("enabled", true)) }
+    }
+
+    override suspend fun createMembershipOrder(token: String, planId: Long, provider: String): MembershipOrder = networkBoundary {
+        if (planId < 1 || provider.length !in 3..16) throw localFailure("validation")
+        val json = JSONObject().put("planId", planId).put("provider", provider)
+        val order = useCall(server.newCall(serverRequest("/api/v1/membership/orders", token, json))) { response ->
+            membershipOrder(responseJson(response, true))
+        }
+        order
+    }
+
+    override suspend fun membershipOrder(token: String, orderNo: String): MembershipOrder = networkBoundary {
+        if (!orderNo.matches(Regex("[A-Za-z0-9]{8,40}"))) throw localFailure("validation")
+        useCall(server.newCall(serverRequest("/api/v1/membership/orders/$orderNo", token))) { response ->
+            membershipOrder(responseJson(response, true))
+        }
+    }
+
     override suspend fun marketItems(kind: String, query: String): List<MarketItem> = networkBoundary {
         val url = (BACKEND_ORIGIN + "/api/v1/public/market/items").toHttpUrl().newBuilder()
             .addQueryParameter("kind", kind.take(16)).apply {
@@ -283,6 +319,16 @@ class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
     }
 }
 
+private fun membershipPlan(o: JSONObject) = MembershipPlan(positiveId(o.opt("id")), requiredString(o, "name", 80),
+    o.optString("description").take(300), requiredLong(o, "priceCents"), requiredString(o, "mode", 16),
+    o.optInt("durationDays"), o.optLong("quotaTokens"), o.optBoolean("enabled", true), o.optInt("sortOrder", 100))
+
+private fun membershipOrder(o: JSONObject) = MembershipOrder(
+    requiredString(o, "orderNo", 40), requiredString(o, "planName", 80), requiredLong(o, "amountCents"),
+    requiredString(o, "mode", 16), o.optInt("durationDays"), o.optLong("quotaTokens"),
+    requiredString(o, "provider", 16), requiredString(o, "status", 16), (o.opt("payUrl") as? String)?.takeIf { it.isNotBlank() },
+    o.optString("createdAt"), o.optString("paidAt").takeIf { it.isNotBlank() }, o.optString("expiresAt"))
+
 private fun marketItem(o: JSONObject): MarketItem {
     val path = (o.opt("downloadUrl") as? String).orEmpty()
     if (!path.matches(Regex("/api/v1/public/market/items/[0-9]+/download"))) throw localFailure("protocol")
@@ -300,7 +346,8 @@ private fun positiveId(value: Any?): Long {
 private fun requiredLong(o: JSONObject, key: String): Long = (o.opt(key) as? Number)?.toString()?.toLongOrNull() ?: throw localFailure("protocol")
 private fun requiredString(o: JSONObject, key: String, max: Int): String = (o.opt(key) as? String)?.takeIf { it.length <= max } ?: throw localFailure("protocol")
 private fun account(o: JSONObject): Account = Account(positiveId(o.opt("id")), requiredString(o, "username", 100), requiredLong(o, "tokenBalance"),
-    requiredString(o, "inviteCode", 100), o.optInt("inviteCount", 0), o.optBoolean("enabled", true))
+    requiredString(o, "inviteCode", 100), o.optInt("inviteCount", 0), o.optBoolean("enabled", true),
+    o.optString("membershipExpiresAt").takeIf { it.isNotBlank() }, o.optString("membershipPlan").takeIf { it.isNotBlank() })
 private fun auth(o: JSONObject): AuthSession {
     val token = requiredString(o, "token", 16_384).takeIf { it.isNotBlank() } ?: throw localFailure("protocol")
     val refresh = (o.opt("refreshToken") as? String)?.takeIf { it.isNotBlank() && it.length <= 16_384 }

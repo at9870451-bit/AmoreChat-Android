@@ -5,7 +5,7 @@ import java.util.UUID
 
 const val BACKEND_HOST = "www.daykai.asia"
 const val BACKEND_ORIGIN = "http://$BACKEND_HOST"
-const val APP_VERSION = "0.1.19"
+const val APP_VERSION = "0.1.20"
 fun newId(): String = UUID.randomUUID().toString()
 
 data class Attachment(
@@ -37,11 +37,22 @@ data class ModelProfile(
 data class Account(
     val id: Long, val username: String, val balance: Long, val inviteCode: String,
     val inviteCount: Int, val enabled: Boolean = true,
+    val membershipExpiresAt: String? = null, val membershipPlan: String? = null,
 )
 data class AuthSession(
     val token: String, val refreshToken: String?, val expiresAt: Long, val account: Account,
     val renewalRequired: Boolean = false, val refreshPending: Boolean = false,
 )
+data class MembershipPlan(
+    val id: Long, val name: String, val description: String, val priceCents: Long,
+    val mode: String, val durationDays: Int, val quotaTokens: Long, val enabled: Boolean, val sortOrder: Int,
+) { val isTime get() = mode == "TIME" }
+data class MembershipProvider(val id: Long, val code: String, val name: String, val channel: String, val enabled: Boolean)
+data class MembershipOrder(
+    val orderNo: String, val planName: String, val amountCents: Long, val mode: String,
+    val durationDays: Int, val quotaTokens: Long, val provider: String, val status: String,
+    val payUrl: String?, val createdAt: String, val paidAt: String?, val expiresAt: String,
+) { val isPaid get() = status == "PAID" }
 data class LedgerEntry(val id: Long, val delta: Long, val balanceAfter: Long, val reason: String, val createdAt: String)
 data class LedgerPage(val balance: Long, val items: List<LedgerEntry>)
 data class PublicConfig(val signupBonus: Long = 0, val inviteBonus: Long = 0,
@@ -115,6 +126,12 @@ interface AmoreApi {
     suspend fun marketUpload(token: String, file: File, name: String, kind: MarketKind, title: String, description: String): MarketItem =
         throw AppFailure("protocol", "市场未实现")
     suspend fun marketDelete(token: String, id: Long) = Unit
+    suspend fun membershipPlans(): List<MembershipPlan> = emptyList()
+    suspend fun membershipProviders(): List<MembershipProvider> = emptyList()
+    suspend fun createMembershipOrder(token: String, planId: Long, provider: String): MembershipOrder =
+        throw AppFailure("protocol", "会员未实现")
+    suspend fun membershipOrder(token: String, orderNo: String): MembershipOrder =
+        throw AppFailure("protocol", "会员未实现")
     suspend fun discover(baseUrl:String,apiKey:String,appendV1:Boolean):List<String> = discover(baseUrl,apiKey)
     suspend fun discover(baseUrl: String, apiKey: String): List<String>
 }

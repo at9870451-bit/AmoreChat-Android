@@ -25,6 +25,7 @@ internal fun AccountUi(vm: AmoreViewModel, state: AppState) {
     var invite by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
     var logout by remember { mutableStateOf(false) }
+    var membership by remember { mutableStateOf(false) }
     val context = LocalContext.current
     LaunchedEffect(state.account?.id) { password = ""; invite = "" }
     val account = state.account
@@ -77,6 +78,12 @@ internal fun AccountUi(vm: AmoreViewModel, state: AppState) {
                         }
                     }
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MutedNote(tr("会员"))
+                        Text(account.membershipPlan?.takeIf { it.isNotBlank() } ?: tr("未开通按时间会员"),
+                            style = MaterialTheme.typography.titleMedium)
+                        if (!account.membershipExpiresAt.isNullOrBlank()) MutedNote("到期：" + account.membershipExpiresAt.replace("T", " ").take(16) + "（北京时间）")
+                        OutlinedButton(onClick = { membership = true }, enabled = !state.accountBusy,
+                            modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Outlined.Star, null); Spacer(Modifier.width(6.dp)); Text(tr("会员与充值")) }
                         MutedNote(tr("Token 余额"))
                         Text(tokenText(account.balance), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
                         MutedNote(tr("此处为服务端 Token 额度，本机 API 消耗由对应服务商计费。"))
@@ -115,6 +122,7 @@ internal fun AccountUi(vm: AmoreViewModel, state: AppState) {
             }
         }
     }
+    if (membership && account != null) MembershipDialog(vm, account) { membership = false }
     if (logout) ConfirmAction(tr("退出登录？"), tr("本机会清除账号登录凭据；本机聊天、附件和自备 API 配置保留。"), tr("退出登录"),
         onDismiss = { logout = false }, destructive = true) { vm.logout(); logout = false }
 }

@@ -78,6 +78,12 @@ class AmoreViewModel private constructor(application: Application,
     }
     fun updateDraft(text: String) { mutable.value.current?.let { c -> updateSession(c.id) { it.copy(draft=text) } } }
 
+    suspend fun membershipPlans(): List<MembershipPlan> = withContext(io) { api.membershipPlans() }
+    suspend fun membershipProviders(): List<MembershipProvider> = withContext(io) { api.membershipProviders() }
+    suspend fun createMembershipOrder(planId: Long, provider: String): MembershipOrder =
+        read { api.createMembershipOrder(it, planId, provider) }
+    suspend fun membershipOrder(orderNo: String): MembershipOrder =
+        read { api.membershipOrder(it, orderNo) }
     fun contextLibrary(): ContextLibrary = ContextLibrary.decode(mutable.value.preferences.contextJson)
     fun updateContextLibrary(library: ContextLibrary) {
         preferences { it.copy(contextJson = library.encode()) }
