@@ -87,18 +87,92 @@ class AmoreViewModelTest {
         assertEquals("partial",vm.state.value.current!!.messages.last().content)
         assertTrue(vm.state.value.account!!.enabled);assertTrue(secrets.auth!!.account.enabled)
     }
-    @Test fun trustedAuthFailureBeforeOutputRetriesOnceButPartialFailureDoesNot()=runTest {
-        val repo=Repo(Archive(sessions=listOf(ChatSession(id="s")),selectedSessionId="s"))
-        val api=Api(account);val secrets=Secrets(AuthSession("synthetic","refresh",Long.MAX_VALUE,account))
-        val engine=Engine().apply { action={call,emit->if(call==1)throw AppFailure("unauthorized","synthetic auth");emit(ChatEvent.Text("ok"));emit(ChatEvent.Completed("stop"))} }
-        val vm=vm(repo,secrets,api,engine);advanceUntilIdle()
-        vm.updateDraft("question");vm.send();advanceUntilIdle()
-        assertEquals(2,engine.calls);assertEquals(1,api.rotations)
-        assertEquals("done",vm.state.value.current!!.messages.last().status)
-        engine.action={_,emit->emit(ChatEvent.Text("already received"));throw AppFailure("unauthorized","synthetic auth")}
-        vm.updateDraft("next");vm.send();advanceUntilIdle()
-        assertEquals(3,engine.calls);assertEquals(1,api.rotations)
-        assertEquals("already received",vm.state.value.current!!.messages.last().content)
-        assertEquals("failed",vm.state.value.current!!.messages.last().status)
+
+    @Test fun serverChatNeverResendsOnAuthorizationFailure() = runTest {
+        val repo = Repo(Archive(sessions = listOf(ChatSession(id = "s")), selectedSessionId = "s"))
+        val api = Api(account)
+        val secrets = Secrets(AuthSession("synthetic", "refresh", Long.MAX_VALUE, account))
+        val engine = Engine().apply { action = { _, _ -> throw AppFailure("unauthorized", "synthetic auth") } }
+        val vm = vm(repo, secrets, api, engine)
+        advanceUntilIdle()
+        vm.updateDraft("question"); vm.send(); advanceUntilIdle()
+        assertEquals(1, engine.calls)
+        assertEquals("failed", vm.state.value.current!!.messages.last().status)
+        engine.action = { _, emit -> emit(ChatEvent.Text("partial")); throw AppFailure("unauthorized", "synthetic auth") }
+        vm.updateDraft("next"); vm.send(); advanceUntilIdle()
+        assertEquals(2, engine.calls)
+        assertEquals("partial", vm.state.value.current!!.messages.last().content)
+        assertEquals("failed", vm.state.value.current!!.messages.last().status)
+    }
+
+    private fun chatRepo(session: ChatSession) = Repo(Archive(sessions = listOf(session), models = listOf(local),
+        selectedSessionId = session.id, preferences = Preferences(selectedModelId = local.id)))
+
+    @Test fun editSavePreservesFullOriginalAndCanGenerateWithoutDuplicatingUserTurn() = runTest {
+        val file = Attachment(name = "note.txt", mime = "text/plain", text = "file")
+        val question = ChatMessage(role = "user", content = "original", attachments = listOf(file))
+        val reply = ChatMessage(role = "assistant", content = "old reply")
+        val later = ChatMessage(role = "user", content = "later")
+        val session = ChatSession(messages = listOf(question, reply, later), draft = "different draft", draftAttachments = listOf(file), marketPrompt = "background")
+        val repo = chatRepo(session)
+        val engine = Engine()
+        val vm = vm(repo, engine = engine)
+        advanceUntilIdle()
+        assertTrue(vm.editUserMessage(question.id, "edited"))
+        advanceUntilIdle()
+        assertEquals(0, engine.calls)
+        val snapshot = repo.value.sessions.single { it.isEditSnapshot }
+        assertEquals(session.messages, snapshot.messages)
+        assertEquals(session.draftAttachments, snapshot.draftAttachments)
+        assertEquals(session.marketPrompt, snapshot.marketPrompt)
+        vm.selectSession(snapshot.id)
+        assertEquals(session.messages, vm.state.value.current!!.messages)
+        vm.selectSession(session.id)
+        assertEquals(listOf(question.copy(content = "edited")), vm.state.value.current!!.messages)
+        vm.generateForUser(question.id)
+        advanceUntilIdle()
+        assertEquals(listOf("edited"), engine.requests.single().messages.map { it.content })
+        assertEquals(listOf("user", "assistant"), vm.state.value.current!!.messages.map { it.role })
+        assertEquals("different draft", vm.state.value.current!!.draft)
+    }
+
+    @Test fun editAndRegeneratePreservesOriginalEvenIfRequestFails() = runTest {
+        val question = ChatMessage(role = "user", content = "before")
+        val session = ChatSession(messages = listOf(question, ChatMessage(role = "assistant", content = "answer")))
+        val repo = chatRepo(session)
+        val engine = Engine().apply { action = { _, _ -> throw AppFailure("timeout", "synthetic timeout") } }
+        val vm = vm(repo, engine = engine)
+        advanceUntilIdle()
+        assertTrue(vm.editUserMessage(question.id, "after", regenerate = true))
+        advanceUntilIdle()
+        assertEquals(1, engine.calls)
+        assertEquals(listOf("after"), engine.requests.single().messages.map { it.content })
+        assertEquals("failed", vm.state.value.current!!.messages.last().status)
+        assertEquals(session.messages, repo.value.sessions.single { it.isEditSnapshot }.messages)
+    }
+
+    @Test fun regenerationKeepsVersionsAndOnlySelectedReplyEntersLaterContext() = runTest {
+        val question = ChatMessage(role = "user", content = "question")
+        val original = ChatMessage(role = "assistant", content = "old", reasoning = "thought", vote = 1)
+        val repo = chatRepo(ChatSession(messages = listOf(question, original)))
+        val engine = Engine().apply { action = { n, emit -> emit(ChatEvent.Text("reply $n")); emit(ChatEvent.Completed("stop")) } }
+        val vm = vm(repo, engine = engine)
+        advanceUntilIdle()
+        vm.regenerate(original.id); advanceUntilIdle()
+        assertEquals("reply 1", vm.state.value.current!!.messages.last().content)
+        vm.switchReplyVersion(original.id, -1); advanceUntilIdle()
+        assertEquals(original.replyVersion(), repo.value.sessions.single().messages.last().replyVersion())
+        vm.regenerate(original.id); advanceUntilIdle()
+        assertEquals(3, vm.state.value.current!!.messages.last().replyVersionCount)
+        vm.switchReplyVersion(original.id, -1)
+        assertEquals("reply 1", vm.state.value.current!!.messages.last().content)
+        vm.switchReplyVersion(original.id, 1)
+        vm.updateDraft("follow up"); vm.send(); advanceUntilIdle()
+        assertEquals(listOf("question", "reply 2", "follow up"), engine.requests.last().messages.map { it.content })
+        assertTrue(engine.requests.last().messages.all { it.otherReplyVersions.isEmpty() })
+        val before = vm.state.value.current!!.messages
+        vm.switchReplyVersion(original.id, -1); vm.regenerate(original.id); advanceUntilIdle()
+        assertEquals(before, vm.state.value.current!!.messages)
+        assertEquals(3, engine.calls)
     }
 }

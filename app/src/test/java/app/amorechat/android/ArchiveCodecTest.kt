@@ -121,4 +121,38 @@ class ArchiveCodecTest {
             assertNull(e.cause)
         }
     }
+
+    @Test fun replyVersionsSnapshotAndSelectedIndexSurviveLocalSaveAndExport() {
+        val old = ChatMessage(role = "assistant", content = "old", reasoning = "reason", status = "failed", failure = "interrupted",
+            attachments = listOf(Attachment(name = "file.txt", mime = "text/plain", localPath = "/private/note", text = "text")),
+            sources = listOf(WebSource("doc", "https://example.invalid")), vote = -1, reasoningMillis = 412)
+        val latest = ChatPolicy.nextReply(old).copy(status = "done", content = "new")
+        val selected = ChatPolicy.selectReply(latest, 0)!!
+        val session = ChatSession(messages = listOf(ChatMessage(role = "user", content = "q"), selected), isEditSnapshot = true)
+        val archive = Archive(listOf(session))
+        val restored = ArchiveCodec.decode(ArchiveCodec.encode(archive))
+        assertEquals(archive, restored)
+        assertEquals(latest, ChatPolicy.selectReply(restored.sessions.single().messages.last(), 1))
+        val portable = ArchiveCodec.encode(archive, portable = true)
+        assertFalse(portable.toString(Charsets.UTF_8).contains("/private/note"))
+        assertEquals(2, ArchiveCodec.decode(portable).sessions.single().messages.last().replyVersionCount)
+        val interrupted = ArchiveCodec.decode(ArchiveCodec.encode(Archive(listOf(session.copy(messages = listOf(ChatPolicy.nextReply(latest)))))))
+        val reply = interrupted.sessions.single().messages.single()
+        assertEquals("failed", reply.status)
+        assertEquals(ArchiveCodec.INTERRUPTED, reply.failure)
+        assertEquals("old", ChatPolicy.selectReply(reply, 0)!!.content)
+    }
+
+    @Test fun oldCachedServerProfilesMigrateBeforeStrictEndpointValidation() {
+        val profile = ModelProfile("server:42", "Server", SERVER_MODEL_BASE, "42", server = true, stableModel = "stable")
+        val archive = Archive(models = listOf(profile), preferences = Preferences(selectedModelId = profile.id, selectedServerModel = "stable"))
+        val json = ArchiveCodec.encode(archive).toString(Charsets.UTF_8)
+        for (legacy in listOf("http://www.daykai.asia/api/v1/ai", "https://www.daykai.asia/api/v1/ai/")) {
+            val edited = json.replace(SERVER_MODEL_BASE, legacy)
+            assertEquals(archive, ArchiveCodec.decode(edited.toByteArray()))
+            assertEquals(archive, ArchiveCodec.decode(ArchiveCodec.encode(archive.copy(models = listOf(profile.copy(baseUrl = legacy))))))
+        }
+        failure(json.replace(SERVER_MODEL_BASE, "http://www.daykai.asia.evil.invalid/api/v1/ai"))
+        failure(json.replace(SERVER_MODEL_BASE, "http://www.daykai.asia/api/v1/ai").replace("\"server\":true", "\"server\":false"))
+    }
 }

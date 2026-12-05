@@ -271,7 +271,7 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
 
     private fun referenced(archive: Archive): Set<String> = buildSet {
         archive.sessions.forEach { s ->
-            (s.draftAttachments+s.messages.flatMap { it.attachments }).forEach { a ->
+            (s.draftAttachments+s.messages.flatMap { m -> m.attachments + m.otherReplyVersions.flatMap { it.attachments } }).forEach { a ->
                 if (a.localPath.isNotEmpty()) add(File(a.localPath).canonicalPath)
             }
         }
@@ -317,14 +317,19 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
             return if (ownedMediaName.matches(f.name) &&
                 f.canonicalFile.parentFile == directory && f.isFile) f.canonicalPath else ""
         }
+        fun sanitizeAttachment(a: Attachment): Attachment {
+            val own = path(a.localPath)
+            return a.copy(localPath = own, missing = a.missing ||
+                (own.isEmpty() && (a.localPath.isNotEmpty() || (!a.localOnly && a.text.isEmpty()))))
+        }
         return archive.copy(sessions = archive.sessions.map { s ->
             s.copy(draftAttachments=s.draftAttachments.map { a ->
                 val own=path(a.localPath)
                 a.copy(localPath=own,missing=a.missing||(own.isEmpty()&&a.localPath.isNotEmpty()))
-            }, messages = s.messages.map { m -> m.copy(attachments = m.attachments.map { a ->
-                val own = path(a.localPath)
-                a.copy(localPath = own, missing = a.missing || (own.isEmpty() && (a.localPath.isNotEmpty() || (!a.localOnly && a.text.isEmpty()))))
-            }) })
+            }, messages = s.messages.map { m ->
+                m.copy(attachments = m.attachments.map(::sanitizeAttachment),
+                    otherReplyVersions = m.otherReplyVersions.map { v -> v.copy(attachments = v.attachments.map(::sanitizeAttachment)) })
+            })
         }, preferences = archive.preferences.copy(avatarPath = path(archive.preferences.avatarPath)))
     }
 

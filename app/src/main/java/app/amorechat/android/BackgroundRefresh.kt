@@ -14,9 +14,7 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.URI
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.coroutineContext
 
 /** Pure policy: no user/account/credential/chat state is accepted by this API. */
 internal object BackgroundRefreshPolicy {
@@ -24,11 +22,11 @@ internal object BackgroundRefreshPolicy {
     const val MAX_RESPONSE_BYTES = 64 * 1024
     const val PATH = "/api/v1/public/config"
     fun usable(origin: String, fetchedAt: Long, now: Long): Boolean =
-        origin == BACKEND_ORIGIN && runCatching { URI(origin).scheme in setOf("http", "https") }.getOrDefault(false) &&
+        BackendOrigin.entries.any { it.url == origin } &&
             fetchedAt > 0 && now > 0 && fetchedAt <= now + 300_000 && fetchedAt >= now - MAX_AGE_MS
 }
 
-/** Opt-in, best effort, at most one anonymous GET every OS-selected period (minimum 15 min). */
+/** Opt-in, best effort, one anonymous config GET after origin selection per period (minimum 15 min). */
 object BackgroundRefresh {
     private const val UNIQUE = "amore.anonymous-public-config.v1"
     private const val PREFS = "anonymous-background-config"
@@ -75,9 +73,9 @@ object BackgroundRefresh {
             adLink=safeSourceUrl(root.optString("adLink")).orEmpty(),adImageUrl=image)
     }
 
-    internal fun store(context: Context, value: PublicConfig) = synchronized(lock) {
+    internal fun store(context: Context, value: PublicConfig, origin: BackendOrigin) = synchronized(lock) {
         // Whitelist public fields. Never persist raw responses, headers, cookies or account state.
-        val json = JSONObject().put("origin", BACKEND_ORIGIN).put("fetchedAt", System.currentTimeMillis())
+        val json = JSONObject().put("origin", origin.url).put("fetchedAt", System.currentTimeMillis())
             .put("config", JSONObject().put("signupTokenBonus", value.signupBonus).put("inviteTokenBonus", value.inviteBonus)
                 .put("adEnabled",value.adEnabled).put("adTitle",value.adTitle).put("adLink",value.adLink).put("adImageUrl",value.adImageUrl))
         val file = cache(context)
@@ -111,27 +109,30 @@ class AnonymousPublicConfigWorker(context: Context, params: WorkerParameters) : 
             .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
             .callTimeout(18, TimeUnit.SECONDS).connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS).build()
-        val call = client.newCall(Request.Builder().url(BACKEND_ORIGIN + BackgroundRefreshPolicy.PATH)
-            .get().header("Accept", "application/json").header("Cache-Control", "no-store").build())
-        val cancelHandle = coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { if (it != null) call.cancel() }
         try {
-            withTimeout(20_000L) {
+            withTimeout(26_000L) {
                 withContext(Dispatchers.IO) {
-                    call.execute().use { response ->
-                        require(response.code == 200 && response.request.url.toString() == BACKEND_ORIGIN + BackgroundRefreshPolicy.PATH)
+                    val origin = BackendRoutes.shared.select()
+                    val request = Request.Builder().url(origin.url + BackgroundRefreshPolicy.PATH)
+                        .get().header("Accept", "application/json").header("Cache-Control", "no-store").build()
+                    useCall(client.newCall(request)) { response ->
+                        require(response.code == 200 && response.request.url == request.url)
                         require(response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase() == "application/json")
                         val body = requireNotNull(response.body)
                         require(body.contentLength() <= BackgroundRefreshPolicy.MAX_RESPONSE_BYTES)
-                        val value = BackgroundRefresh.parsePublicConfig(JSONObject(BackgroundRefresh.readBounded(body.byteStream(), BackgroundRefreshPolicy.MAX_RESPONSE_BYTES).toString(Charsets.UTF_8)))
-                        if (BackgroundRefresh.enabled(applicationContext) && !isStopped) BackgroundRefresh.store(applicationContext, value)
+                        val json = JSONObject(BackgroundRefresh.readBounded(body.byteStream(), BackgroundRefreshPolicy.MAX_RESPONSE_BYTES).toString(Charsets.UTF_8))
+                        val path = json.optString("adImageUrl")
+                        if (path.startsWith('/')) json.put("adImageUrl", origin.url + path)
+                        val value = BackgroundRefresh.parsePublicConfig(json)
+                        if (BackgroundRefresh.enabled(applicationContext) && !isStopped) BackgroundRefresh.store(applicationContext, value, origin)
                     }
                 }
             }
-        } catch (error: CancellationException) { call.cancel(); throw error
+        } catch (error: CancellationException) { throw error
         } catch (_: Exception) {
-            // No Result.retry(), logging, account refresh or chat/model request. Next period is independent.
+            // Next period is independent. No Result.retry() or authenticated calls.
         } finally {
-            cancelHandle?.dispose(); call.cancel(); client.dispatcher.executorService.shutdown(); client.connectionPool.evictAll()
+            client.dispatcher.executorService.shutdown(); client.connectionPool.evictAll()
         }
         return Result.success()
     }

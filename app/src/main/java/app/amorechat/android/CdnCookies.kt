@@ -2,29 +2,28 @@ package app.amorechat.android
 
 import android.webkit.CookieManager
 import android.webkit.WebView
-import java.net.URI
 
 /** In-memory CDN proof only. Call captureAfterManualVerification from the manually opened WebView UI. */
 object CdnCookies {
     internal class Proof(val cookie: String, val userAgent: String) {
         override fun toString(): String = "CdnProof[redacted]"
     }
-    @Volatile private var proof: Proof? = null
+    @Volatile private var proofs: Map<BackendOrigin, Proof> = emptyMap()
 
     // Must run on the WebView/UI thread, after the user finishes verification. No WebView is created here.
-    fun captureAfterManualVerification(webView: WebView): Boolean {
+    internal fun captureAfterManualVerification(webView: WebView, origin: BackendOrigin): Boolean {
         val current = webView.url ?: return false
-        if (!exactServerOrigin(current)) return false
+        if (BackendOrigin.ofUrl(current) != origin) return false
         val ua = webView.settings.userAgentString.orEmpty()
-        val cookies = CookieManager.getInstance().getCookie("$BACKEND_ORIGIN/").orEmpty()
+        val cookies = CookieManager.getInstance().getCookie("${origin.url}/").orEmpty()
         val filtered = filter(cookies, ua)
-        proof = filtered
+        proofs = if (filtered == null) proofs - origin else proofs + (origin to filtered)
         return filtered != null
     }
 
     /** Does not read or erase unrelated WebView/account cookies. No proof survives process death. */
-    fun clear() { proof = null }
-    internal fun snapshot(): Proof? = proof
+    fun clear() { proofs = emptyMap() }
+    internal fun snapshot(origin: BackendOrigin): Proof? = proofs[origin]
 
     internal fun filter(raw: String, userAgent: String): Proof? {
         if (raw.length > 32_768 || userAgent.isBlank() || userAgent.length > 1024 ||
@@ -42,10 +41,3 @@ object CdnCookies {
         return Proof(kept.entries.joinToString("; ") { "${it.key}=${it.value}" }, userAgent)
     }
 }
-
-internal fun exactServerOrigin(raw: String): Boolean = try {
-    val uri = URI(raw)
-    uri.scheme in setOf("http", "https") && uri.host.equals(BACKEND_HOST, true) &&
-        uri.rawUserInfo == null && (uri.port == -1 || uri.port == 443) &&
-        raw.none { it.isWhitespace() || it.isISOControl() || it == '\\' }
-} catch (_: Exception) { false }

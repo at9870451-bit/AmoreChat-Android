@@ -23,7 +23,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.Call
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.asRequestBody
@@ -31,6 +30,8 @@ import okhttp3.CookieJar
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
+import okio.BufferedSink
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONArray
@@ -60,7 +61,7 @@ private suspend fun <T> networkBoundary(provider: Boolean = false, block: suspen
     currentCoroutineContext().ensureActive(); throw localFailure(if (provider) "provider" else "network")
 } catch (_: Exception) { throw localFailure(if (provider) "provider" else "protocol") }
 
-private suspend fun <T> useCall(call: Call, block: suspend (Response) -> T): T = coroutineScope {
+internal suspend fun <T> useCall(call: Call, block: suspend (Response) -> T): T = coroutineScope {
     // This child is registered before blocking execute/read. Cancellation closes the socket immediately.
     val watcher = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
         try { awaitCancellation() } finally { call.cancel() }
@@ -78,6 +79,7 @@ internal object ProviderUrls {
             if (u.scheme != "https" || u.rawUserInfo != null || u.rawQuery != null || u.rawFragment != null ||
                 u.port !in listOf(-1, 443) || host == "localhost" || host.endsWith(".localhost") ||
                 host.endsWith(".local") || host == "daykai.asia" || host.endsWith(".daykai.asia") ||
+                host == "uc0.cn" || host.endsWith(".uc0.cn") ||
                 host.endsWith('.') || host.contains("..") || host.contains(':') || host.matches(Regex("[0-9.]+")) || !host.contains('.') ||
                 host.any { it !in 'a'..'z' && it !in '0'..'9' && it != '-' && it != '.' }) throw localFailure("validation")
             val path = u.rawPath.orEmpty().trimEnd('/')
@@ -95,20 +97,35 @@ private fun bearer(builder: Request.Builder, credential: String): Request.Builde
     return builder.header("Authorization", "Bearer $credential")
 }
 
-internal fun serverRequest(path: String, token: String? = null, json: JSONObject? = null): Request {
-    if (!path.startsWith("/api/v1/") || path.contains("..") || path.contains('?') || path.contains('#')) throw localFailure("validation")
-    val b = Request.Builder().url(BACKEND_ORIGIN + path).header("Accept", "application/json")
+// Disables OkHttp's method/body replay even when a response would otherwise trigger a follow-up.
+private fun RequestBody.oneShot(): RequestBody = object : RequestBody() {
+    override fun contentType() = this@oneShot.contentType()
+    override fun contentLength() = this@oneShot.contentLength()
+    override fun writeTo(sink: BufferedSink) = this@oneShot.writeTo(sink)
+    override fun isOneShot() = true
+}
+
+private fun serverBuilder(origin: BackendOrigin, path: String, token: String? = null): Request.Builder {
+    if (!(path.startsWith("/api/v1/") || path.startsWith("/api/v2/")) || path.contains("..") ||
+        path.any { it.isWhitespace() || it.isISOControl() || it in "?#%\\" }) throw localFailure("validation")
+    val builder = Request.Builder().url(origin.url + path).header("Accept", "application/json")
         .header("Cache-Control", "no-store").header("User-Agent", "AmoreChat-Android/$APP_VERSION")
-    if (token != null) bearer(b, token)
-    CdnCookies.snapshot()?.let { b.header("Cookie", it.cookie).header("User-Agent", it.userAgent) }
-    if (json != null) b.post(json.toString().toRequestBody(JSON_TYPE))
-    return b.build()
+    if (token != null) bearer(builder, token)
+    CdnCookies.snapshot(origin)?.let { builder.header("Cookie", it.cookie).header("User-Agent", it.userAgent) }
+    return builder
+}
+
+internal fun serverRequest(path: String, token: String? = null, json: JSONObject? = null,
+                           origin: BackendOrigin = BackendOrigin.PRIMARY): Request {
+    val builder = serverBuilder(origin, path, token)
+    if (json != null) builder.post(json.toString().toRequestBody(JSON_TYPE).oneShot())
+    return builder.build()
 }
 
 internal fun providerRequest(url: String, key: String, json: JSONObject? = null): Request {
     val b = bearer(Request.Builder().url(url), key).header("Accept", "application/json")
         .header("Cache-Control", "no-store").header("User-Agent", "AmoreChat-Android/$APP_VERSION")
-    if (json != null) b.post(json.toString().toRequestBody(JSON_TYPE))
+    if (json != null) b.post(json.toString().toRequestBody(JSON_TYPE).oneShot())
     return b.build()
 }
 
@@ -141,11 +158,17 @@ private suspend fun responseJson(response: Response, server: Boolean, emptyAllow
     return root
 }
 
-class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
-    private val server = isolatedClient()
+class HttpAmoreApi internal constructor(private val server: OkHttpClient, private val routes: BackendRoutes) : AmoreApi {
+    constructor(@Suppress("UNUSED_PARAMETER") context: Context) : this(isolatedClient(), BackendRoutes.shared)
+
     private val provider = isolatedClient()
-    private suspend fun request(path: String, token: String? = null, body: JSONObject? = null, empty: Boolean = false): JSONObject = networkBoundary {
-        useCall(server.newCall(serverRequest(path, token, body))) { responseJson(it, true, empty) }
+    private suspend fun request(path: String, token: String? = null, body: JSONObject? = null, empty: Boolean = false): JSONObject =
+        requestWithOrigin(path, token, body, empty).first
+
+    private suspend fun requestWithOrigin(path: String, token: String? = null, body: JSONObject? = null,
+                                          empty: Boolean = false): Pair<JSONObject, BackendOrigin> = networkBoundary {
+        val origin = routes.select()
+        useCall(server.newCall(serverRequest(path, token, body, origin))) { responseJson(it, true, empty) } to origin
     }
     override suspend fun login(username: String, password: String): AuthSession = auth(request("/api/v1/auth/login", body = JSONObject().put("username", username).put("password", password)))
     override suspend fun register(username: String, password: String, inviteCode: String): AuthSession = auth(request("/api/v1/auth/register", body = JSONObject().put("username", username).put("password", password).put("inviteCode", inviteCode)))
@@ -160,7 +183,7 @@ class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
         return (0 until a.length()).map { i ->
             val o = a.optJSONObject(i) ?: throw localFailure("protocol")
             val id = positiveId(o.opt("id"))
-            ModelProfile(id = "server:$id", name = requiredString(o, "label", 200), baseUrl = "$BACKEND_ORIGIN/api/v1/ai",
+            ModelProfile(id = "server:$id", name = requiredString(o, "label", 200), baseUrl = SERVER_MODEL_BASE,
                 model = id.toString(), server = true, thinking = o.optBoolean("supportsThinking", false),
                 search = o.optBoolean("supportsWebSearch", false), maxOutput = o.optInt("maxOutputTokens", 4096).coerceIn(1, 32768),
                 stableModel = requiredString(o,"model",200))
@@ -177,17 +200,17 @@ class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
         })
     }
     override suspend fun publicConfig(): PublicConfig {
-        val o = request("/api/v1/public/config")
+        val (o, origin) = requestWithOrigin("/api/v1/public/config")
         val image=o.optString("adImageUrl").takeIf { it.matches(Regex("/api/v1/public/(ad-image|help-image)/[0-9a-f-]{36}\\.(png|jpg)")) }.orEmpty()
         return PublicConfig(requiredLong(o, "signupTokenBonus"), requiredLong(o, "inviteTokenBonus"),o.optBoolean("adEnabled",false),
-            o.optString("adTitle").take(120),safeSourceUrl(o.optString("adLink")).orEmpty(),if(image.isEmpty())"" else BACKEND_ORIGIN+image)
+            o.optString("adTitle").take(120),safeSourceUrl(o.optString("adLink")).orEmpty(),if(image.isEmpty())"" else origin.url + image)
     }
     override suspend fun help(): HelpPage {
-        val o = request("/api/v1/public/help")
+        val (o, origin) = requestWithOrigin("/api/v1/public/help")
         val a = o.optJSONArray("images") ?: JSONArray()
         val images = (0 until minOf(a.length(), 8)).mapNotNull { i ->
             val p = a.opt(i) as? String ?: return@mapNotNull null
-            if (p.matches(Regex("/api/v1/public/(help-image|ad-image)/[0-9a-f-]{36}\\.(png|jpg)"))) BACKEND_ORIGIN + p else null
+            if (p.matches(Regex("/api/v1/public/(help-image|ad-image)/[0-9a-f-]{36}\\.(png|jpg)"))) origin.url + p else null
         }
         val qq = o.optString("qqLink").let { s -> safeSourceUrl(s)?.takeIf { URI(it).host.lowercase().let { h -> h == "qq.com" || h.endsWith(".qq.com") } }.orEmpty() }
         return HelpPage(o.optString("title").take(120), o.optString("body").take(20_000), images, o.optString("qqGroup").take(32), qq)
@@ -198,7 +221,7 @@ class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
         return positiveId(o.opt("id")).toString()
     }
     override suspend fun membershipPlans(): List<MembershipPlan> = networkBoundary {
-        val b = serverRequest("/api/v1/public/membership/plans")
+        val b = serverRequest("/api/v1/public/membership/plans", origin = routes.select())
         val root = useCall(server.newCall(b)) { response ->
             val body = response.body ?: throw localFailure("protocol")
             JSONTokener(strictUtf8(bounded(body.byteStream(), 2 * 1024 * 1024))).nextValue() as? JSONArray ?: throw localFailure("protocol")
@@ -207,7 +230,7 @@ class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
     }
 
     override suspend fun membershipProviders(): List<MembershipProvider> = networkBoundary {
-        val b = serverRequest("/api/v1/public/membership/providers")
+        val b = serverRequest("/api/v1/public/membership/providers", origin = routes.select())
         val root = useCall(server.newCall(b)) { response ->
             val body = response.body ?: throw localFailure("protocol")
             JSONTokener(strictUtf8(bounded(body.byteStream(), 512 * 1024))).nextValue() as? JSONArray ?: throw localFailure("protocol")
@@ -220,7 +243,7 @@ class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
     override suspend fun createMembershipOrder(token: String, planId: Long, provider: String): MembershipOrder = networkBoundary {
         if (planId < 1 || provider.length !in 3..16) throw localFailure("validation")
         val json = JSONObject().put("planId", planId).put("provider", provider)
-        val order = useCall(server.newCall(serverRequest("/api/v1/membership/orders", token, json))) { response ->
+        val order = useCall(server.newCall(serverRequest("/api/v1/membership/orders", token, json, routes.select()))) { response ->
             membershipOrder(responseJson(response, true))
         }
         order
@@ -228,19 +251,17 @@ class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
 
     override suspend fun membershipOrder(token: String, orderNo: String): MembershipOrder = networkBoundary {
         if (!orderNo.matches(Regex("[A-Za-z0-9]{8,40}"))) throw localFailure("validation")
-        useCall(server.newCall(serverRequest("/api/v1/membership/orders/$orderNo", token))) { response ->
+        useCall(server.newCall(serverRequest("/api/v1/membership/orders/$orderNo", token, origin = routes.select()))) { response ->
             membershipOrder(responseJson(response, true))
         }
     }
 
     override suspend fun marketItems(kind: String, query: String): List<MarketItem> = networkBoundary {
-        val url = (BACKEND_ORIGIN + "/api/v1/public/market/items").toHttpUrl().newBuilder()
-            .addQueryParameter("kind", kind.take(16)).apply {
-                if (query.isNotBlank()) addQueryParameter("q", query.take(60))
-            }.build()
-        val b = Request.Builder().url(url).header("Accept", "application/json")
-            .header("Cache-Control", "no-store").header("User-Agent", "AmoreChat-Android/$APP_VERSION")
-        CdnCookies.snapshot()?.let { b.header("Cookie", it.cookie).header("User-Agent", it.userAgent) }
+        val request = serverRequest("/api/v1/public/market/items", origin = routes.select())
+        val url = request.url.newBuilder().addQueryParameter("kind", kind.take(16)).apply {
+            if (query.isNotBlank()) addQueryParameter("q", query.take(60))
+        }.build()
+        val b = request.newBuilder().url(url)
         val root = useCall(server.newCall(b.build())) { response ->
             if (!response.isSuccessful) throw responseFailure(response.code, response.header("Content-Type"), "", true)
             val body = response.body ?: throw localFailure("protocol")
@@ -252,19 +273,14 @@ class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
     }
 
     override suspend fun marketLimit(): Long = networkBoundary {
-        val b = Request.Builder().url(BACKEND_ORIGIN + "/api/v1/public/market/config").header("Accept", "application/json")
-            .header("Cache-Control", "no-store").header("User-Agent", "AmoreChat-Android/$APP_VERSION")
-        CdnCookies.snapshot()?.let { b.header("Cookie", it.cookie).header("User-Agent", it.userAgent) }
-        val o = useCall(server.newCall(b.build())) { response -> responseJson(response, true) }
+        val o = request("/api/v1/public/market/config")
         (o.opt("maxUploadBytes") as? Number)?.toLong()?.coerceIn(1_048_576L, 1_073_741_824L) ?: throw localFailure("protocol")
     }
 
     override suspend fun marketDownload(item: MarketItem, destination: File) = networkBoundary {
         val path = item.downloadUrl.takeIf { it.matches(Regex("/api/v1/public/market/items/[0-9]+/download")) }
             ?: throw localFailure("protocol")
-        val b = Request.Builder().url(BACKEND_ORIGIN + path).header("Cache-Control", "no-store")
-            .header("User-Agent", "AmoreChat-Android/$APP_VERSION")
-        CdnCookies.snapshot()?.let { b.header("Cookie", it.cookie).header("User-Agent", it.userAgent) }
+        val b = serverBuilder(routes.select(), path).removeHeader("Accept")
         useCall(server.newCall(b.build())) { response ->
             if (!response.isSuccessful) throw responseFailure(response.code, response.header("Content-Type"), "", true)
             val body = response.body ?: throw localFailure("protocol")
@@ -292,19 +308,14 @@ class HttpAmoreApi(@Suppress("UNUSED_PARAMETER") context: Context) : AmoreApi {
             .addFormDataPart("file", name.take(180),
                 file.asRequestBody("application/octet-stream".toMediaTypeOrNull()))
             .build()
-        val b = Request.Builder().url(BACKEND_ORIGIN + "/api/v2/market/items").post(body)
-            .header("Accept", "application/json").header("User-Agent", "AmoreChat-Android/$APP_VERSION")
-        bearer(b, token)
-        CdnCookies.snapshot()?.let { b.header("Cookie", it.cookie).header("User-Agent", it.userAgent) }
+        val b = serverBuilder(routes.select(), "/api/v2/market/items", token).post(body.oneShot())
         useCall(server.newCall(b.build())) { response -> marketItem(responseJson(response, true)) }
     }
 
     override suspend fun marketDelete(token: String, id: Long) = networkBoundary {
         if (id <= 0) throw localFailure("validation")
-        val b = Request.Builder().url(BACKEND_ORIGIN + "/api/v2/market/items/$id").delete()
-            .header("Accept", "application/json").header("User-Agent", "AmoreChat-Android/$APP_VERSION")
-        bearer(b, token)
-        CdnCookies.snapshot()?.let { b.header("Cookie", it.cookie).header("User-Agent", it.userAgent) }
+        val b = serverBuilder(routes.select(), "/api/v2/market/items/$id", token)
+            .delete(ByteArray(0).toRequestBody().oneShot())
         useCall(server.newCall(b.build())) { response -> responseJson(response, true, true) }
         Unit
     }
@@ -357,6 +368,7 @@ private fun auth(o: JSONObject): AuthSession {
 
 class HttpChatEngine(context: Context) : ChatEngine {
     private val media = File(context.applicationContext.noBackupFilesDir, "amore-local/media")
+    private val routes = BackendRoutes.shared
     private val persona = context.applicationContext.resources.openRawResource(R.raw.persona).bufferedReader(Charsets.UTF_8).use { it.readText() }
     private val server = isolatedClient()
     private val provider = isolatedClient()
@@ -372,7 +384,7 @@ class HttpChatEngine(context: Context) : ChatEngine {
             try {
                 val body = chatBody(request, media,persona)
                 val outgoing = if (request.model.server) {
-                    serverRequest("/api/v1/ai/chat/completions", credential, body)
+                    serverRequest("/api/v1/ai/chat/completions", credential, body, routes.select())
                 } else {
                     providerRequest(ProviderUrls.endpoint(request.model.baseUrl, "chat/completions",request.model.appendV1), credential, body)
                 }.newBuilder().header("Accept", "text/event-stream, application/json").build()
@@ -417,7 +429,7 @@ internal suspend fun chatBody(request: ChatRequest, media: File,persona:String="
     val model = request.model
     if (model.maxOutput !in 1..32768 || model.model.isBlank() || model.model.length > 200) throw localFailure("validation")
     if (model.server && (model.model.toLongOrNull()?.let { it > 0 } != true ||
-            model.id != "server:${model.model}" || model.baseUrl != "$BACKEND_ORIGIN/api/v1/ai")) throw localFailure("validation")
+            model.id != "server:${model.model}" || canonicalServerModelBase(model.baseUrl) == null)) throw localFailure("validation")
     if (!model.server) ProviderUrls.endpoint(model.baseUrl, "chat/completions",model.appendV1)
     val messages = JSONArray()
     if(persona.isNotEmpty())messages.put(JSONObject().put("role","system").put("content",persona))

@@ -21,7 +21,7 @@ internal fun HelpUi(vm: AmoreViewModel, state: AppState) {
     var contact by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
     var cdnConsent by remember { mutableStateOf(false) }
-    var cdnOpen by remember { mutableStateOf(false) }
+    var verificationOrigin by remember { mutableStateOf<BackendOrigin?>(null) }
     var previewImage by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     // This page is reached by a user action; opening the chat does not fetch help.
@@ -74,9 +74,14 @@ internal fun HelpUi(vm: AmoreViewModel, state: AppState) {
         }
     }
     previewImage?.let { url -> PublicHelpImageDialog(url) { previewImage = null } }
-    if (cdnConsent) ConfirmAction(tr("打开官方网络验证？"), tr("将用受限 WebView 访问 http://www.daykai.asia/api/v1/public/health。只允许同一 HTTP 源，不携带登录凭据或 API Key，不开放文件、第三方 Cookie 或原生桥接。验证需你亲自完成；完成后只保存本次 guard / guarddata 与验证浏览器标识到内存，关闭应用后失效。"), tr("打开"),
-        onDismiss = { cdnConsent = false }) { cdnConsent = false; cdnOpen = true }
-    if (cdnOpen) CdnVerificationDialog { cdnOpen = false }
+    if (cdnConsent) AlertDialog(onDismissRequest = { cdnConsent = false }, title = { Text(tr("打开官方网络验证？")) },
+        text = { Column {
+            Text(tr("验证仅限所选 HTTPS 域名。请勿输入账号、密码或 API Key。"))
+            BackendOrigin.entries.forEach { origin ->
+                TextButton(onClick = { cdnConsent = false; verificationOrigin = origin }) { Text(origin.host) }
+            }
+        } }, confirmButton = { TextButton(onClick = { cdnConsent = false }) { Text(tr("取消")) } })
+    verificationOrigin?.let { CdnVerificationDialog(it) { verificationOrigin = null } }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text(tr("确认发送反馈？")) }, text = {
         Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(tr("将通过当前账号向服务端发送以下内容，不包含聊天记录。"))
@@ -93,7 +98,7 @@ internal fun HelpUi(vm: AmoreViewModel, state: AppState) {
 internal fun PrivacyUi() {
     val sections = listOf(
         tr("聊天与本机数据") to tr("聊天正文、草稿、附件和本机头像保存在当前设备。登录不等于云备份，退出账号仍保留本机聊天；卸载或清除应用数据可能删除本机记录。请在数据管理中自行备份。"),
-        tr("模型与数据发送") to tr("只有你点击发送、继续、重新生成或从用户消息重新执行时，才会请求所选模型。相关对话上下文、已选附件及思考或搜索选项会发给所选接口。服务端模型使用账号额度；自备 API 直连所配置的 HTTPS 服务商。服务商的数据处理和计费以其规则为准。"),
+        tr("模型与数据发送") to tr("只有你点击发送、继续、重新生成、保存并重新生成或从用户消息重新执行时，才会请求所选模型。相关对话上下文、已选附件及思考或搜索选项会发给所选接口。服务端模型使用账号额度；自备 API 直连所配置的 HTTPS 服务商。服务商的数据处理和计费以其规则为准。"),
         tr("账号与凭据") to tr("注册、登录、账户刷新和手动反馈会连接账号服务。登录凭据及模型 API Key 由本机安全存储管理，不在模型编辑器回显。更换接口或模型必须重新输入密钥。不要向反馈或聊天粘贴密码和 API Key。"),
         tr("系统选择器与语音") to tr("附件与头像由系统选择器授权读取；拍照由你主动打开系统相机，只读取本次返回的照片。系统语音识别由已安装服务提供，可能按其设置联网；结果只追加草稿，绝不自动发送。PDF仅在本机提取文字，扫描件不假装OCR成功。"),
         tr("复制、分享与导出") to tr("文本选择由 Android 原生选择系统提供。只有你点击复制、分享或导出才将相应内容交给剪贴板、分享目标或所选文件位置。JSON 备份可能包含私人正文，不含账号登录凭据和 API Key；本机附件路径不能当作完整附件迁移。"),
@@ -114,8 +119,7 @@ internal fun PrivacyUi() {
 /** Exact same-origin public image paths only, never the authenticated API/CDN client. */
 internal fun allowsPublicHelpImage(value: String): Boolean = runCatching {
     val u = java.net.URI(value)
-    u.scheme in setOf("http", "https") && u.host == java.net.URI(BACKEND_ORIGIN).host && u.port in listOf(-1, 80, 443) &&
-        u.rawUserInfo == null && u.rawQuery == null && u.rawFragment == null &&
+    BackendOrigin.ofUrl(value) != null && u.rawQuery == null && u.rawFragment == null &&
         u.rawPath.matches(Regex("/api/v1/public/(help-image|ad-image)/[0-9a-f-]{36}\\.(png|jpg)"))
 }.getOrDefault(false)
 

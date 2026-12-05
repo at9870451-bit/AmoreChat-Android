@@ -81,7 +81,7 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
             if (last?.status == "done" && !state.preferences.muted) speech?.speak(last.id, last.content)
         }
     }
-    LaunchedEffect(rows.size, last?.content?.length, last?.reasoning?.length, list.layoutInfo.viewportEndOffset, follow) {
+    LaunchedEffect(rows.size, last?.replyVersionIndex, last?.content?.length, last?.reasoning?.length, list.layoutInfo.viewportEndOffset, follow) {
         if (follow && rows.isNotEmpty() && !list.isScrollInProgress) {
             start = (rows.size - TRANSCRIPT_WINDOW_ROWS).coerceAtLeast(0)
             withFrameNanos { }
@@ -189,38 +189,69 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
             }
             RowKind.Content -> {
                 val content = message.content.substring(row.start, row.end)
-                if (user) {
-                    val context = LocalContext.current
-                    var select by remember { mutableStateOf(false) }
-                    var menu by remember { mutableStateOf(false) }
-                    var edit by remember { mutableStateOf(false) }
-                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        Box {
-                            Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.widthIn(max = 300.dp).combinedClickable(onClick = {}, onLongClick = { menu = true })) {
-                                SelectionContainer { Text(content, style = MaterialTheme.typography.bodyLarge, fontSize = 16.5.sp,
-                                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) }
-                            }
-                            DropdownMenu(menu, { menu = false }) {
-                                DropdownMenuItem(text={Text(tr("复制全文"))}, enabled=message.content.isNotEmpty(),
-                                    onClick={menu=false;copyText(context,message.content)})
-                                DropdownMenuItem(text={Text(tr("选择文本"))}, enabled=message.content.isNotEmpty(),
-                                    onClick={menu=false;select=true})
-                                DropdownMenuItem(text={Text(tr("编辑内容"))}, enabled=!state.generating,
-                                    onClick={menu=false;edit=true})
-                                DropdownMenuItem(text={Text(tr("重新执行"))}, enabled=!state.generating,
-                                    onClick={menu=false;vm.reexecute(message.id)})
-                                DropdownMenuItem(text={Text(tr("删除此条及后续"),color=MaterialTheme.colorScheme.error)},
-                                    enabled=!state.generating,onClick={menu=false;vm.deleteFrom(message.id)})
-                            }
-                        }
+                if (user) UserMessageMenu(vm, state, message) { open ->
+                    Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.widthIn(max = 300.dp).combinedClickable(onClick = {}, onLongClick = open)) {
+                        Text(content, style = MaterialTheme.typography.bodyLarge, fontSize = 16.5.sp,
+                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp))
                     }
-                    if (select) FullTextSelection(message.content) { select = false }
-                    if (edit) EditMessageDialog(message.content, onDismiss={edit=false}) { text -> edit=false;vm.editUserMessage(message.id,text) }
                 } else Box(Modifier.widthIn(max = 590.dp)) { MarkdownUi(content) }
             }
-            RowKind.Actions -> if (!user) MessageActions(vm, state, message, active)
+            RowKind.Actions -> if (user) UserMessageActions(vm, state, message) else MessageActions(vm, state, message, active)
         }
+    }
+}
+
+@Composable
+private fun UserMessageMenu(vm: AmoreViewModel, state: AppState, message: ChatMessage,
+                            anchor: @Composable (() -> Unit) -> Unit) {
+    val context = LocalContext.current
+    val speech = LocalSpeechController.current
+    var menu by remember { mutableStateOf(false) }
+    var selection by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    Box {
+        anchor { menu = true }
+        DropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem(text = { Text(tr("复制全文")) }, enabled = message.content.isNotEmpty(),
+                onClick = { menu = false; copyText(context, message.content) })
+            DropdownMenuItem(text = { Text(tr("选择文本")) }, enabled = message.content.isNotEmpty(),
+                onClick = { menu = false; selection = true })
+            DropdownMenuItem(text = { Text(tr("编辑内容")) }, enabled = !state.generating,
+                onClick = { menu = false; editing = true })
+            DropdownMenuItem(text = { Text(tr("重新执行")) }, enabled = !state.generating && state.selectedModel != null,
+                onClick = { menu = false; vm.reexecute(message.id) })
+            DropdownMenuItem(text = { Text(tr("删除此条及后续"), color = MaterialTheme.colorScheme.error) },
+                enabled = !state.generating, onClick = { menu = false; deleting = true })
+        }
+    }
+    if (selection) FullTextSelection(message.content) { selection = false }
+    if (editing) EditMessageDialog(message, !state.generating, state.selectedModel != null,
+        onDismiss = { editing = false }) { text, resend ->
+        if (vm.editUserMessage(message.id, text, resend)) {
+            speech?.stop()
+            editing = false
+        }
+    }
+    if (deleting) ConfirmAction(tr("删除消息？"), tr("此消息及其后的本机消息会被删除，无法撤销。"), tr("删除"),
+        onDismiss = { deleting = false }, destructive = true) { deleting = false; speech?.stop(); vm.deleteFrom(message.id) }
+}
+
+@Composable
+private fun UserMessageActions(vm: AmoreViewModel, state: AppState, message: ChatMessage) {
+    val isLast = state.current?.messages?.lastOrNull()?.id == message.id
+    val speech = LocalSpeechController.current
+    if (message.attachments.isEmpty() && !isLast && message.content.isNotEmpty()) return
+    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        message.attachments.forEach { AttachmentUi(it, Modifier.widthIn(max = 300.dp)) }
+        if (message.content.isEmpty()) UserMessageMenu(vm, state, message) { open ->
+            CompactAction(Icons.Outlined.MoreHoriz, tr("消息操作"), MaterialTheme.colorScheme.onSurfaceVariant, onClick = open)
+        }
+        if (isLast && !state.generating) TextButton(onClick = {
+            speech?.stop(); vm.generateForUser(message.id)
+        }, enabled = state.selectedModel != null) { Text(tr("生成回复")) }
     }
 }
 
@@ -228,16 +259,16 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
 private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMessage, active: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val user = message.role == "user"
     val speech = LocalSpeechController.current
-    var menu by remember { mutableStateOf(false) }
     var selection by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
-    var branch by remember { mutableStateOf(false) }
     val speaking = speech?.speakingId == message.id
+    val last = state.current?.messages?.lastOrNull()?.id == message.id
+    val canRegenerate = !state.generating && state.selectedModel != null &&
+        ChatPolicy.canRegenerate(state.current?.messages.orEmpty(), message.id)
+    fun regenerate() { speech?.stop(); vm.regenerate(message.id) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        message.attachments.forEach { AttachmentUi(it, Modifier.widthIn(max = if (user) 300.dp else 780.dp)
-            .align(if (user) Alignment.End else Alignment.Start)) }
+        message.attachments.forEach { AttachmentUi(it, Modifier.widthIn(max = 780.dp)) }
         if (active && message.content.isBlank()) Row(verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); MutedNote(tr("正在回复…"))
@@ -247,7 +278,7 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
                 Column(Modifier.padding(12.dp)) {
                     Text(message.failure.ifBlank { tr("回复已中断，已有内容已保留。") },
                         color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
-                    if (!user) TextButton(onClick = { vm.continueReply(message.id) }, enabled = !state.generating) { Text(tr("继续回复")) }
+                    if (last) TextButton(onClick = { vm.continueReply(message.id) }, enabled = !state.generating && state.selectedModel != null) { Text(tr("继续回复")) }
                 }
             }
         }
@@ -265,16 +296,16 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
             var copyMenu by remember { mutableStateOf(false) }
             Box {
                 CompactAction(Icons.Outlined.ContentCopy, tr("复制或选择消息文本"), dim,
-                    enabled = message.content.isNotEmpty()) { copyMenu = true }
+                    enabled = !active || message.content.isNotEmpty()) { copyMenu = true }
                 DropdownMenu(copyMenu, { copyMenu = false }) {
                     DropdownMenuItem(text={Text(tr("复制全文"))}, enabled=message.content.isNotEmpty(),
                         onClick={copyMenu=false;copyText(context,message.content)})
                     DropdownMenuItem(text={Text(tr("选择文本"))}, enabled=message.content.isNotEmpty(),
                         onClick={copyMenu=false;selection=true})
-                    DropdownMenuItem(text={Text(tr("重新生成"))}, enabled=!state.generating&&message.status=="done",
-                        onClick={copyMenu=false;vm.regenerate(message.id)})
-                    if(message.status in setOf("failed","error","interrupted")) DropdownMenuItem(
-                        text={Text(tr("继续回复"))}, enabled=!state.generating,
+                    if (last) DropdownMenuItem(text = { Text(tr("重新生成")) }, enabled = canRegenerate,
+                        onClick = { copyMenu = false; regenerate() })
+                    if(last && message.status in setOf("failed","error","interrupted")) DropdownMenuItem(
+                        text={Text(tr("继续回复"))}, enabled=!state.generating && state.selectedModel != null,
                         onClick={copyMenu=false;vm.continueReply(message.id)})
                     DropdownMenuItem(text={Text(tr("删除此条及后续"),color=MaterialTheme.colorScheme.error)},
                         enabled=!state.generating,onClick={copyMenu=false;delete=true})
@@ -301,24 +332,51 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
                 }
             }
             Spacer(Modifier.weight(1f))
-            if (message.status == "done" && message.content.isNotEmpty() && !active)
-                CompactAction(Icons.Outlined.Refresh, tr("重新生成"), dim, enabled = !state.generating) { vm.regenerate(message.id) }
+            if (last && !active) CompactAction(Icons.Outlined.Refresh, tr("重新生成"), dim, enabled = canRegenerate) { regenerate() }
+        }
+        if (message.replyVersionCount > 1) {
+            val index = message.replyVersionIndex
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { speech?.stop(); vm.switchReplyVersion(message.id, -1) },
+                    enabled = last && !state.generating && index > 0) {
+                    Icon(Icons.Outlined.ChevronLeft, tr("上一版回复"))
+                }
+                Text("${index + 1} / ${message.replyVersionCount}")
+                IconButton(onClick = { speech?.stop(); vm.switchReplyVersion(message.id, 1) },
+                    enabled = last && !state.generating && index < message.replyVersionCount - 1) {
+                    Icon(Icons.Outlined.ChevronRight, tr("下一版回复"))
+                }
+            }
+            if (!last) MutedNote(tr("仅可切换末条回复版本"))
         }
     }
     if (selection) FullTextSelection(message.content) { selection = false }
-    if (branch) ConfirmAction(tr("创建新分支？"), tr("将从这条用户消息重新发送，原对话保留。此操作会请求当前模型并可能计费。"), tr("重新执行"),
-        onDismiss = { branch = false }) { branch = false; vm.reexecute(message.id) }
     if (delete) ConfirmAction(tr("删除消息？"), tr("此消息及其后的本机消息会被删除，无法撤销。"), tr("删除"),
         onDismiss = { delete = false }, destructive = true) { delete = false; speech?.stop(); vm.deleteFrom(message.id) }
 }
 
 @Composable
-private fun EditMessageDialog(initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    var text by remember(initial) { mutableStateOf(initial) }
-    AlertDialog(onDismissRequest=onDismiss, title={Text(tr("编辑内容"))},
-        text={OutlinedTextField(text,{text=it},Modifier.fillMaxWidth().heightIn(min=160.dp),label={Text(tr("消息内容"))})},
-        confirmButton={TextButton(onClick={onSave(text)},enabled=text.isNotBlank()){Text(tr("保存"))}},
-        dismissButton={TextButton(onClick=onDismiss){Text(tr("取消"))}})
+private fun EditMessageDialog(message: ChatMessage, canEdit: Boolean, hasModel: Boolean,
+                              onDismiss: () -> Unit, onSave: (String, Boolean) -> Unit) {
+    var text by remember(message.id) { mutableStateOf(message.content) }
+    val clean = text.trim()
+    val valid = canEdit && clean != message.content && clean.length <= 300_000 &&
+        (clean.isNotEmpty() || message.attachments.isNotEmpty())
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(tr("编辑内容")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), minLines = 4, maxLines = 8,
+                    label = { Text(tr("消息内容")) })
+                MutedNote(tr("编辑后的对话从此条继续，完整原对话保存在聊天历史。重新生成可能计费。"))
+            }
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                TextButton(onClick = { onSave(text, true) }, enabled = valid && hasModel) { Text(tr("保存并重新生成")) }
+                TextButton(onClick = { onSave(text, false) }, enabled = valid) { Text(tr("保存")) }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("取消")) } })
 }
 
 /** 32dp visual/tap unit and 20dp glyph matching the iOS compact message toolbar. */

@@ -3,9 +3,9 @@ package app.amorechat.android
 import java.io.File
 import java.util.UUID
 
-const val BACKEND_HOST = "www.daykai.asia"
-const val BACKEND_ORIGIN = "http://$BACKEND_HOST"
-const val APP_VERSION = "0.1.22"
+const val BACKEND_ORIGIN = "https://ww.uc0.cn"
+const val BACKUP_BACKEND_ORIGIN = "https://www.daykai.asia"
+const val APP_VERSION = "0.1.23"
 fun newId(): String = UUID.randomUUID().toString()
 
 data class Attachment(
@@ -19,6 +19,16 @@ data class ChatMessage(
     val status: String = "done", val failure: String = "",
     val attachments: List<Attachment> = emptyList(), val sources: List<WebSource> = emptyList(),
     val vote: Int = 0, val reasoningMillis: Long = 0L,
+    // The displayed version lives in the regular message fields. These are the other
+    // versions in order, with the displayed version inserted at replyVersionIndex.
+    val otherReplyVersions: List<ReplyVersion> = emptyList(), val replyVersionIndex: Int = 0,
+) {
+    val replyVersionCount: Int get() = otherReplyVersions.size + 1
+}
+data class ReplyVersion(
+    val content: String, val reasoning: String, val createdAt: Long,
+    val status: String, val failure: String, val attachments: List<Attachment>,
+    val sources: List<WebSource>, val vote: Int, val reasoningMillis: Long,
 )
 data class WebSource(val title: String, val url: String)
 data class ChatSession(
@@ -27,6 +37,7 @@ data class ChatSession(
     val draft: String = "", val pinned: Boolean = false,
     val compaction: CompactionState? = null, val draftAttachments: List<Attachment> = emptyList(),
     val marketPrompt: String? = null,
+    val isEditSnapshot: Boolean = false,
 )
 data class CompactionState(val summary: String, val coveredIds: List<String>, val digest: String, val lastUserId: String)
 data class ModelProfile(

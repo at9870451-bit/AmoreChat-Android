@@ -92,6 +92,7 @@ data class ContextLibrary(
         val hits = ArrayList<Hit>()
         var scanned = 0L
         for (s in sessions) {
+            if (s.isEditSnapshot) continue
             for (m in s.messages.asReversed()) {
                 if (m.role != "user" && m.role != "assistant") continue
                 if (m.content.isBlank()) continue

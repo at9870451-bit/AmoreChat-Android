@@ -81,7 +81,7 @@ class AmoreViewModel private constructor(application: Application,
     suspend fun membershipPlans(): List<MembershipPlan> = withContext(io) { api.membershipPlans() }
     suspend fun membershipProviders(): List<MembershipProvider> = withContext(io) { api.membershipProviders() }
     suspend fun createMembershipOrder(planId: Long, provider: String): MembershipOrder =
-        read { api.createMembershipOrder(it, planId, provider) }
+        writeOnce { api.createMembershipOrder(it, planId, provider) }
     suspend fun membershipOrder(orderNo: String): MembershipOrder =
         read { api.membershipOrder(it, orderNo) }
     fun contextLibrary(): ContextLibrary = ContextLibrary.decode(mutable.value.preferences.contextJson)
@@ -230,6 +230,12 @@ class AmoreViewModel private constructor(application: Application,
             val result=operation(token());if(epoch!=accountGeneration)throw CancellationException();return result
         }
     }
+    private suspend fun <T> writeOnce(operation: suspend (String) -> T): T {
+        val epoch = accountGeneration
+        val result = operation(token())
+        if (epoch != accountGeneration) throw CancellationException()
+        return result
+    }
     fun login(username:String,password:String,inviteCode:String="",register:Boolean=false) {
         if(mutable.value.accountBusy || mutable.value.generating)return
         if(username.trim().length !in 3..64 || password.toByteArray().size !in 8..72 || (register&&!username.matches(Regex("[A-Za-z0-9_]{3,32}")))) { notice("用户名须为 3–32 位字母数字下划线（登录可使用既有用户名），密码须为 8–72 UTF-8 字节。");return }
@@ -311,7 +317,7 @@ class AmoreViewModel private constructor(application: Application,
         mutable.update { it.copy(pendingAttachments=emptyList()) }
         generate(s.id,history)
     }
-    private fun generate(sessionId:String,history:List<ChatMessage>,resume:ChatMessage?=null) {
+    private fun generate(sessionId: String, history: List<ChatMessage>, resume: ChatMessage? = null, replacement: ChatMessage? = null) {
         val model=mutable.value.selectedModel ?: run { notice("请先选择可用模型。");return }
         if(mutable.value.generating)return
         val marketPrompt = mutable.value.sessions.firstOrNull { it.id == sessionId }?.marketPrompt
@@ -320,17 +326,17 @@ class AmoreViewModel private constructor(application: Application,
         val lastUser = history.lastOrNull { it.role == "user" }?.content.orEmpty()
         val libraryPrompt = library.injectionText(lastUser, stateNow.sessions, sessionId, System.currentTimeMillis())
         val outgoing=ChatPolicy.outgoing(history)
-        val answer=resume?.copy(status="streaming",failure="") ?: ChatMessage(role="assistant",status="streaming")
-        if(resume==null)updateSession(sessionId) { it.copy(messages=history+answer) }
-        else message(sessionId,answer.id) { answer }
+        val answer = replacement ?: resume?.copy(status = "streaming", failure = "")
+            ?: ChatMessage(role = "assistant", status = "streaming")
+        if (resume == null) updateSession(sessionId) { it.copy(messages = history + answer, updatedAt = System.currentTimeMillis()) }
+        else message(sessionId, answer.id) { answer }
         val ticket=++liveGeneration
         val opts=mutable.value.preferences
-        val identity=auth?.account?.id
         mutable.update { it.copy(generating=true) }
         leaseBegin { stop() }
-        chatJob=viewModelScope.launch {
+        chatJob=viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             val content=StringBuilder(answer.content);val reasoning=StringBuilder(answer.reasoning)
-            var exposed=false;var completed=false;var lastPublish=0L;var sources=answer.sources
+            var completed=false;var lastPublish=0L;var sources=answer.sources
             var thinkingStarted=0L;var thinkingElapsed=answer.reasoningMillis
             fun publish(force:Boolean=false) {
                 val now=System.currentTimeMillis()
@@ -340,42 +346,31 @@ class AmoreViewModel private constructor(application: Application,
                 }
             }
             try {
-                var credential=if(model.server)token() else withContext(io) { secrets.modelKey(model.id) }.orEmpty()
+                val credential=if(model.server)token() else withContext(io) { secrets.modelKey(model.id) }.orEmpty()
                 if(credential.isBlank())throw AppFailure("config","此模型没有已保存的 API Key，请在设置中填写。")
                 val compacted=compactHistory(sessionId,outgoing,model,credential,ticket)
                 val requestHistory=if(resume==null)compacted else compacted+ChatMessage(role="user",content="请从上一条未完成回复的末尾继续，不要重复已有内容。")
                 if(!ChatPolicy.validContext(requestHistory))throw AppFailure("context","本次有界压缩后仍超出接口消息范围；原文未裁剪，请新建对话或整理历史。")
                 val request=ChatRequest(model,requestHistory,opts.thinking&&model.thinking,opts.search&&model.search,marketPrompt,libraryPrompt)
-                var retried=false
-                while(true) {
-                    try {
-                        engine.stream(request,credential) { event ->
-                            currentCoroutineContext().ensureActive()
-                            if(ticket!=liveGeneration)throw CancellationException()
-                            when(event) {
-                                is ChatEvent.Text -> {
-                                    if(thinkingStarted>0){thinkingElapsed+=System.currentTimeMillis()-thinkingStarted;thinkingStarted=0}
-                                    exposed=true;content.append(event.value);publish()
-                                }
-                                is ChatEvent.Reasoning -> { if(thinkingStarted==0L)thinkingStarted=System.currentTimeMillis();exposed=true;reasoning.append(event.value);publish() }
-                                is ChatEvent.Sources -> { exposed=true;sources=(sources+event.value).distinctBy { it.url }.take(64);publish() }
-                                is ChatEvent.Completed -> {
-                                    publish(true)
-                                    if(event.finish!="stop")throw AppFailure(event.finish,when(event.finish) {
-                                        "length"->"模型达到输出长度限制，可手动继续。"
-                                        "content_filter"->"上游模型过滤了回复；不代表账号停用。"
-                                        else->"模型回复尚未正常结束，已有内容已保留。"
-                                    })
-                                    completed=true
-                                }
-                            }
+                engine.stream(request,credential) { event ->
+                    currentCoroutineContext().ensureActive()
+                    if(ticket!=liveGeneration)throw CancellationException()
+                    when(event) {
+                        is ChatEvent.Text -> {
+                            if(thinkingStarted>0){thinkingElapsed+=System.currentTimeMillis()-thinkingStarted;thinkingStarted=0}
+                            content.append(event.value);publish()
                         }
-                        break
-                    }catch(e:AppFailure) {
-                        if(!ChatPolicy.mayRecover(model.server,e.kind,exposed,retried,identity==auth?.account?.id))throw e
-                        retried=true
-                        authMutex.withLock { if(auth?.token==credential)auth=auth?.copy(expiresAt=0) }
-                        credential=token()
+                        is ChatEvent.Reasoning -> { if(thinkingStarted==0L)thinkingStarted=System.currentTimeMillis();reasoning.append(event.value);publish() }
+                        is ChatEvent.Sources -> { sources=(sources+event.value).distinctBy { it.url }.take(64);publish() }
+                        is ChatEvent.Completed -> {
+                            publish(true)
+                            if(event.finish!="stop")throw AppFailure(event.finish,when(event.finish) {
+                                "length"->"模型达到输出长度限制，可手动继续。"
+                                "content_filter"->"上游模型过滤了回复；不代表账号停用。"
+                                else->"模型回复尚未正常结束，已有内容已保留。"
+                            })
+                            completed=true
+                        }
                     }
                 }
                 if(!completed)throw AppFailure("incomplete","连接在回复完成前结束，已有内容已保留，可手动继续。")
@@ -421,13 +416,29 @@ class AmoreViewModel private constructor(application: Application,
         return plan.request(state)
     }
     fun stop() { engine.cancel();chatJob?.cancel() }
-    fun regenerate(messageId:String) {
-        val s=mutable.value.current ?: return
-        if(mutable.value.generating)return
-        val index=s.messages.indexOfFirst { it.id==messageId&&it.role=="assistant" }
-        if(index<0)return
-        val history=s.messages.take(index)
-        updateSession(s.id) { it.copy(messages=history) };generate(s.id,history)
+    fun regenerate(messageId: String) {
+        val state = mutable.value
+        val session = state.current ?: return
+        if (state.generating || !ChatPolicy.canRegenerate(session.messages, messageId)) return
+        generate(session.id, session.messages.dropLast(1), replacement = ChatPolicy.nextReply(session.messages.last()))
+    }
+
+    fun switchReplyVersion(messageId: String, offset: Int) {
+        val state = mutable.value
+        val session = state.current ?: return
+        val last = session.messages.lastOrNull() ?: return
+        if (state.generating || !ChatPolicy.canRegenerate(session.messages, messageId) || offset !in listOf(-1, 1)) return
+        val selected = ChatPolicy.selectReply(last, last.replyVersionIndex + offset) ?: return
+        updateSession(session.id) {
+            it.copy(messages = it.messages.dropLast(1) + selected, compaction = null, updatedAt = System.currentTimeMillis())
+        }
+    }
+
+    fun generateForUser(messageId: String) {
+        val state = mutable.value
+        val session = state.current ?: return
+        val last = session.messages.lastOrNull() ?: return
+        if (last.id == messageId && last.role == "user" && !state.generating) generate(session.id, session.messages)
     }
     fun continueReply(messageId:String) {
         val s=mutable.value.current ?: return
@@ -439,18 +450,36 @@ class AmoreViewModel private constructor(application: Application,
         val s=mutable.value.current ?: return
         if(mutable.value.generating)return
         val branch=ChatPolicy.branch(s,messageId) ?: return
-        mutable.update { it.copy(sessions=listOf(branch)+it.sessions,currentSessionId=branch.id) };persist();generate(branch.id,branch.messages)
+        if (mutable.value.selectedModel == null) { notice("请先选择可用模型。"); return }
+        mutable.update { it.copy(sessions = listOf(branch) + it.sessions, currentSessionId = branch.id,
+            pendingAttachments = emptyList(), searchTargetMessageId = null) }
+        persist(); generate(branch.id, branch.messages)
     }
-    fun editUserMessage(messageId:String,text:String) {
-        if(mutable.value.generating){notice("请先停止当前回复。");return}
-        val clean=text.trim()
-        if(clean.isEmpty()){notice("消息内容不能为空。");return}
-        val s=mutable.value.current?:return
-        val index=s.messages.indexOfFirst { it.id==messageId&&it.role=="user" }
-        if(index<0){notice("只能编辑自己发送的消息。");return}
-        if(clean.length>300_000){notice("消息超过 300,000 字符。");return}
-        updateSession(s.id) { it.copy(messages=it.messages.take(index)+it.messages[index].copy(content=clean),updatedAt=System.currentTimeMillis()) }
-        persist();notice("消息已修改，后续回复已移除；可重新发送。")
+    fun editUserMessage(messageId: String, text: String, regenerate: Boolean = false): Boolean {
+        val state = mutable.value
+        if (state.generating) return false
+        val session = state.current ?: return false
+        val index = session.messages.indexOfFirst { it.id == messageId && it.role == "user" }
+        if (index < 0) return false
+        val original = session.messages[index]
+        val clean = text.trim()
+        if ((clean.isEmpty() && original.attachments.isEmpty()) || clean.length > 300_000 || clean == original.content) return false
+        if (regenerate && state.selectedModel == null) {
+            notice("请先选择可用模型。")
+            return false
+        }
+        val now = System.currentTimeMillis()
+        val snapshot = session.copy(id = newId(), title = session.title.take(110) + " · 编辑前快照",
+            updatedAt = now, pinned = false, isEditSnapshot = true)
+        val edited = session.copy(messages = session.messages.take(index) + original.copy(content = clean),
+            compaction = null, updatedAt = now)
+        mutable.update { current -> current.copy(
+            sessions = listOf(snapshot) + current.sessions.map { if (it.id == session.id) edited else it },
+            searchTargetMessageId = null) }
+        persist()
+        if (regenerate) generate(edited.id, edited.messages)
+        else notice("已保存编辑。完整原对话可在聊天历史的编辑前快照中找回。")
+        return true
     }
     fun deleteFrom(messageId:String) {
         if(mutable.value.generating)return
@@ -520,7 +549,7 @@ class AmoreViewModel private constructor(application: Application,
     suspend fun marketItems(kind: MarketKind?, query: String): List<MarketItem> =
         withContext(io) { api.marketItems(kind?.api ?: "ALL", query) }
     suspend fun marketLimit(): Long = withContext(io) { api.marketLimit() }
-    suspend fun marketDelete(id: Long) = read { token -> withContext(io) { api.marketDelete(token, id) } }
+    suspend fun marketDelete(id: Long) = writeOnce { token -> withContext(io) { api.marketDelete(token, id) } }
     suspend fun marketUpload(uri: Uri, kind: MarketKind, title: String, description: String): MarketItem {
         if (title.trim().isEmpty() || title.length > 120 || description.length > 1000) throw AppFailure("validation", "标题需为 1–120 字，说明不能超过 1000 字。")
         val context = getApplication<Application>()
@@ -550,7 +579,7 @@ class AmoreViewModel private constructor(application: Application,
                     }
                 } ?: throw AppFailure("file", "无法读取所选文件。")
             }
-            return read { token -> withContext(io) { api.marketUpload(token, temp, name, kind, title.trim(), description.trim()) } }
+            return writeOnce { token -> withContext(io) { api.marketUpload(token, temp, name, kind, title.trim(), description.trim()) } }
         } finally { temp.delete() }
     }
     suspend fun marketDownload(item: MarketItem, destination: Uri): String {

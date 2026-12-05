@@ -63,23 +63,18 @@ object ArchiveCodec {
                 val m = Wire.obj(item)
                 val role = Wire.string(m, "role")
                 if (role != "user" && role != "assistant") Wire.fail("archive_role")
-                val rawStatus = Wire.string(m, "status", "done")
-                if (rawStatus !in setOf("done", "complete", "streaming", "failed")) Wire.fail("archive_status")
-                val status = when (rawStatus) { "streaming" -> "failed"; "complete" -> "done"; else -> rawStatus }
-                ChatMessage(Wire.id(m), role, Wire.string(m, "content"), Wire.string(m, "reasoning"),
-                    Wire.long(m, "createdAt", 0), status,
-                    if (rawStatus == "streaming") INTERRUPTED else Wire.string(m, "failure"),
-                    Wire.list(m, "attachments").also { if (it.size > 1024) Wire.fail("archive_too_large") }.map {
-                        val a = Wire.obj(it)
-                        Attachment(Wire.id(a), Wire.string(a, "name", "附件"), Wire.string(a, "mime", "application/octet-stream"),
-                            Wire.string(a, "localPath"), Wire.string(a, "text"), Wire.bool(a, "missing", false),
-                            Wire.bool(a, "localOnly", false))
-                    }, Wire.list(m, "sources").also { if (it.size > 256) Wire.fail("archive_too_large") }.map {
-                        val source = Wire.obj(it)
-                        val url = Wire.string(source, "url")
-                        if (!Wire.safeLink(url)) Wire.fail("archive_url")
-                        WebSource(Wire.string(source, "title"), url)
-                    }, readVote(m), Wire.long(m, "reasoningMillis", 0).also { if (it < 0) Wire.fail("archive_corrupt") })
+                val reply = readReply(m)
+                val versions = Wire.list(m, "otherReplyVersions").map {
+                    if (++count > 50000) Wire.fail("archive_too_large")
+                    readReply(Wire.obj(it))
+                }
+                val versionIndex = Wire.long(m, "replyVersionIndex", 0)
+                if (versionIndex !in 0L..versions.size.toLong() || (role != "assistant" && versions.isNotEmpty())) {
+                    Wire.fail("archive_corrupt")
+                }
+                ChatMessage(Wire.id(m), role, reply.content, reply.reasoning, reply.createdAt, reply.status,
+                    reply.failure, reply.attachments, reply.sources, reply.vote, reply.reasoningMillis,
+                    versions, versionIndex.toInt())
             }
             Wire.unique(messages.map { it.id })
             ChatSession(Wire.id(s), Wire.string(s, "title", "新对话"), messages,
@@ -89,10 +84,34 @@ object ArchiveCodec {
                     val a=Wire.obj(raw)
                     Attachment(Wire.id(a),Wire.string(a,"name","附件"),Wire.string(a,"mime","application/octet-stream"),
                         Wire.string(a,"localPath"),Wire.string(a,"text"),Wire.bool(a,"missing",false),Wire.bool(a,"localOnly",false))
-                }, Wire.string(s,"marketPrompt").takeIf { it.isNotBlank() })
+                }, Wire.string(s,"marketPrompt").takeIf { it.isNotBlank() }, Wire.bool(s, "isEditSnapshot", false))
         }
         Wire.unique(sessions.map { it.id })
         return sessions
+    }
+
+    private fun readReply(m: JSONObject): ReplyVersion {
+        val rawStatus = Wire.string(m, "status", "done")
+        val status = when (rawStatus) {
+            "streaming" -> "failed"
+            "complete" -> "done"
+            "done", "failed" -> rawStatus
+            else -> Wire.fail("archive_status")
+        }
+        val attachments = Wire.list(m, "attachments").also { if (it.size > 1024) Wire.fail("archive_too_large") }.map {
+            val a = Wire.obj(it)
+            Attachment(Wire.id(a), Wire.string(a, "name", "附件"), Wire.string(a, "mime", "application/octet-stream"),
+                Wire.string(a, "localPath"), Wire.string(a, "text"), Wire.bool(a, "missing", false), Wire.bool(a, "localOnly", false))
+        }
+        val sources = Wire.list(m, "sources").also { if (it.size > 256) Wire.fail("archive_too_large") }.map {
+            val source = Wire.obj(it)
+            val url = Wire.string(source, "url")
+            if (!Wire.safeLink(url)) Wire.fail("archive_url")
+            WebSource(Wire.string(source, "title"), url)
+        }
+        return ReplyVersion(Wire.string(m, "content"), Wire.string(m, "reasoning"), Wire.long(m, "createdAt", 0), status,
+            if (rawStatus == "streaming") INTERRUPTED else Wire.string(m, "failure"), attachments, sources,
+            readVote(m), Wire.long(m, "reasoningMillis", 0).also { if (it < 0) Wire.fail("archive_corrupt") })
     }
 
     internal fun readVote(m: JSONObject): Int = Wire.long(m, "vote", 0).also {
@@ -112,18 +131,24 @@ object ArchiveCodec {
         .put("coveredIds", Wire.array(c.coveredIds)).put("digest", c.digest).put("lastUserId", c.lastUserId)
 
     private fun readModel(m: JSONObject): ModelProfile {
-        val url = Wire.string(m, "baseUrl")
-        if (!Wire.safeEndpoint(url)) Wire.fail("archive_endpoint")
+        val server = Wire.bool(m, "server", false)
+        val url = archiveModelBase(Wire.string(m, "baseUrl"), server)
         val max = Wire.long(m, "maxOutput", 4096)
         if (max !in 1..1_000_000) Wire.fail("archive_corrupt")
         return ModelProfile(Wire.id(m), Wire.string(m, "name"), url, Wire.string(m, "model"),
-            Wire.bool(m, "server", false), Wire.bool(m, "thinking", true), Wire.bool(m, "search", false), max.toInt(),
+            server, Wire.bool(m, "thinking", true), Wire.bool(m, "search", false), max.toInt(),
             thinkingProtocol = Wire.string(m, "thinkingProtocol", "auto"),
             stableModel = Wire.string(m, "stableModel", ""),appendV1=Wire.bool(m,"appendV1",true))
     }
 
+    private fun archiveModelBase(raw: String, server: Boolean): String {
+        if (server) return canonicalServerModelBase(raw) ?: Wire.fail("archive_endpoint")
+        if (!Wire.safeEndpoint(raw)) Wire.fail("archive_endpoint")
+        return raw
+    }
+
     private fun model(m: ModelProfile) = JSONObject().put("id", m.id).put("name", m.name)
-        .put("baseUrl", m.baseUrl).put("model", m.model).put("server", m.server)
+        .put("baseUrl", archiveModelBase(m.baseUrl, m.server)).put("model", m.model).put("server", m.server)
         .put("thinking", m.thinking).put("search", m.search).put("maxOutput", m.maxOutput)
         .put("thinkingProtocol", m.thinkingProtocol).put("stableModel",m.stableModel).put("appendV1",m.appendV1)
 
@@ -179,18 +204,27 @@ object ArchiveCodec {
                 .put("missing",a.missing || (portable && a.localPath.isNotEmpty()))
         }))
         .put("marketPrompt", s.marketPrompt ?: JSONObject.NULL)
+        .apply { if (s.isEditSnapshot) put("isEditSnapshot", true) }
         .put("messages", Wire.array(s.messages.map { m ->
-            JSONObject().put("id", m.id).put("role", m.role).put("content", m.content).put("reasoning", m.reasoning)
-                .put("createdAt", m.createdAt).put("status", m.status).put("failure", m.failure)
-                .put("vote", m.vote).put("reasoningMillis", m.reasoningMillis)
-                .put("sources", Wire.array(m.sources.map { JSONObject().put("title", it.title).put("url", it.url) }))
-                .put("attachments", Wire.array(m.attachments.map { a ->
-                    JSONObject().put("id", a.id).put("name", a.name).put("mime", a.mime)
-                        .put("localPath", if (portable) "" else a.localPath)
-                        .put("text", if (portable && a.localOnly && a.mime == "application/json") portableMetadata(a.text) else a.text)
-                        .put("localOnly", a.localOnly)
-                        .put("missing", if (portable) a.localPath.isNotEmpty() || a.missing || (!a.localOnly && a.text.isEmpty()) else a.missing)
-                }))
+            reply(m.replyVersion(), portable).put("id", m.id).put("role", m.role).apply {
+                if (m.otherReplyVersions.isNotEmpty() || m.replyVersionIndex != 0) {
+                    put("otherReplyVersions", Wire.array(m.otherReplyVersions.map { reply(it, portable) }))
+                    put("replyVersionIndex", m.replyVersionIndex)
+                }
+            }
+        }))
+
+    private fun reply(v: ReplyVersion, portable: Boolean): JSONObject = JSONObject()
+        .put("content", v.content).put("reasoning", v.reasoning)
+        .put("createdAt", v.createdAt).put("status", v.status).put("failure", v.failure)
+        .put("vote", v.vote).put("reasoningMillis", v.reasoningMillis)
+        .put("sources", Wire.array(v.sources.map { JSONObject().put("title", it.title).put("url", it.url) }))
+        .put("attachments", Wire.array(v.attachments.map { a ->
+            JSONObject().put("id", a.id).put("name", a.name).put("mime", a.mime)
+                .put("localPath", if (portable) "" else a.localPath)
+                .put("text", if (portable && a.localOnly && a.mime == "application/json") portableMetadata(a.text) else a.text)
+                .put("localOnly", a.localOnly)
+                .put("missing", a.missing || (portable && (a.localPath.isNotEmpty() || (!a.localOnly && a.text.isEmpty()))))
         }))
 }
 
