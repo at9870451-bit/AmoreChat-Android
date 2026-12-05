@@ -349,8 +349,11 @@ class AmoreViewModel private constructor(application: Application,
                 val credential=if(model.server)token() else withContext(io) { secrets.modelKey(model.id) }.orEmpty()
                 if(credential.isBlank())throw AppFailure("config","此模型没有已保存的 API Key，请在设置中填写。")
                 val compacted=compactHistory(sessionId,outgoing,model,credential,ticket)
-                val requestHistory=if(resume==null)compacted else compacted+ChatMessage(role="user",content="请从上一条未完成回复的末尾继续，不要重复已有内容。")
-                if(!ChatPolicy.validContext(requestHistory))throw AppFailure("context","本次有界压缩后仍超出接口消息范围；原文未裁剪，请新建对话或整理历史。")
+                // Local fit is a hard guarantee: the stored transcript keeps every message,
+                // only this request copy drops the oldest turns until it fits.
+                val fitted=ChatPolicy.fitContext(compacted)
+                val requestHistory=if(resume==null)fitted else fitted+ChatMessage(role="user",content="请从上一条未完成回复的末尾继续，不要重复已有内容。")
+                if(!ChatPolicy.validContext(requestHistory))throw AppFailure("context","当前输入超出接口范围且无法在本机安全裁剪，请缩短本条消息。")
                 val request=ChatRequest(model,requestHistory,opts.thinking&&model.thinking,opts.search&&model.search,marketPrompt,libraryPrompt)
                 engine.stream(request,credential) { event ->
                     currentCoroutineContext().ensureActive()
