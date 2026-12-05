@@ -173,7 +173,7 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
     override suspend fun login(username: String, password: String): AuthSession = auth(request("/api/v1/auth/login", body = JSONObject().put("username", username).put("password", password)))
     override suspend fun register(username: String, password: String, inviteCode: String): AuthSession {
         val body = JSONObject().put("username", username).put("password", password).put("inviteCode", inviteCode)
-        fun signIn() = auth(request("/api/v1/auth/login", body = JSONObject().put("username", username).put("password", password)))
+        suspend fun signIn() = auth(request("/api/v1/auth/login", body = JSONObject().put("username", username).put("password", password)))
         return try {
             auth(request("/api/v1/auth/register", body = body))
         } catch (first: AppFailure) {
