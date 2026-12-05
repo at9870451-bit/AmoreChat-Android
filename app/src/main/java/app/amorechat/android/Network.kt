@@ -171,7 +171,24 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
         useCall(server.newCall(serverRequest(path, token, body, origin))) { responseJson(it, true, empty) } to origin
     }
     override suspend fun login(username: String, password: String): AuthSession = auth(request("/api/v1/auth/login", body = JSONObject().put("username", username).put("password", password)))
-    override suspend fun register(username: String, password: String, inviteCode: String): AuthSession = auth(request("/api/v1/auth/register", body = JSONObject().put("username", username).put("password", password).put("inviteCode", inviteCode)))
+    override suspend fun register(username: String, password: String, inviteCode: String): AuthSession {
+        val body = JSONObject().put("username", username).put("password", password).put("inviteCode", inviteCode)
+        fun signIn() = auth(request("/api/v1/auth/login", body = JSONObject().put("username", username).put("password", password)))
+        return try {
+            auth(request("/api/v1/auth/register", body = body))
+        } catch (first: AppFailure) {
+            val retryable = first.kind in setOf("network", "gateway", "timeout")
+            if (!retryable) {
+                // The account may already exist from an earlier attempt whose response was lost.
+                try { return signIn() } catch (_: Exception) { throw first }
+            }
+            try {
+                auth(request("/api/v1/auth/register", body = body))
+            } catch (second: AppFailure) {
+                try { signIn() } catch (_: Exception) { throw second }
+            }
+        }
+    }
     override suspend fun me(token: String): Account = account(request("/api/v1/auth/me", token))
     override suspend fun refresh(refreshToken: String): AuthSession = auth(request("/api/v1/auth/refresh", body = JSONObject().put("refreshToken", refreshToken)))
     override suspend fun logout(token: String) {
