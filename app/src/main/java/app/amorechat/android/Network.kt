@@ -160,8 +160,13 @@ private suspend fun responseJson(response: Response, server: Boolean, emptyAllow
 
 class HttpAmoreApi internal constructor(private val server: OkHttpClient, private val routes: BackendRoutes,
                                         private val deviceId: String = "") : AmoreApi {
-    constructor(context: Context) : this(isolatedClient(), BackendRoutes.shared,
-        runCatching { android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID) }.getOrNull().orEmpty())
+    constructor(context: Context) : this(isolatedClient(), BackendRoutes.shared, androidDeviceId(context))
+
+    companion object {
+        private fun androidDeviceId(context: Context): String = runCatching {
+            android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
+        }.getOrNull().orEmpty()
+    }
 
     private val provider = isolatedClient()
     private suspend fun request(path: String, token: String? = null, body: JSONObject? = null, empty: Boolean = false): JSONObject =
