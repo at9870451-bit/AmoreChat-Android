@@ -31,6 +31,23 @@ private val DarkPalette = darkColorScheme(
     outlineVariant = Color(0xFF303030), error = Color(0xFFFFB4AB),
 )
 
+/** Theme tokens override the stock palette; absent fields keep the original colours. */
+@Composable
+private fun basePalette(dark: Boolean): androidx.compose.material3.ColorScheme {
+    val base = if (dark) DarkPalette else LightPalette
+    val t = ThemeManager.config
+    if (t.isDefault) return base
+    fun c(hex: String?, fallback: Color) = parseThemeColor(hex) ?: fallback
+    return base.copy(
+        primary = c(t.accent, base.primary),
+        background = c(t.background, base.background),
+        onBackground = c(t.cardFg, base.onBackground),
+        surface = c(t.cardBg, base.surface),
+        onSurface = c(t.cardFg, base.onSurface),
+        outlineVariant = c(t.divider, base.outlineVariant),
+    )
+}
+
 @Composable
 fun AmoreTheme(preferences: Preferences, content: @Composable () -> Unit) {
     val dark = when (preferences.appearance) {
@@ -43,6 +60,6 @@ fun AmoreTheme(preferences: Preferences, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalDensity provides Density(
         density.density, density.fontScale * preferences.fontScale.coerceIn(0.85f, 1.5f),
     )) {
-        MaterialTheme(colorScheme = if (dark) DarkPalette else LightPalette, content = content)
+        MaterialTheme(colorScheme = basePalette(dark), content = content)
     }
 }

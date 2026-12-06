@@ -104,6 +104,20 @@ private fun AppearanceUi(vm: AmoreViewModel, state: AppState) {
             }
         }
         MutedNote(tr("跟随系统时，外观随 Android 的深色模式设置变化。"))
+        var studio by remember { mutableStateOf(false) }
+        SectionCard(tr("在线主题")) {
+            Row(Modifier.fillMaxWidth().clickable { studio = true }
+                .heightIn(min = 58.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("主题中心"), Modifier.weight(1f))
+                Text(tr("›"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (studio) {
+            androidx.compose.ui.window.Dialog(onDismissRequest = { studio = false },
+                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+                ThemeStudioSheet(vm) { studio = false }
+            }
+        }
     }
 }
 

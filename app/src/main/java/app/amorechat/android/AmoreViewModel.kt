@@ -58,6 +58,10 @@ class AmoreViewModel private constructor(application: Application,
             }
             try {
                 auth = withContext(io) { secrets.loadSession() }
+                ThemeManager.bind(getApplication()) { auth?.token }
+                withContext(io) {
+                    runCatching { ThemeManager.refreshFromServer(BACKEND_ORIGIN) }
+                }
                 auth?.let { a -> mutable.update { it.copy(account = a.account, accountStatus = if (a.renewalRequired || a.refreshPending) "需要重新登录；本机内容保留" else "本机账户快照，正在连接…") } }
             } catch (_: Exception) { notice("无法读取安全登录状态，请解锁设备后重新登录。") }
             launch { try { val config = api.publicConfig(); mutable.update { it.copy(config = config) } } catch (_: Exception) {} }
@@ -161,6 +165,16 @@ class AmoreViewModel private constructor(application: Application,
         if(mutable.value.generating)return
         mutable.update { it.copy(sessions=emptyList(),currentSessionId="",pendingAttachments=emptyList()) };newSession();persist()
     }
+    fun applyTheme(id: Long, name: String?) {
+        viewModelScope.launch(io) { ThemeManager.applyTheme(BACKEND_ORIGIN, id, name) }
+    }
+
+    fun refreshThemes() {
+        viewModelScope.launch(io) { ThemeManager.refreshFromServer(BACKEND_ORIGIN) }
+    }
+
+    fun resetTheme() = ThemeManager.resetToDefault()
+
     fun preferences(change:(Preferences)->Preferences) { mutable.update { it.copy(preferences=change(it.preferences)) };persist() }
     fun selectModel(id:String) {
         if(mutable.value.generating)return

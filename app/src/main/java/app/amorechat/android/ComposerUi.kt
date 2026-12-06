@@ -57,8 +57,10 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     var cameraBusy by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val dark = when (state.preferences.appearance) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
-    val composerBg = if (dark) Color(0xFF28282A) else Color(0xFFF2F2F5)
-    val composerLine = if (dark) Color(0xFF4D4D4D) else Color(0xFFCCCCCC)
+    val composerBg = ThemeManager.inputBg ?: if (dark) Color(0xFF28282A) else Color(0xFFF2F2F5)
+    val composerLine = ThemeManager.inputBorder ?: if (dark) Color(0xFF4D4D4D) else Color(0xFFCCCCCC)
+    val composerRadius = ThemeManager.inputRadius.dp
+    val composerBorder = ThemeManager.inputBorderWidth.dp
     val lifecycle = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
@@ -116,8 +118,8 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     var previewAttachment by remember { mutableStateOf<Attachment?>(null) }
     LaunchedEffect(state.currentSessionId, model?.id, state.account?.id) { searchConsent = false; error = "" }
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
-        .clip(RoundedCornerShape(29.dp)).background(composerBg)
-        .border(0.7.dp, composerLine, RoundedCornerShape(29.dp))
+        .clip(RoundedCornerShape(composerRadius)).background(composerBg)
+        .border(composerBorder, composerLine, RoundedCornerShape(composerRadius))
         .padding(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 8.dp)) {
         if (error.isNotBlank()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
