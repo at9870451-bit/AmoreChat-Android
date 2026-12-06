@@ -158,8 +158,10 @@ private suspend fun responseJson(response: Response, server: Boolean, emptyAllow
     return root
 }
 
-class HttpAmoreApi internal constructor(private val server: OkHttpClient, private val routes: BackendRoutes) : AmoreApi {
-    constructor(@Suppress("UNUSED_PARAMETER") context: Context) : this(isolatedClient(), BackendRoutes.shared)
+class HttpAmoreApi internal constructor(private val server: OkHttpClient, private val routes: BackendRoutes,
+                                        private val deviceId: String = "") : AmoreApi {
+    constructor(context: Context) : this(isolatedClient(), BackendRoutes.shared,
+        runCatching { android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID) }.getOrNull().orEmpty())
 
     private val provider = isolatedClient()
     private suspend fun request(path: String, token: String? = null, body: JSONObject? = null, empty: Boolean = false): JSONObject =
@@ -172,7 +174,7 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
     }
     override suspend fun login(username: String, password: String): AuthSession = auth(request("/api/v1/auth/login", body = JSONObject().put("username", username).put("password", password)))
     override suspend fun register(username: String, password: String, inviteCode: String): AuthSession {
-        val body = JSONObject().put("username", username).put("password", password).put("inviteCode", inviteCode)
+        val body = JSONObject().put("username", username).put("password", password).put("inviteCode", inviteCode).put("deviceId", deviceId)
         suspend fun signIn() = auth(request("/api/v1/auth/login", body = JSONObject().put("username", username).put("password", password)))
         return try {
             auth(request("/api/v1/auth/register", body = body))
