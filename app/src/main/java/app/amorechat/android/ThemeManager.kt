@@ -4,179 +4,143 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import java.time.Instant
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
-/**
- * Process-wide theme state shared by Compose and plain Kotlin call sites.
- * Reads are synchronous (the value is a Compose snapshot state), writes always
- * happen on the main thread, and every network failure keeps the cached theme.
- */
+data class ThemeSelection(val config: ThemeConfig = ThemeConfig(), val explicit: Boolean = false)
+
+/** Theme changes update Compose presentation without recreating the chat state. */
 object ThemeManager {
     var config by mutableStateOf(ThemeConfig())
         private set
     var gallery by mutableStateOf<List<ThemeSummary>>(emptyList())
         private set
-    var appliedName by mutableStateOf<String?>(null)
+    var favorites by mutableStateOf<List<ThemeSummary>>(emptyList())
         private set
     var busy by mutableStateOf(false)
         private set
     var lastError by mutableStateOf<String?>(null)
         private set
+    val appliedName get() = config.themeName
 
-    private const val PREFS = "standalone.theme"
-    private const val KEY_CONFIG = "config"
-    private const val KEY_NAME = "name"
-    private var appContext: Context? = null
-    private var tokenProvider: () -> String? = { null }
+    private var context: Context? = null
+    private var owner: Long? = null
+    private var bound = false
+    private var explicit = false
+    private var epoch = 0
+    private val operations = Mutex()
+    private val prefs get() = context?.getSharedPreferences("standalone.theme", Context.MODE_PRIVATE)
+    private val scopeKey get() = owner?.toString() ?: "guest"
 
-    fun bind(context: Context, token: () -> String?) {
-        appContext = context.applicationContext
-        tokenProvider = token
-        loadCache()
+    internal fun bind(context: Context, accountID: Long?) {
+        this.context = context.applicationContext
+        selectAccount(accountID)
     }
 
-    private fun loadCache() {
-        val prefs = appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE) ?: return
-        appliedName = prefs.getString(KEY_NAME, null)
-        val raw = prefs.getString(KEY_CONFIG, null) ?: return
-        runCatching { config = ThemeCodec.parseObject(JSONObject(raw)) }
+    internal fun selectAccount(id: Long?) {
+        if (bound && id == owner) return
+        bound = true
+        owner = id
+        epoch++
+        config = load("theme.$scopeKey")?.takeIf { it.available() } ?: ThemeConfig()
+        explicit = prefs?.getBoolean("explicit.$scopeKey", false) == true
+        favorites = emptyList()
+        lastError = null
+        gallery = prefs?.getString("gallery", null)?.let { runCatching { ThemeCodec.summaries(JSONArray(it)) }.getOrNull() }.orEmpty()
+    }
+
+    internal fun draft(): ThemeConfig? = load("draft.$scopeKey")
+
+    internal fun saveDraft(value: ThemeConfig?) {
+        val editor = prefs?.edit() ?: return
+        if (value == null) editor.remove("draft.$scopeKey")
+        else editor.putString("draft.$scopeKey", value.toJson().toString())
+        editor.apply()
+    }
+
+    private fun load(key: String): ThemeConfig? = prefs?.getString(key, null)?.let {
+        runCatching { ThemeCodec.parseObject(JSONObject(it)) }.getOrNull()
     }
 
     private fun persist() {
-        val prefs = appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE) ?: return
-        prefs.edit().putString(KEY_CONFIG, config.toJson().toString()).putString(KEY_NAME, appliedName).apply()
+        prefs?.edit()?.putString("theme.$scopeKey", config.toJson().toString())
+            ?.putBoolean("explicit.$scopeKey", explicit)?.apply()
     }
 
-    // ---------------------------------------------------------------- tokens
+    internal fun expire() {
+        if (!config.available()) { config = ThemeConfig(); persist() }
+    }
 
-    fun color(hex: String?, fallback: Color): Color = parseThemeColor(hex) ?: fallback
+    internal suspend fun refresh(api: AmoreApi, personal: (suspend () -> ThemeSelection)?,
+                                 saved: (suspend () -> List<ThemeSummary>)?) = run {
+        val revision = epoch
+        expire()
+        val catalog = api.themeGallery()
+        if (revision != epoch) return@run
+        gallery = catalog
+        cacheGallery(catalog)
+        val selection = personal?.invoke()
+        if (revision != epoch) return@run
+        if (selection?.explicit == true) {
+            explicit = true
+            config = selection.config.takeIf { it.available() } ?: ThemeConfig()
+            persist()
+        } else if (!explicit) {
+            val now = Instant.now()
+            val festival = catalog.firstOrNull { it.scheduled(now) }
+            if (festival != null) {
+                val candidate = api.themeConfig(festival.id)
+                if (revision != epoch) return@run
+                config = candidate.takeIf { it.available() } ?: ThemeConfig()
+            } else config = ThemeConfig()
+            persist()
+        }
+        val list = saved?.invoke().orEmpty()
+        if (revision == epoch) favorites = list
+    }
 
-    val inputBg: Color? get() = config.inputBar.bg?.let { parseThemeColor(it) }
-    val inputFg: Color? get() = config.inputBar.fg?.let { parseThemeColor(it) }
-    val inputPlaceholder: Color? get() = config.inputBar.placeholder?.let { parseThemeColor(it) }
-    val inputBorder: Color? get() = config.inputBar.borderColor?.let { parseThemeColor(it) }
-    val inputCaret: Color? get() = config.inputBar.caret?.let { parseThemeColor(it) }
-    val inputRadius: Float get() = config.inputBar.radius ?: 29f
-    val inputBorderWidth: Float get() = config.inputBar.borderWidth ?: 0.7f
-    val inputFontSize: Float get() = config.inputBar.fontSize ?: 16.5f
-    val inputAlpha: Float get() = config.inputBar.alpha ?: 1f
-    val userBubbleBg: Color? get() = config.userBubble.bg?.let { parseThemeColor(it) }
-    val assistantBubbleBg: Color? get() = config.assistantBubble.bg?.let { parseThemeColor(it) }
-    val accent: Color get() = parseThemeColor(config.accent) ?: Color(0xFF3363D6)
+    internal suspend fun apply(value: ThemeConfig, upload: suspend () -> Unit) = run {
+        val revision = epoch
+        require(value.available()) { "主题已过期" }
+        upload()
+        if (revision != epoch) return@run
+        explicit = true
+        config = value
+        persist()
+    }
 
-    // ---------------------------------------------------------------- remote
+    internal suspend fun favorite(theme: ThemeSummary, update: suspend () -> Boolean) = run {
+        val revision = epoch
+        val selected = update()
+        if (revision != epoch) return@run
+        favorites = favorites.filterNot { it.id == theme.id } + if (selected) listOf(theme) else emptyList()
+    }
 
-    suspend fun refreshFromServer(baseUrl: String) = withContext(Dispatchers.IO) {
+    internal fun report(error: String?) { lastError = error }
+
+    private suspend fun run(operation: suspend () -> Unit): Boolean = operations.withLock {
         busy = true
+        lastError = null
         try {
-            val token = tokenProvider()
-            gallery = runCatching { fetchSummaries(baseUrl) }.getOrElse { gallery }
-            if (token != null) {
-                val payload = runCatching { get(baseUrl + "/api/v1/user/theme", token) }.getOrNull()
-                val cfg = payload?.optJSONObject("config")
-                if (cfg != null) {
-                    val parsed = ThemeCodec.parseObject(cfg)
-                    withContext(Dispatchers.Main) {
-                        config = parsed
-                        appliedName = payload.optString("themeName").takeIf { it.isNotBlank() && it != "null" }
-                        persist()
-                    }
-                }
-            }
-            lastError = null
-        } catch (e: Exception) {
-            lastError = e.message
-        } finally {
-            withContext(Dispatchers.Main) { busy = false }
-        }
+            operation()
+            true
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (failure: Exception) {
+            lastError = (failure as? AppFailure)?.message ?: "主题操作未完成，请检查连接或配置。"
+            false
+        } finally { busy = false }
     }
 
-    suspend fun applyTheme(baseUrl: String, id: Long, name: String?) = withContext(Dispatchers.IO) {
-        val token = tokenProvider() ?: return@withContext
-        runCatching { post(baseUrl + "/api/v1/user/theme", token, JSONObject().put("themeId", id)) }
-        withContext(Dispatchers.Main) { appliedName = name }
-        refreshFromServer(baseUrl)
+    private fun cacheGallery(catalog: List<ThemeSummary>) {
+        val array = JSONArray()
+        for (item in catalog) array.put(JSONObject().put("id", item.id).put("name", item.name)
+            .put("code", item.code).put("category", item.category).put("version", item.version)
+            .put("official", item.official).put("previewUrl", item.previewUrl)
+            .put("startAt", item.startsAt?.toString()).put("endAt", item.endsAt?.toString()))
+        prefs?.edit()?.putString("gallery", array.toString())?.apply()
     }
-
-    suspend fun applyCustom(baseUrl: String, cfg: ThemeConfig) = withContext(Dispatchers.IO) {
-        withContext(Dispatchers.Main) { config = cfg; persist() }
-        val token = tokenProvider() ?: return@withContext
-        runCatching {
-            post(baseUrl + "/api/v1/user/theme/custom", token, JSONObject().put("config", cfg.toJson()))
-        }
-    }
-
-    fun resetToDefault() {
-        config = ThemeConfig()
-        appliedName = null
-        appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.clear()?.apply()
-    }
-
-    private fun fetchSummaries(baseUrl: String): List<ThemeSummary> {
-        val conn = URL(baseUrl + "/api/v1/themes").openConnection() as HttpURLConnection
-        conn.connectTimeout = 12_000
-        conn.readTimeout = 20_000
-        tokenProvider()?.let { conn.setRequestProperty("Authorization", "Bearer $it") }
-        return conn.inputStream.bufferedReader().use { reader ->
-            ThemeCodec.summaries(org.json.JSONArray(reader.readText()))
-        }.also { conn.disconnect() }
-    }
-
-    private fun get(url: String, token: String): JSONObject? = request(url, token, null)
-
-    private fun post(url: String, token: String, body: JSONObject): JSONObject? = request(url, token, body)
-
-    private fun request(url: String, token: String, body: JSONObject?): JSONObject? {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.connectTimeout = 12_000
-        conn.readTimeout = 20_000
-        conn.setRequestProperty("Authorization", "Bearer $token")
-        if (body != null) {
-            conn.requestMethod = "POST"
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.doOutput = true
-            conn.outputStream.use { it.write(body.toString().toByteArray()) }
-        }
-        val text = (if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream)
-            ?.bufferedReader()?.use { it.readText() }.orEmpty()
-        conn.disconnect()
-        return text.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
-    }
-}
-
-/** Serialises the same protocol v1 shape the server stores. */
-fun ThemeConfig.toJson(): JSONObject = JSONObject().apply {
-    put("schema_version", schemaVersion)
-    themeId?.let { put("theme_id", it) }
-    themeName?.let { put("theme_name", it) }
-    put("background", JSONObject().put("type", "color").put("color", background ?: "#FFFFFF"))
-    put("user_bubble", JSONObject().apply {
-        userBubble.bg?.let { put("bg", it) }
-        userBubble.fg?.let { put("fg", it) }
-        userBubble.radius?.let { put("radius", it) }
-    })
-    put("assistant_bubble", JSONObject().apply {
-        assistantBubble.bg?.let { put("bg", it) }
-        assistantBubble.fg?.let { put("fg", it) }
-        assistantBubble.radius?.let { put("radius", it) }
-    })
-    put("input_bar", JSONObject().apply {
-        inputBar.bg?.let { put("bg", it) }
-        inputBar.fg?.let { put("fg", it) }
-        inputBar.placeholder?.let { put("placeholder", it) }
-        inputBar.borderColor?.let { put("borderColor", it) }
-        inputBar.radius?.let { put("radius", it) }
-        inputBar.borderWidth?.let { put("borderWidth", it) }
-        inputBar.alpha?.let { put("alpha", it) }
-        inputBar.blur?.let { put("blur", it) }
-        inputBar.fontSize?.let { put("fontSize", it) }
-        inputBar.caret?.let { put("caret", it) }
-        inputBar.imageUrl?.let { put("imageUrl", it) }
-    })
-    accent?.let { put("buttons", JSONObject().put("primaryBg", it)) }
 }

@@ -1,0 +1,177 @@
+package app.amorechat.android
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import java.io.File
+import java.io.InputStream
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import kotlin.math.cos
+import kotlin.math.sin
+
+private const val IMAGE_LIMIT = 16 * 1024 * 1024
+private val imageClient by lazy { isolatedClient().newBuilder().callTimeout(20, TimeUnit.SECONDS).build() }
+
+private fun InputStream.raster(target: File) {
+    target.outputStream().use { output ->
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val length = read(buffer)
+            if (length < 0) break
+            total += length
+            require(total <= IMAGE_LIMIT) { "主题图片超过 16 MB" }
+            output.write(buffer, 0, length)
+        }
+        require(total > 0)
+    }
+}
+
+private fun decodeRaster(file: File, maxSide: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth !in 1..16384 || bounds.outHeight !in 1..16384) return null
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxSide) sample *= 2
+    return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+}
+
+internal fun prepareThemeUpload(context: Context, uri: Uri, output: File) {
+    val temp = File.createTempFile("picked-theme-", ".raster", context.cacheDir)
+    try {
+        requireNotNull(context.contentResolver.openInputStream(uri)).use { it.raster(temp) }
+        val bitmap = requireNotNull(decodeRaster(temp, 2048)) { "无法读取主题图片" }
+        try {
+            output.outputStream().use { require(bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it)) }
+        } finally { bitmap.recycle() }
+    } finally { temp.delete() }
+}
+
+@Composable
+internal fun ThemeImage(url: String?, modifier: Modifier, fit: String? = null,
+                        scale: Float = 1f, x: Float = 0.5f, y: Float = 0.5f) {
+    val context = LocalContext.current.applicationContext
+    val image by produceState<ImageBitmap?>(null, context, url) {
+        value = null
+        val reference = url?.takeIf(::themeImageReference) ?: return@produceState
+        value = withContext(Dispatchers.IO) {
+            try {
+                if (reference.startsWith("/theme-presets/")) {
+                    val bundled = try {
+                        context.assets.open(reference.removePrefix("/")).use { BitmapFactory.decodeStream(it) }
+                    } catch (_: java.io.FileNotFoundException) { null }
+                    if (bundled != null) return@withContext bundled.asImageBitmap()
+                }
+                val cache = File(context.cacheDir, "theme-images").apply { mkdirs() }
+                val hash = MessageDigest.getInstance("SHA-256").digest(reference.toByteArray()).joinToString("") { "%02x".format(it) }
+                val file = File(cache, "$hash.img")
+                val hit = file.takeIf(File::isFile)?.let { decodeRaster(it, 1536) }
+                if (hit != null) { file.setLastModified(System.currentTimeMillis()); return@withContext hit.asImageBitmap() }
+                val remote = if (reference.startsWith('/')) BackendRoutes.shared.select().url + reference else reference
+                val request = Request.Builder().url(remote).header("Accept", "image/png,image/jpeg,image/webp").build()
+                val temp = File.createTempFile("theme-", ".tmp", cache)
+                try {
+                    useCall(imageClient.newCall(request)) { response ->
+                        val body = requireNotNull(response.body)
+                        val type = body.contentType()?.let { "${it.type}/${it.subtype}" }
+                        require(response.isSuccessful && type in setOf("image/png", "image/jpeg", "image/webp") && body.contentLength() <= IMAGE_LIMIT)
+                        body.byteStream().use { it.raster(temp) }
+                    }
+                    val decoded = decodeRaster(temp, 1536) ?: return@withContext null
+                    temp.renameTo(file)
+                    cache.listFiles { f -> f.extension == "img" }?.sortedByDescending(File::lastModified)
+                        ?.drop(24)?.forEach(File::delete)
+                    decoded.asImageBitmap()
+                } finally { temp.delete() }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+        }
+    }
+    image?.let {
+        Image(it, null, modifier.graphicsLayer { scaleX = scale; scaleY = scale },
+            alignment = BiasAlignment((x - 0.5f) * 2f, (y - 0.5f) * 2f),
+            contentScale = if (fit == "fit") ContentScale.Fit else ContentScale.Crop)
+    }
+}
+
+@Composable
+internal fun ThemeBackground(style: ThemeStyle, modifier: Modifier, fallback: Color, imageFallback: String? = null) {
+    val alpha = style.alpha ?: 1f
+    val blur = style.number("blur", 0f..64f) ?: 0f
+    val angle = (style.number("angle", 0f..360f) ?: 90f) * Math.PI / 180
+    val colors = style.colors()
+    Box(modifier.clip(RoundedCornerShape(0.dp)).semantics { hideFromAccessibility() }.background(fallback)) {
+        val layer = Modifier.matchParentSize().blur(blur.dp).graphicsLayer { this.alpha = alpha }
+        when (style.text("type")) {
+            "gradient" -> if (colors.size >= 2) Canvas(layer) {
+                val vector = Offset(sin(angle).toFloat() * size.width, -cos(angle).toFloat() * size.height) * 0.5f
+                drawRect(Brush.linearGradient(colors, center - vector, center + vector))
+            }
+            "image" -> ThemeImage(style.imageUrl ?: imageFallback, layer, style.text("fit"), style.number("scale", 1f..3f) ?: 1f,
+                style.number("cropX", 0f..1f) ?: 0.5f, style.number("cropY", 0f..1f) ?: 0.5f)
+            else -> Box(layer.background(style.color("color", fallback)))
+        }
+        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = style.number("overlayAlpha", 0f..1f) ?: 0f)))
+    }
+}
+
+@Composable
+internal fun ThemeSurface(style: ThemeStyle, modifier: Modifier, fallback: Color, radius: Float,
+                          border: Color = Color.Transparent, width: Float = 0f, content: @Composable BoxScope.() -> Unit) {
+    val shape = RoundedCornerShape((style.radius ?: radius).dp)
+    val shadow = style.number("shadow", 0f..64f) ?: 0f
+    val shadowColor = style.color("shadowColor", Color.Black)
+    val stroke = style.number("borderWidth", 0f..8f) ?: width
+    val paint = style.color("bg", fallback)
+    Box(modifier.shadow(shadow.dp, shape, clip = false, ambientColor = shadowColor, spotColor = shadowColor)
+        .clip(shape).then(if (stroke > 0f) Modifier.border(stroke.dp, style.color("borderColor", border), shape) else Modifier)) {
+        val alpha = (style.alpha ?: 1f) * (style.number("glassAlpha", 0f..1f) ?: 1f)
+        val layer = Modifier.matchParentSize().blur((style.number("blur", 0f..64f) ?: 0f).dp)
+            .graphicsLayer { this.alpha = alpha }
+        Box(layer.background(paint))
+        ThemeImage(style.imageUrl, layer)
+        content()
+    }
+}
+
+internal fun ThemeStyle.weight(fallback: FontWeight = FontWeight.Normal): FontWeight = when (text("fontWeight")) {
+    "medium" -> FontWeight.Medium
+    "semibold" -> FontWeight.SemiBold
+    "bold" -> FontWeight.Bold
+    "regular" -> FontWeight.Normal
+    else -> fallback
+}

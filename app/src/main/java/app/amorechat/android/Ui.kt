@@ -57,6 +57,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -66,6 +69,15 @@ import java.util.Locale
 @Composable
 fun AmoreApp(vm: AmoreViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    LaunchedEffect(state.account?.id, state.loading, lifecycle) {
+        if (!state.loading) ThemeManager.selectAccount(state.account?.id)
+        if (!state.loading && lifecycle.isAtLeast(Lifecycle.State.RESUMED)) {
+            ThemeManager.expire()
+            vm.refreshThemes()
+            while (true) { delay(60_000); ThemeManager.expire() }
+        }
+    }
     var settings by rememberSaveable { mutableStateOf(false) }
     var models by rememberSaveable { mutableStateOf(false) }
     var picker by remember { mutableStateOf(false) }
@@ -88,9 +100,6 @@ fun AmoreApp(vm: AmoreViewModel) {
        CompositionLocalProvider(LocalSpeechController provides speech) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-                // Festival ambience sits above the canvas but below all controls,
-                // so it never steals input from the composer or message list.
-                ThemeAmbient(Modifier.fillMaxSize().zIndex(-1f))
                 when {
                     contextPage == "persona" -> PersonaScreen(vm) { contextPage = "" }
                     contextPage == "worldbook" -> WorldBookScreen(vm) { contextPage = "" }
@@ -101,7 +110,12 @@ fun AmoreApp(vm: AmoreViewModel) {
                         val full=maxWidth
                         val offset by animateDpAsState(if(drawerOpen)width else 0.dp,tween(270),label="drawer")
                         Box(Modifier.width(width).fillMaxHeight().background(MaterialTheme.colorScheme.background).zIndex(if (drawerOpen) 2f else 0f)) {
-                            HistoryDrawer(vm,state,onSelect={drawerOpen=false},onSettings={settings=true;drawerOpen=false})
+                            val drawer = ThemeManager.config.navigation.child("drawer")
+                            ThemeBackground(ThemeManager.config.page("sidebar"), Modifier.matchParentSize(),
+                                drawer.color("bg", MaterialTheme.colorScheme.background))
+                            CompositionLocalProvider(LocalContentColor provides drawer.color("fg", MaterialTheme.colorScheme.onBackground)) {
+                                HistoryDrawer(vm,state,onSelect={drawerOpen=false},onSettings={settings=true;drawerOpen=false})
+                            }
                         }
                         var drag by remember { mutableFloatStateOf(0f) }
                         var allowed by remember { mutableStateOf(false) }
@@ -120,6 +134,12 @@ fun AmoreApp(vm: AmoreViewModel) {
                                         onDragEnd={if(allowed) { if(drag>with(density){80.dp.toPx()})drawerOpen=true; if(drag< -with(density){72.dp.toPx()})drawerOpen=false }},
                                         onHorizontalDrag={change,amount->if(allowed){drag+=amount;change.consume()}})
                                 }) {
+                            Box(Modifier.fillMaxSize()) {
+                            val cfg = ThemeManager.config
+                            ThemeBackground(cfg.page("chat"), Modifier.matchParentSize(), MaterialTheme.colorScheme.background,
+                                cfg.assets.text("background"))
+                            ThemeAmbient(Modifier.matchParentSize())
+                            FestivalSplash(cfg, Modifier.matchParentSize())
                             Column(Modifier.fillMaxSize()) {
                                 ChatHeader(state,onHistory={drawerOpen=true},onModel={picker=true},onNew=vm::newSession,
                                     onMarket={market=true}, onPersona={contextPage="persona"}, onWorldBook={contextPage="worldbook"},
@@ -140,6 +160,7 @@ fun AmoreApp(vm: AmoreViewModel) {
                                 Composer(vm,state,onModels={models=true})
                             }
                             if(drawerOpen)Box(Modifier.fillMaxSize().clickable { drawerOpen=false })
+                            }
                         }
                     }
                 }
@@ -178,33 +199,41 @@ fun AmoreApp(vm: AmoreViewModel) {
 
 @Composable
 private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Unit, onNew: () -> Unit, onMarket: () -> Unit, onPersona: () -> Unit, onWorldBook: () -> Unit, onMute:()->Unit) {
+    val nav = ThemeManager.config.navigation
+    val iconStyle = ThemeManager.config.icons
+    val color = nav.color("fg", MaterialTheme.colorScheme.onSurface)
+    val size = iconStyle.number("size", 10f..32f)
+    val paint = nav.color("bg", MaterialTheme.colorScheme.surfaceContainer)
+    val border = nav.color("divider", MaterialTheme.colorScheme.outline)
+    val chrome = nav.over(ThemeManager.config.glass)
+    ThemeSurface(chrome, Modifier.fillMaxWidth(), Color.Transparent, 0f) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.68f)),
+        Surface(shape = CircleShape, color = paint,
+            border = BorderStroke(0.5.dp, border.copy(alpha = 0.68f)),
             modifier = Modifier.size(44.dp).clickable(onClick = onHistory)) {
-            Box(contentAlignment = Alignment.Center) { MenuLines(MaterialTheme.colorScheme.onSurface) }
+            Box(contentAlignment = Alignment.Center) { MenuLines(iconStyle.color("tint", color)) }
         }
         if (state.current?.messages.orEmpty().isNotEmpty()) {
             Box(Modifier.weight(1f).heightIn(min = 44.dp).clickable(onClick = onModel), contentAlignment = Alignment.CenterStart) {
                 Text(state.current?.title ?: "新对话", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    fontSize = 16.sp, style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onBackground)
+                    fontSize = (nav.number("titleSize", 10f..36f) ?: 16f).sp, style = MaterialTheme.typography.bodyLarge,
+                    color = color)
             }
         } else Spacer(Modifier.weight(1f))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(1.dp),
             modifier = Modifier.height(44.dp).clip(RoundedCornerShape(22.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .border(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.68f), RoundedCornerShape(22.dp))) {
+                .background(paint)
+                .border(0.5.dp, border.copy(alpha = 0.68f), RoundedCornerShape(22.dp))) {
             IconButton(onClick = onMute, modifier = Modifier.size(44.dp)) {
                 Icon(if (state.preferences.muted) Icons.Outlined.VolumeOff else Icons.Filled.VolumeUp,
-                    if (state.preferences.muted) "开启朗读" else "静音朗读", Modifier.size(19.dp))
+                    if (state.preferences.muted) "开启朗读" else "静音朗读", Modifier.size((size ?: 19f).dp), tint = iconStyle.color("tint", color))
             }
             var newMenu by remember { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { newMenu = true }, enabled = !state.loading && !state.generating,
                     modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Outlined.AddComment, "新建对话或打开市场", Modifier.size(20.dp))
+                    Icon(Icons.Outlined.AddComment, "新建对话或打开市场", Modifier.size((size ?: 20f).dp), tint = iconStyle.color("tint", color))
                 }
                 DropdownMenu(newMenu, { newMenu = false }) {
                     DropdownMenuItem(text = { Text(tr("新建对话")) }, onClick = { newMenu = false; onNew() })
@@ -215,6 +244,8 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
             }
         }
     }
+}
+
 }
 
 /** Two stacked width-varied lines from the iOS header button. */

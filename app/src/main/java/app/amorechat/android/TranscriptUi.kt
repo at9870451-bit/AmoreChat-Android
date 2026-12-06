@@ -189,14 +189,26 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
             }
             RowKind.Content -> {
                 val content = message.content.substring(row.start, row.end)
+                val cfg = ThemeManager.config
+                val style = if (user) cfg.userBubble else cfg.assistantBubble
+                val limit = style.number("maxWidthRatio", 0.35f..1f)
+                val width = if (limit == null) Modifier.widthIn(max = if (user) 300.dp else 590.dp) else Modifier.fillMaxWidth(limit)
                 if (user) UserMessageMenu(vm, state, message) { open ->
-                    Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.widthIn(max = 300.dp).combinedClickable(onClick = {}, onLongClick = open)) {
-                        Text(content, style = MaterialTheme.typography.bodyLarge, fontSize = 16.5.sp,
-                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp))
+                    val click = width.combinedClickable(onClick = {}, onLongClick = open)
+                    val body: @Composable () -> Unit = {
+                        Text(content, style = MaterialTheme.typography.bodyLarge,
+                            fontSize = style.number("fontSize", 10f..36f)?.sp ?: MaterialTheme.typography.bodyLarge.fontSize,
+                            fontWeight = style.weight(), color = style.color("fg", MaterialTheme.colorScheme.onSurface),
+                            modifier = Modifier.padding(horizontal = (style.number("paddingX", 0f..64f) ?: 15f).dp,
+                                vertical = (style.number("paddingY", 0f..64f) ?: 11f).dp))
                     }
-                } else Box(Modifier.widthIn(max = 590.dp)) { MarkdownUi(content) }
+                    if (!style.present) Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = click) { body() }
+                    else ThemeSurface(style, click, MaterialTheme.colorScheme.surfaceContainerHigh, 23f) { body() }
+                } else if (style.present) ThemeSurface(style, width, Color.Transparent, 20f) {
+                    MarkdownUi(content, Modifier.padding(horizontal = (style.number("paddingX", 0f..64f) ?: 12f).dp,
+                        vertical = (style.number("paddingY", 0f..64f) ?: 8f).dp), style)
+                } else Box(width) { MarkdownUi(content) }
             }
             RowKind.Actions -> if (user) UserMessageActions(vm, state, message) else MessageActions(vm, state, message, active)
         }
@@ -383,8 +395,12 @@ private fun EditMessageDialog(message: ChatMessage, canEdit: Boolean, hasModel: 
 @Composable
 private fun CompactAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
                           tint: Color, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(Modifier.size(32.dp).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, label, Modifier.size(20.dp), tint = if (enabled) tint else tint.copy(alpha = .35f))
+    val style = ThemeManager.config.cards.child("actionBar")
+    ThemeSurface(style, Modifier.size(32.dp).clickable(enabled = enabled, onClick = onClick), Color.Transparent, 8f) {
+        val icons = ThemeManager.config.icons
+        val paint = style.color("fg", icons.color("tint", tint))
+        Icon(icon, label, Modifier.align(Alignment.Center).size((icons.number("size", 10f..32f) ?: 20f).dp),
+            tint = if (enabled) paint else paint.copy(alpha = .35f))
     }
 }
 

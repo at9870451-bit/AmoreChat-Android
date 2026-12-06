@@ -35,10 +35,14 @@ internal fun IosSettingsSheet(title: String = "设置", onClose: () -> Unit, onB
     Dialog(onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false, dismissOnClickOutside = false)) {
         Column(Modifier.fillMaxSize().background(Color(0x66000000))) {
-            Column(Modifier.fillMaxSize().padding(top = 38.dp).graphicsLayer { this.alpha = alpha }
-                .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerLow)) {
-                Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
+            val config = ThemeManager.config
+            val nav = config.navigation
+            Box(Modifier.fillMaxSize().padding(top = 38.dp).graphicsLayer { this.alpha = alpha }
+                .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))) {
+            ThemeBackground(config.page("settings"), Modifier.matchParentSize(), MaterialTheme.colorScheme.surfaceContainerLow)
+            Column(Modifier.fillMaxSize()) {
+                val fg = nav.color("fg", MaterialTheme.colorScheme.onSurface)
+                Row(Modifier.fillMaxWidth().height(56.dp).background(nav.color("bg", Color.Transparent)).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     if (onBack != null) {
                         IconButton(onClick = onBack, modifier = Modifier.size(46.dp)) {
@@ -46,7 +50,7 @@ internal fun IosSettingsSheet(title: String = "设置", onClose: () -> Unit, onB
                         }
                     } else Spacer(Modifier.width(46.dp))
                     Text(tr(title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                        textAlign = TextAlign.Center)
+                        color = fg, textAlign = TextAlign.Center)
                     Box(Modifier.size(42.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface)
                         .clickable(onClick = onClose), contentAlignment = Alignment.Center) {
                         Icon(Icons.Outlined.Close, tr("关闭设置"), Modifier.size(23.dp))
@@ -54,6 +58,7 @@ internal fun IosSettingsSheet(title: String = "设置", onClose: () -> Unit, onB
                     Spacer(Modifier.width(4.dp))
                 }
                 Column(Modifier.fillMaxWidth().weight(1f), content=content)
+            }
             }
         }
     }

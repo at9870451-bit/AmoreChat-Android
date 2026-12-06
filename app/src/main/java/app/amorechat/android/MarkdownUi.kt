@@ -46,11 +46,11 @@ private class LocalCodeGrammar : GrammarLocator {
 }
 
 @Composable
-internal fun MarkdownUi(content:String,modifier:Modifier=Modifier) {
+internal fun MarkdownUi(content:String,modifier:Modifier=Modifier,theme:ThemeStyle=ThemeStyle()) {
     val context=LocalContext.current
     val blocks=remember(content) { Regex("```([^\\n`]*)\\n([\\s\\S]*?)```").findAll(content).map { it.groupValues[1] to it.groupValues[2] }.toList() }
     androidx.compose.foundation.layout.Column(modifier) {
-        MarkdownBody(content)
+        MarkdownBody(content, theme = theme)
         blocks.forEachIndexed { index,(language,code) ->
             androidx.compose.material3.TextButton(onClick={copyText(context,code,"code")}) {
                 androidx.compose.material3.Text(tr("复制代码")+" ${index+1} "+language)
@@ -59,13 +59,18 @@ internal fun MarkdownUi(content:String,modifier:Modifier=Modifier) {
     }
 }
 @Composable
-private fun MarkdownBody(content: String, modifier: Modifier = Modifier) {
+private fun MarkdownBody(content: String, modifier: Modifier = Modifier, theme: ThemeStyle) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val color = MaterialTheme.colorScheme.onSurface.toArgb()
+    val color = theme.color("fg", MaterialTheme.colorScheme.onSurface).toArgb()
     val link = MaterialTheme.colorScheme.primary.toArgb()
     val code = MaterialTheme.colorScheme.surfaceContainerHigh.toArgb()
-    val textSize = with(density) { 16.5.sp.toPx() }
+    val typography = ThemeManager.config.typography
+    val font = theme.number("fontSize", 10f..36f) ?: typography.number("bodySize", 10f..36f) ?: 16.5f
+    val weight = theme.weight().weight
+    val family = typography.text("fontFamily")?.takeIf { it in setOf("sans-serif", "serif", "monospace") } ?: "sans-serif"
+    val textSize = with(density) { font.sp.toPx() }
+    val lineHeight = typography.number("lineHeight", 1f..2.5f) ?: 1.18f
     val renderer = remember(context, textSize, color, link, code) {
         Markwon.builder(context)
             .usePlugin(io.noties.markwon.inlineparser.MarkwonInlineParserPlugin.create())
@@ -112,6 +117,10 @@ private fun MarkdownBody(content: String, modifier: Modifier = Modifier) {
         view.setTextColor(color)
         view.setLinkTextColor(link)
         view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSize)
+        view.setLineSpacing(0f, lineHeight)
+        val typeface = android.graphics.Typeface.create(family, android.graphics.Typeface.NORMAL)
+        view.typeface = if (android.os.Build.VERSION.SDK_INT >= 28) android.graphics.Typeface.create(typeface, weight, false)
+            else android.graphics.Typeface.create(typeface, if (weight >= 600) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
         val next = rendered ?: content
         if (view.tag !== next) {
             if (next is android.text.Spanned) renderer.setParsedMarkdown(view, next) else view.text = next

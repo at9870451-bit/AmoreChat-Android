@@ -27,7 +27,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /** Android system recognition only. A result is a draft edit, never a send action or saved recording. */
 @Composable
-internal fun HoldToTalkInput(vm:AmoreViewModel,state:AppState) {
+internal fun HoldToTalkInput(vm:AmoreViewModel,state:AppState,onListeningChange:(Boolean)->Unit = {}) {
     val context=LocalContext.current
     val owner=LocalLifecycleOwner.current
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
@@ -74,6 +74,7 @@ internal fun HoldToTalkInput(vm:AmoreViewModel,state:AppState) {
         onDispose { owner.lifecycle.removeObserver(observer);accepting=false;recognizer?.cancel();recognizer?.destroy();recognizer=null }
     }
     LaunchedEffect(state.currentSessionId,state.account?.id,state.generating) { cancel() }
+    LaunchedEffect(listening) { onListeningChange(listening) }
     Column {
         Box(Modifier.fillMaxWidth().heightIn(min=52.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh,RoundedCornerShape(18.dp))
             .pointerInput(state.currentSessionId,state.generating,recognizer) {

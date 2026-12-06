@@ -40,10 +40,16 @@ private fun basePalette(dark: Boolean): androidx.compose.material3.ColorScheme {
     fun c(hex: String?, fallback: Color) = parseThemeColor(hex) ?: fallback
     return base.copy(
         primary = c(t.accent, base.primary),
+        onPrimary = t.buttons.color("primaryFg", base.onPrimary),
         background = c(t.background, base.background),
-        onBackground = c(t.cardFg, base.onBackground),
+        onBackground = t.typography.color("fg", c(t.cardFg, base.onBackground)),
         surface = c(t.cardBg, base.surface),
-        onSurface = c(t.cardFg, base.onSurface),
+        surfaceContainer = c(t.cardBg, base.surfaceContainer),
+        surfaceContainerLow = c(t.cardBg, base.surfaceContainerLow),
+        surfaceContainerHigh = c(t.cardBg, base.surfaceContainerHigh),
+        onSurface = t.typography.color("fg", c(t.cardFg, base.onSurface)),
+        onSurfaceVariant = t.typography.color("muted", base.onSurfaceVariant),
+        outline = c(t.divider, base.outline),
         outlineVariant = c(t.divider, base.outlineVariant),
     )
 }
