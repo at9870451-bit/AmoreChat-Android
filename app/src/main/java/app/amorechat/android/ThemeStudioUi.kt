@@ -27,6 +27,7 @@ fun ThemeStudioSheet(vm: AmoreViewModel, onClose: () -> Unit) {
     val gallery = ThemeManager.gallery
     val busy = ThemeManager.busy
     var notice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { vm.refreshThemes() }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize()) {

@@ -58,10 +58,9 @@ class AmoreViewModel private constructor(application: Application,
             }
             try {
                 auth = withContext(io) { secrets.loadSession() }
+                // Cache only: the network refresh happens lazily when the theme
+                // centre is opened, so startup (and unit tests) stay offline-safe.
                 ThemeManager.bind(getApplication()) { auth?.token }
-                withContext(io) {
-                    runCatching { ThemeManager.refreshFromServer(BACKEND_ORIGIN) }
-                }
                 auth?.let { a -> mutable.update { it.copy(account = a.account, accountStatus = if (a.renewalRequired || a.refreshPending) "需要重新登录；本机内容保留" else "本机账户快照，正在连接…") } }
             } catch (_: Exception) { notice("无法读取安全登录状态，请解锁设备后重新登录。") }
             launch { try { val config = api.publicConfig(); mutable.update { it.copy(config = config) } } catch (_: Exception) {} }
