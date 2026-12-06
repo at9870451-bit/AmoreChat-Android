@@ -88,6 +88,9 @@ fun AmoreApp(vm: AmoreViewModel) {
        CompositionLocalProvider(LocalSpeechController provides speech) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+                // Festival ambience sits above the canvas but below all controls,
+                // so it never steals input from the composer or message list.
+                ThemeAmbient(Modifier.fillMaxSize().zIndex(-1f))
                 when {
                     contextPage == "persona" -> PersonaScreen(vm) { contextPage = "" }
                     contextPage == "worldbook" -> WorldBookScreen(vm) { contextPage = "" }

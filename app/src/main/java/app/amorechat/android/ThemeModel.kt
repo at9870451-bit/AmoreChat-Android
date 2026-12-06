@@ -40,6 +40,11 @@ data class ThemeBubble(
     val maxWidthRatio: Float? = null,
 )
 
+data class ThemeAnimations(
+    val snow: Boolean = false, val snowDensity: Float = 30f, val snowSpeed: Float = 1f,
+    val fireworks: Boolean = false, val fireworkDensity: Float = 12f,
+)
+
 data class ThemeConfig(
     val schemaVersion: Int = 1,
     val themeId: Long? = null,
@@ -54,6 +59,7 @@ data class ThemeConfig(
     val cardBg: String? = null,
     val cardFg: String? = null,
     val divider: String? = null,
+    val animations: ThemeAnimations = ThemeAnimations(),
 ) {
     val isDefault: Boolean get() = themeId == null && themeName == null
 }
@@ -108,6 +114,15 @@ object ThemeCodec {
             cardBg = cards?.optString("bg")?.takeIf { it.isNotBlank() },
             cardFg = cards?.optString("fg")?.takeIf { it.isNotBlank() },
             divider = nav?.optString("divider")?.takeIf { it.isNotBlank() },
+            animations = root.optJSONObject("animations")?.let { a ->
+                ThemeAnimations(
+                    snow = a.optJSONObject("snow")?.optBoolean("enabled", false) == true,
+                    snowDensity = a.optJSONObject("snow")?.optDouble("density", 30.0)?.toFloat() ?: 30f,
+                    snowSpeed = a.optJSONObject("snow")?.optDouble("speed", 1.0)?.toFloat() ?: 1f,
+                    fireworks = a.optJSONObject("fireworks")?.optBoolean("enabled", false) == true,
+                    fireworkDensity = a.optJSONObject("fireworks")?.optDouble("density", 12.0)?.toFloat() ?: 12f,
+                )
+            } ?: ThemeAnimations(),
         )
     }
 
