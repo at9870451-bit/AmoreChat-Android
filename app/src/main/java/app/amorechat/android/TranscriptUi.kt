@@ -141,10 +141,17 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
             }
             item(key = "transcript-bottom") { Spacer(Modifier.height(1.dp)) }
         }
-        if (!latest && messages.isNotEmpty()) FilledIconButton(onClick = { follow = true; located = null },
-            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(44.dp),
-            shape = CircleShape, colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-            Icon(Icons.Outlined.ArrowDownward, tr("跳到最新"), Modifier.size(23.dp))
+        if (!latest && messages.isNotEmpty()) {
+            val style = ThemeManager.config.buttons.child("floating")
+            Box(Modifier.align(Alignment.BottomEnd).padding(12.dp)) {
+                FilledIconButton(onClick = { follow = true; located = null }, modifier = Modifier.size(44.dp),
+                    shape = style.radius?.let { RoundedCornerShape(it.dp) } ?: CircleShape,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = style.color("bg", MaterialTheme.colorScheme.primaryContainer),
+                        contentColor = style.color("fg", MaterialTheme.colorScheme.onPrimaryContainer))) {
+                    Icon(Icons.Outlined.ArrowDownward, tr("跳到最新"), Modifier.size((style.number("iconSize", 10f..32f) ?: 23f).dp))
+                }
+            }
         }
     }
 }

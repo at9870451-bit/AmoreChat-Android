@@ -80,12 +80,12 @@ fun ThemeStudioSheet(vm: AmoreViewModel, onClose: () -> Unit) {
                                 }
                                 Column(Modifier.padding(12.dp)) {
                                     Text(theme.name, style = MaterialTheme.typography.titleMedium)
-                                    Text("v${theme.version} · ${categoryLabel(theme.category)}", style = MaterialTheme.typography.bodySmall)
+                                    Text("v${theme.version} · ${categoryLabel(theme.category)}${if (theme.id < 0) " · ${tr("本机预设")}" else ""}", style = MaterialTheme.typography.bodySmall)
                                     Row {
                                         TextButton(enabled = !ThemeManager.busy && current.themeId != theme.id, onClick = {
                                             scope.launch { if (vm.applyTheme(theme.id)) notice = tr("已应用：") + theme.name }
                                         }) { Text(tr(if (current.themeId == theme.id) "使用中" else "使用")) }
-                                        if (account != null) TextButton(enabled = !ThemeManager.busy, onClick = {
+                                        if (account != null && theme.id > 0) TextButton(enabled = !ThemeManager.busy, onClick = {
                                             scope.launch { vm.favoriteTheme(theme) }
                                         }) { Text(tr(if (ThemeManager.favorites.any { it.id == theme.id }) "取消收藏" else "收藏")) }
                                     }

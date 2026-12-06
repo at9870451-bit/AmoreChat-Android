@@ -144,10 +144,12 @@ internal fun LocalAvatar(path: String, size: Dp = 34.dp) {
             }.getOrNull()
         }
     }
-    Box(Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+    val avatar = ThemeManager.config.cards.child("avatar")
+    Box(Modifier.size(size).clip(avatar.radius?.let { RoundedCornerShape(it.dp) } ?: CircleShape)
+        .background(avatar.color("bg", MaterialTheme.colorScheme.primaryContainer)),
         contentAlignment = Alignment.Center) {
         if (image != null) Image(image!!, tr("本机头像"), Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Icon(Icons.Outlined.AccountCircle, tr("默认头像"), Modifier.size(size * 0.75f),
-            tint = MaterialTheme.colorScheme.primary)
+            tint = avatar.color("fg", MaterialTheme.colorScheme.primary))
     }
 }

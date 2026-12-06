@@ -79,14 +79,13 @@ internal fun ThemeControlButton(style: ThemeStyle, icon: ImageVector, label: Str
                                 stroke: Float = 1.4f, glyphSize: Float = 19f) {
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
-    val look = when { !enabled -> style.child("disabled").over(style); pressed -> style.child("pressed").over(style); else -> style }
-    val opacity = look.child(if (enabled) "pressed" else "disabled").let {
-        look.alpha?.takeIf { look !== style } ?: (style.alpha ?: 1f) * when {
-            !enabled -> style.number("disabledAlpha", 0f..1f) ?: 0.35f
-            pressed -> style.number("pressedAlpha", 0f..1f) ?: 0.85f
-            else -> 1f
-        }
-    }
+    val variant = when { !enabled -> style.child("disabled"); pressed -> style.child("pressed"); else -> ThemeStyle() }
+    val look = variant.over(style)
+    val opacity = variant.alpha ?: ((style.alpha ?: 1f) * when {
+        !enabled -> style.number("disabledAlpha", 0f..1f) ?: 0.35f
+        pressed -> style.number("pressedAlpha", 0f..1f) ?: 0.85f
+        else -> 1f
+    })
     val hit = (style.number("minSize", 36f..64f) ?: 44f).coerceAtLeast(44f)
     val size = style.number("iconSize", 10f..32f) ?: style.number("size", 10f..32f) ?: glyphSize
     val visual = maxOf(30f, size + 8f, hit - 14f)

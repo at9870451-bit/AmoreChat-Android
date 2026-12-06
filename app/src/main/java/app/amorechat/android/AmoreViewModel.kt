@@ -181,6 +181,10 @@ class AmoreViewModel private constructor(application: Application,
     internal suspend fun applyTheme(id: Long): Boolean {
         val identity = mutable.value.account?.id
         ThemeManager.selectAccount(identity)
+        if (id < 0) {
+            val preset = ThemeManager.bundled(id) ?: return false
+            return ThemeManager.apply(preset, localOnly = true) { }
+        }
         val cfg = try { api.themeConfig(id) }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { ThemeManager.report(safe(e, "在线主题未下载，本机主题保持不变。")); return false }

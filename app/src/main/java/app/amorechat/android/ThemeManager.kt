@@ -35,10 +35,29 @@ object ThemeManager {
     private val operations = Mutex()
     private val prefs get() = context?.getSharedPreferences("standalone.theme", Context.MODE_PRIVATE)
     private val scopeKey get() = owner?.toString() ?: "guest"
+    private val presetIds = mapOf(-1L to "christmas", -2L to "spring")
+    private var builtIn: List<ThemeSummary> = emptyList()
+
+    internal fun bundled(id: Long): ThemeConfig? {
+        val code = presetIds[id] ?: return null
+        val app = context ?: return null
+        return runCatching { app.assets.open("theme-presets/$code.json").bufferedReader().use { reader ->
+            val raw = JSONObject(reader.readText()).put("theme_id", id)
+            ThemeCodec.parseObject(raw)
+        } }.getOrNull()
+    }
+
+    private fun catalog(online: List<ThemeSummary>): List<ThemeSummary> =
+        online.filter { remote -> builtIn.none { it.code == remote.code && it.version > remote.version } } +
+            builtIn.filter { preset -> online.none { it.code == preset.code && it.version >= preset.version } }
 
     internal fun bind(context: Context, accountID: Long?) {
         this.context = context.applicationContext
+        builtIn = presetIds.entries.mapNotNull { (id, code) -> bundled(id)?.let { cfg ->
+            ThemeSummary(id, code, cfg.themeName ?: code, code, cfg.themeVersion ?: 1, cfg.assets.text("preview"), true)
+        } }
         selectAccount(accountID)
+        gallery = catalog(gallery.filter { it.id > 0 })
     }
 
     internal fun selectAccount(id: Long?) {
@@ -50,7 +69,7 @@ object ThemeManager {
         explicit = prefs?.getBoolean("explicit.$scopeKey", false) == true
         favorites = emptyList()
         lastError = null
-        gallery = prefs?.getString("gallery", null)?.let { runCatching { ThemeCodec.summaries(JSONArray(it)) }.getOrNull() }.orEmpty()
+        gallery = catalog(prefs?.getString("gallery", null)?.let { runCatching { ThemeCodec.summaries(JSONArray(it)) }.getOrNull() }.orEmpty())
     }
 
     internal fun draft(): ThemeConfig? = load("draft.$scopeKey")
@@ -79,19 +98,20 @@ object ThemeManager {
                                  saved: (suspend () -> List<ThemeSummary>)?) = run {
         val revision = epoch
         expire()
-        val catalog = api.themeGallery()
+        val remote = api.themeGallery()
         if (revision != epoch) return@run
-        gallery = catalog
-        cacheGallery(catalog)
+        gallery = catalog(remote)
+        cacheGallery(remote)
         val selection = personal?.invoke()
         if (revision != epoch) return@run
-        if (selection?.explicit == true) {
+        val localOverride = explicit && (prefs?.getBoolean("localOnly.$scopeKey", false) == true)
+        if (!localOverride && selection?.explicit == true) {
             explicit = true
             config = selection.config.takeIf { it.available() } ?: ThemeConfig()
             persist()
         } else if (!explicit) {
             val now = Instant.now()
-            val festival = catalog.firstOrNull { it.scheduled(now) }
+            val festival = remote.firstOrNull { it.scheduled(now) }
             if (festival != null) {
                 val candidate = api.themeConfig(festival.id)
                 if (revision != epoch) return@run
@@ -103,13 +123,14 @@ object ThemeManager {
         if (revision == epoch) favorites = list
     }
 
-    internal suspend fun apply(value: ThemeConfig, upload: suspend () -> Unit) = run {
+    internal suspend fun apply(value: ThemeConfig, localOnly: Boolean = false, upload: suspend () -> Unit) = run {
         val revision = epoch
         require(value.available()) { "主题已过期" }
         upload()
         if (revision != epoch) return@run
         explicit = true
         config = value
+        prefs?.edit()?.putBoolean("localOnly.$scopeKey", localOnly)?.apply()
         persist()
     }
 

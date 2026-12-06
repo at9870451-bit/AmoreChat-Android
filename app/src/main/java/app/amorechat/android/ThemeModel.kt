@@ -13,7 +13,7 @@ internal val themePages = listOf("chat", "sidebar", "settings")
 data class ThemeConfig internal constructor(private val document: String = "{}") {
     private val root by lazy { JSONObject(document) }
     val schemaVersion get() = root.integer("schema_version")?.coerceIn(1, 1000) ?: 1
-    val themeId get() = root.integer("theme_id")?.takeIf { it > 0 }
+    val themeId get() = root.integer("theme_id")?.takeIf { it > 0 || it == -1L || it == -2L }
     val themeName get() = root.string("theme_name")
     val themeVersion get() = root.integer("theme_version")?.toInt()
     val themeCategory get() = root.string("theme_category")
@@ -50,6 +50,7 @@ data class ThemeConfig internal constructor(private val document: String = "{}")
         val states = inputBar.child("states")
         return themeInputStates.asReversed().filter { it == "default" || it in active }
             .fold(inputBar) { base, state -> states.child(state).over(base) }
+            .over(navigation.child("bottom"))
     }
 
     fun toJson(): JSONObject = JSONObject(document)
