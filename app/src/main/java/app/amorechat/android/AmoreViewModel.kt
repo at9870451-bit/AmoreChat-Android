@@ -60,7 +60,7 @@ class AmoreViewModel private constructor(application: Application,
                 auth = withContext(io) { secrets.loadSession() }
                 // Cache only: the network refresh happens lazily when the theme
                 // centre is opened, so startup (and unit tests) stay offline-safe.
-                ThemeManager.bind(getApplication(), auth?.account?.id)
+                ThemeManager.bind(getApplication())
                 auth?.let { a -> mutable.update { it.copy(account = a.account, accountStatus = if (a.renewalRequired || a.refreshPending) "需要重新登录；本机内容保留" else "本机账户快照，正在连接…") } }
             } catch (_: Exception) { notice("无法读取安全登录状态，请解锁设备后重新登录。") }
             launch { try { val config = api.publicConfig(); mutable.update { it.copy(config = config) } } catch (_: Exception) {} }
@@ -164,52 +164,43 @@ class AmoreViewModel private constructor(application: Application,
         if(mutable.value.generating)return
         mutable.update { it.copy(sessions=emptyList(),currentSessionId="",pendingAttachments=emptyList()) };newSession();persist()
     }
-    fun refreshThemes() {
+    fun refreshThemes(force: Boolean = false) {
         viewModelScope.launch {
             ThemeManager.selectAccount(mutable.value.account?.id)
-            refreshThemeSelection()
+            refreshThemeSelection(force)
         }
     }
 
-    private suspend fun refreshThemeSelection() {
-        val signedIn = auth != null
-        ThemeManager.refresh(api,
-            personal = if (signedIn) suspend { read { api.currentTheme(it) } } else null,
-            saved = if (signedIn) suspend { read { api.themeGallery(it) } } else null)
+    private suspend fun refreshThemeSelection(force: Boolean) {
+        // Only the public theme directory and its public detail documents are downloaded.
+        // Current selection, favorites, DIY, and reset are always device-local.
+        ThemeManager.refresh(api, force)
     }
 
     internal suspend fun applyTheme(id: Long): Boolean {
-        val identity = mutable.value.account?.id
-        ThemeManager.selectAccount(identity)
-        if (id < 0) {
-            val preset = ThemeManager.bundled(id) ?: return false
-            return ThemeManager.apply(preset, localOnly = true) { }
+        ThemeManager.selectAccount(mutable.value.account?.id)
+        val cfg = ThemeManager.downloaded(id)
+        if (cfg == null) {
+            ThemeManager.report("主题详情尚未下载到本机，请连接网络刷新主题中心。")
+            return false
         }
-        val cfg = try { api.themeConfig(id) }
-        catch (e: CancellationException) { throw e }
-        catch (e: Exception) { ThemeManager.report(safe(e, "在线主题未下载，本机主题保持不变。")); return false }
-        if (mutable.value.account?.id != identity) return false
-        return ThemeManager.apply(cfg) { if (identity != null) writeOnce { api.writeTheme(it, id) } }
+        return ThemeManager.applyLocal(cfg)
     }
 
-    internal suspend fun saveCustomTheme(config: ThemeConfig): Boolean = ThemeManager.apply(config) {
-        if (auth != null) writeOnce { api.writeTheme(it, null, config) }
-    }
+    internal suspend fun saveCustomTheme(config: ThemeConfig): Boolean =
+        ThemeManager.applyLocal(config.custom(config.themeName))
 
-    internal suspend fun resetTheme(): Boolean = ThemeManager.apply(ThemeConfig()) {
-        if (auth != null) writeOnce { api.writeTheme(it, null) }
-    }
+    internal suspend fun resetTheme(): Boolean = ThemeManager.resetLocal()
 
-    internal suspend fun favoriteTheme(theme: ThemeSummary): Boolean = ThemeManager.favorite(theme) {
-        writeOnce { api.toggleThemeFavorite(it, theme.id) }
-    }
+    internal suspend fun favoriteTheme(theme: ThemeSummary): Boolean =
+        ThemeManager.setFavorite(theme, theme.id !in ThemeManager.favorites.map { it.id })
 
-    internal suspend fun uploadThemeImage(uri: Uri): String {
+    internal suspend fun cacheThemeImage(uri: Uri): String {
         val context = getApplication<Application>()
         val temp = withContext(io) { File.createTempFile("theme-image-", ".jpg", context.cacheDir) }
         try {
             withContext(io) { prepareThemeUpload(context, uri, temp) }
-            return writeOnce { api.uploadThemeImage(it, temp) }
+            return ThemeManager.cacheLocalImage(temp)
         } finally { withContext(NonCancellable + io) { temp.delete() } }
     }
 

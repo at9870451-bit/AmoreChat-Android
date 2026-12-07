@@ -198,8 +198,8 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
                 val content = message.content.substring(row.start, row.end)
                 val cfg = ThemeManager.config
                 val style = if (user) cfg.userBubble else cfg.assistantBubble
-                val limit = style.number("maxWidthRatio", 0.35f..1f)
-                val width = if (limit == null) Modifier.widthIn(max = if (user) 300.dp else 590.dp) else Modifier.fillMaxWidth(limit)
+                val limit = style.number("maxWidthRatio", 0.35f..1f) ?: if (user) 0.78f else 0.91f
+                val width = Modifier.widthIn(max = (590f * limit).dp)
                 if (user) UserMessageMenu(vm, state, message) { open ->
                     val click = width.combinedClickable(onClick = {}, onLongClick = open)
                     val body: @Composable () -> Unit = {

@@ -64,11 +64,11 @@ internal fun ThemeEditor(vm: AmoreViewModel, draft: ThemeConfig, change: (ThemeC
             val imagePath = path
             scope.launch {
                 try {
-                    val uploaded = vm.uploadThemeImage(uri)
-                    change(draft.editing(imagePath, "imageUrl", uploaded).let {
+                    val local = vm.cacheThemeImage(uri)
+                    change(draft.editing(imagePath, "imageUrl", local).let {
                         if (zone == "background") it.editing(imagePath, "type", "image") else it
                     })
-                    note = tr("图片已上传并预览")
+                    note = tr("图片已保存到本机并预览")
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { note = tr("图片上传失败，请检查网络和图片大小。") }
                 finally { working = false }
@@ -155,15 +155,16 @@ internal fun ThemeEditor(vm: AmoreViewModel, draft: ThemeConfig, change: (ThemeC
             }
         }
         (ThemeManager.lastError ?: note.takeIf { it.isNotBlank() })?.let { Text(it, Modifier.padding(horizontal = 12.dp)) }
+        if (signedIn) Text(tr("主题只保存在本机，此应用不会同步到其他设备。"), Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(name, { name = it.take(80) }, Modifier.fillMaxWidth().padding(horizontal = 12.dp), singleLine = true, label = { Text(tr("主题名称")) })
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(8.dp)) {
             TextButton(onClick = close, enabled = !working) { Text(tr("返回")) }
-            TextButton(onClick = { ThemeManager.saveDraft(draft.custom(name)); note = tr("已保存本机草稿") }, enabled = !working) { Text(tr("保存草稿")) }
+            TextButton(onClick = { if (ThemeManager.saveDraft(draft.custom(name))) note = tr("已保存本机草稿") }, enabled = !working) { Text(tr("保存草稿")) }
             Button(enabled = !working && !ThemeManager.busy, onClick = { scope.launch {
                 if (vm.saveCustomTheme(draft.custom(name))) {
-                    ThemeManager.saveDraft(null); close()
+                    ThemeManager.saveDraft(null); note = tr("已本机应用；主题收藏和应用不会同步到其他设备")
                 }
-            } }) { Text(tr(if (signedIn) "应用并同步" else "本机应用")) }
+            } }) { Text(tr("本机应用")) }
         }
     }
 }

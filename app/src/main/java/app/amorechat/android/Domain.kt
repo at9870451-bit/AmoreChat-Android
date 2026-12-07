@@ -143,13 +143,8 @@ interface AmoreApi {
         throw AppFailure("protocol", "会员未实现")
     suspend fun membershipOrder(token: String, orderNo: String): MembershipOrder =
         throw AppFailure("protocol", "会员未实现")
-    suspend fun themeGallery(token: String? = null): List<ThemeSummary> = emptyList()
+    suspend fun themeGallery(): List<ThemeSummary> = emptyList()
     suspend fun themeConfig(id: Long): ThemeConfig = throw AppFailure("protocol", "主题暂不可用")
-    suspend fun currentTheme(token: String): ThemeSelection = ThemeSelection()
-    suspend fun writeTheme(token: String, id: Long?, config: ThemeConfig? = null): Unit =
-        throw AppFailure("protocol", "主题暂不可用")
-    suspend fun toggleThemeFavorite(token: String, id: Long): Boolean = throw AppFailure("protocol", "收藏暂不可用")
-    suspend fun uploadThemeImage(token: String, file: File): String = throw AppFailure("protocol", "主题上传暂不可用")
     suspend fun discover(baseUrl:String,apiKey:String,appendV1:Boolean):List<String> = discover(baseUrl,apiKey)
     suspend fun discover(baseUrl: String, apiKey: String): List<String>
 }

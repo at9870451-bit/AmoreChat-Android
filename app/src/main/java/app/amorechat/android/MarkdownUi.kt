@@ -105,8 +105,10 @@ private fun MarkdownBody(content: String, modifier: Modifier = Modifier, theme: 
     val rendered by produceState<CharSequence?>(null, content, renderer) {
         value = withContext(Dispatchers.Default) { runCatching { renderer.toMarkdown(content) }.getOrElse { content } }
     }
-    AndroidView(modifier = modifier.fillMaxWidth(), factory = { ctx ->
+    AndroidView(modifier = modifier, factory = { ctx ->
         TextView(ctx).apply {
+            layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+            maxWidth = with(density) { 590.dp.roundToPx() }
             setTextIsSelectable(true)
             setBackgroundColor(AndroidColor.TRANSPARENT)
             includeFontPadding = false

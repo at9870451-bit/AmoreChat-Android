@@ -29,14 +29,15 @@ fun ThemeStudioSheet(vm: AmoreViewModel, onClose: () -> Unit) {
     var draft by remember(account) { mutableStateOf<ThemeConfig?>(null) }
     var tab by remember { mutableIntStateOf(0) }
     var notice by remember(account) { mutableStateOf<String?>(null) }
+    var refreshGeneration by remember { mutableIntStateOf(0) }
     val current = ThemeManager.config
-    LaunchedEffect(account) { vm.refreshThemes() }
+    LaunchedEffect(account, refreshGeneration) { vm.refreshThemes(force = refreshGeneration > 0) }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("主题中心"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = { vm.refreshThemes() }, enabled = !ThemeManager.busy) { Text(tr("刷新")) }
+                TextButton(onClick = { refreshGeneration++ }, enabled = !ThemeManager.busy) { Text(tr("刷新云端目录")) }
                 TextButton(onClick = onClose) { Text(tr("关闭")) }
             }
             if (ThemeManager.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -85,7 +86,7 @@ fun ThemeStudioSheet(vm: AmoreViewModel, onClose: () -> Unit) {
                                         TextButton(enabled = !ThemeManager.busy && current.themeId != theme.id, onClick = {
                                             scope.launch { if (vm.applyTheme(theme.id)) notice = tr("已应用：") + theme.name }
                                         }) { Text(tr(if (current.themeId == theme.id) "使用中" else "使用")) }
-                                        if (account != null && theme.id > 0) TextButton(enabled = !ThemeManager.busy, onClick = {
+                                        TextButton(enabled = !ThemeManager.busy, onClick = {
                                             scope.launch { vm.favoriteTheme(theme) }
                                         }) { Text(tr(if (ThemeManager.favorites.any { it.id == theme.id }) "取消收藏" else "收藏")) }
                                     }

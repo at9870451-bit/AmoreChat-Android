@@ -281,8 +281,9 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
     }
 
     override suspend fun themeGallery(token: String?): List<ThemeSummary> = networkBoundary {
-        val path = if (token == null) "/api/v1/themes" else "/api/v1/user/themes/favorites"
-        useCall(server.newCall(serverRequest(path, token, origin = routes.select()))) { response ->
+        // Public catalogue only. Selection/favorites/DIY/reset never use account APIs.
+        val request = serverRequest("/api/v1/themes", origin = routes.select())
+        useCall(server.newCall(request)) { response ->
             val type = response.header("Content-Type")
             if (!response.isSuccessful) {
                 val text = response.body?.let { strictUtf8(bounded(it.byteStream(), 65_536)) }
@@ -305,36 +306,6 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
             .put("theme_version", meta.optInt("version", 1)).put("theme_category", meta.optString("category"))
             .put("theme_start_time", meta.opt("startAt")).put("theme_end_time", meta.opt("endAt"))
         return ThemeCodec.parseObject(cfg)
-    }
-
-    override suspend fun currentTheme(token: String): ThemeSelection {
-        val root = request("/api/v1/user/theme", token)
-        val config = root.optJSONObject("config")?.let { cfg ->
-            (root.opt("themeId") as? Number)?.let { cfg.put("theme_id", it.toLong()) }
-            (root.opt("themeName") as? String)?.let { cfg.put("theme_name", it) }
-            ThemeCodec.parseObject(cfg)
-        }
-        return ThemeSelection(config ?: ThemeConfig(), !root.isNull("updatedAt"))
-    }
-
-    override suspend fun writeTheme(token: String, id: Long?, config: ThemeConfig?) {
-        if (config == null) request("/api/v1/user/theme", token, JSONObject().put("themeId", id ?: JSONObject.NULL), true)
-        else request("/api/v1/user/theme/custom", token, JSONObject().put("config", config.toJson()), true)
-    }
-
-    override suspend fun toggleThemeFavorite(token: String, id: Long): Boolean {
-        require(id > 0)
-        return request("/api/v1/user/themes/$id/favorite", token, JSONObject()).optBoolean("favorite")
-    }
-
-    override suspend fun uploadThemeImage(token: String, file: File): String = networkBoundary {
-        require(file.isFile && file.length() in 1..16_777_216L)
-        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-            .addFormDataPart("file", "theme.jpg", file.asRequestBody("image/jpeg".toMediaType())).build()
-        val request = serverBuilder(routes.select(), "/api/v1/user/themes/upload", token).post(body.oneShot()).build()
-        useCall(server.newCall(request)) { response ->
-            responseJson(response, true).optString("url").takeIf(::themeImageReference) ?: throw localFailure("protocol")
-        }
     }
 
     override suspend fun marketItems(kind: String, query: String): List<MarketItem> = networkBoundary {
