@@ -114,10 +114,10 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
     Box(modifier.fillMaxWidth().pointerInput(Unit) {
         detectTapGestures { keyboard?.hide(); focus.clearFocus() }
     }) {
-        if (messages.isEmpty()) Column(Modifier.align(Alignment.Center).padding(bottom = 80.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            WhaleMark(34.dp)
-            Text(tr("你好，有什么我能帮你的吗？"), fontSize = 19.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+        if (messages.isEmpty()) Column(Modifier.align(Alignment.Center).padding(bottom = 72.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            WhaleMark(24.dp)
+            Text(tr("你好，有什么我能帮你的吗？"), fontSize = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Normal,
                 textAlign = TextAlign.Center)
             if (state.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
         } else LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(scroll),

@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -43,7 +44,7 @@ fun SettingsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
     }
     IosSettingsSheet(title=tr(page.title),onClose=onClose,onBack=if(page==SettingsPage.Home)null else back) {
         when (page) {
-            SettingsPage.Home -> SettingsHome(state) { page = it }
+            SettingsPage.Home -> SettingsHome(vm, state) { page = it }
             SettingsPage.Account -> AccountUi(vm, state)
             SettingsPage.Data -> DataUi(vm, state)
             SettingsPage.Theme -> AppearanceUi(vm, state)
@@ -61,29 +62,31 @@ fun SettingsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
 }
 
 @Composable
-internal fun SettingsHome(state: AppState, open: (SettingsPage) -> Unit) {
+internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPage) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(23.dp)) {
+        verticalArrangement = Arrangement.spacedBy(22.dp)) {
         IosSettingsGroup("账户") {
-            IosSettingsRow(Icons.Outlined.AccountCircle,"账号管理",state.account?.username ?: tr("访客"),onClick={open(SettingsPage.Account)})
-            IosSettingsRow(Icons.Outlined.Bolt,"Token 额度",state.account?.let { tokenText(it.balance) } ?: "—",onClick={open(SettingsPage.Account)})
-            IosSettingsRow(Icons.Outlined.Storage,"数据管理",last=true,onClick={open(SettingsPage.Data)})
-        }
-        IosSettingsGroup("AI 模型") {
-            IosSettingsRow(Icons.Outlined.AddCircleOutline,"添加模型 / 服务商",state.selectedModel?.name ?: "",last=true,onClick={open(SettingsPage.Models)})
+            IosSettingsRow(Icons.Outlined.AccountCircle, "账号管理", state.account?.username ?: tr("访客"),
+                onClick = { open(SettingsPage.Account) })
+            IosSettingsRow(Icons.Outlined.Storage, "数据管理", last = true, onClick = { open(SettingsPage.Data) })
         }
         IosSettingsGroup("应用") {
-            IosSettingsRow(Icons.Outlined.Language,"语言",languageName(state.preferences.language),onClick={open(SettingsPage.Language)})
-            IosSettingsRow(Icons.Outlined.DarkMode,"外观",tr(appearanceName(state.preferences.appearance)),disclosure="⌃⌄",onClick={open(SettingsPage.Theme)})
-            IosSettingsRow(Icons.Outlined.TextFields,"字体大小",last=false,disclosure="›",onClick={open(SettingsPage.Font)})
-            IosSettingsRow(Icons.Outlined.AutoAwesome,"个性化",last=false,onClick={open(SettingsPage.Personalization)})
-            IosSettingsRow(Icons.Outlined.Sync,"后台 App 刷新",tr(if(state.preferences.backgroundRefresh)"系统控制 · 已开启" else "系统控制"),last=true,onClick={open(SettingsPage.Background)})
+            IosSettingsRow(Icons.Outlined.Language, "语言", languageName(state.preferences.language), onClick = { open(SettingsPage.Language) })
+            IosSettingsRow(Icons.Outlined.DarkMode, "外观", tr(appearanceName(state.preferences.appearance)), disclosure = "⌃⌄", onClick = { open(SettingsPage.Theme) })
+            IosSettingsRow(Icons.Outlined.TextFields, "字体大小", disclosure = "›", onClick = { open(SettingsPage.Font) })
+            IosSettingsRow(Icons.Outlined.AutoAwesome, "个性化", last = true, onClick = { open(SettingsPage.Personalization) })
         }
-        IosSettingsGroup("语音") { IosSettingsRow(Icons.Outlined.VolumeUp,"朗读音色",last=true,onClick={open(SettingsPage.Voice)}) }
+        IosSettingsGroup("语音") {
+            IosSettingsRow(Icons.Outlined.VolumeUp, "朗读音色", last = true, onClick = { open(SettingsPage.Voice) })
+        }
         IosSettingsGroup("关于") {
-            IosSettingsRow(Icons.Outlined.Info,"检查更新",APP_VERSION,last=false,onClick={open(SettingsPage.Update)})
-            IosSettingsRow(Icons.Outlined.Description,"服务协议",last=false,onClick={open(SettingsPage.Privacy)})
-            IosSettingsRow(Icons.Outlined.HelpOutline,"帮助与反馈",last=true,onClick={open(SettingsPage.Help)})
+            IosSettingsRow(Icons.Outlined.Info, "检查更新", APP_VERSION, onClick = { open(SettingsPage.Update) })
+            IosSettingsRow(Icons.Outlined.Description, "服务协议", onClick = { open(SettingsPage.Privacy) })
+            IosSettingsRow(Icons.Outlined.HelpOutline, "帮助与反馈", last = true, onClick = { open(SettingsPage.Help) })
+        }
+        Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface) {
+            IosSettingsRow(Icons.Outlined.Logout, "退出登录", last = true, disclosure = "",
+                onClick = { vm.logout() })
         }
     }
 }

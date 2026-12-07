@@ -143,7 +143,7 @@ fun AmoreApp(vm: AmoreViewModel) {
                             Column(Modifier.fillMaxSize()) {
                                 ChatHeader(state,onHistory={drawerOpen=true},onModel={picker=true},onNew=vm::newSession,
                                     onMarket={market=true}, onPersona={contextPage="persona"}, onWorldBook={contextPage="worldbook"},
-                                    onMute={vm.preferences { it.copy(muted=!it.muted) }})
+                                    onModels={models=true}, onMute={vm.preferences { it.copy(muted=!it.muted) }})
                                 state.currentMarketTitle?.let { title ->
                                     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -198,45 +198,37 @@ fun AmoreApp(vm: AmoreViewModel) {
 }
 
 @Composable
-private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Unit, onNew: () -> Unit, onMarket: () -> Unit, onPersona: () -> Unit, onWorldBook: () -> Unit, onMute:()->Unit) {
+private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Unit, onNew: () -> Unit,
+                       onMarket: () -> Unit, onPersona: () -> Unit, onWorldBook: () -> Unit,
+                       onModels: () -> Unit, onMute: () -> Unit) {
     val nav = ThemeManager.config.navigation
     val iconStyle = ThemeManager.config.icons
     val color = nav.color("fg", MaterialTheme.colorScheme.onSurface)
-    val size = iconStyle.number("size", 10f..32f)
-    val paint = nav.color("bg", MaterialTheme.colorScheme.surfaceContainer)
-    val border = nav.color("divider", MaterialTheme.colorScheme.outline)
+    val size = (iconStyle.number("size", 10f..32f) ?: 22f).coerceAtMost(24f)
     val chrome = nav.over(ThemeManager.config.glass)
     ThemeSurface(chrome, Modifier.fillMaxWidth(), Color.Transparent, 0f, drawBorder = false) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Surface(shape = CircleShape, color = paint,
-            border = BorderStroke(0.5.dp, border.copy(alpha = 0.68f)),
-            modifier = Modifier.size(44.dp).clickable(onClick = onHistory)) {
-            Box(contentAlignment = Alignment.Center) { MenuLines(iconStyle.color("tint", color)) }
-        }
-        if (state.current?.messages.orEmpty().isNotEmpty()) {
-            Box(Modifier.weight(1f).heightIn(min = 44.dp).clickable(onClick = onModel), contentAlignment = Alignment.CenterStart) {
-                Text(state.current?.title ?: "新对话", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    fontSize = (nav.number("titleSize", 10f..36f) ?: 16f).sp, style = MaterialTheme.typography.bodyLarge,
-                    color = color)
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onHistory, modifier = Modifier.size(48.dp)) {
+                MenuLines(iconStyle.color("tint", color))
             }
-        } else Spacer(Modifier.weight(1f))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(1.dp),
-            modifier = Modifier.height(44.dp).clip(RoundedCornerShape(22.dp))
-                .background(paint)
-                .border(0.5.dp, border.copy(alpha = 0.68f), RoundedCornerShape(22.dp))) {
-            IconButton(onClick = onMute, modifier = Modifier.size(44.dp)) {
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = onMute, modifier = Modifier.size(48.dp)) {
                 Icon(if (state.preferences.muted) Icons.Outlined.VolumeOff else Icons.Filled.VolumeUp,
-                    if (state.preferences.muted) "开启朗读" else "静音朗读", Modifier.size((size ?: 19f).dp), tint = iconStyle.color("tint", color))
+                    if (state.preferences.muted) "开启朗读" else "静音朗读", Modifier.size(size.dp),
+                    tint = iconStyle.color("tint", color))
             }
             var newMenu by remember { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { newMenu = true }, enabled = !state.loading && !state.generating,
-                    modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Outlined.AddComment, "新建对话或打开市场", Modifier.size((size ?: 20f).dp), tint = iconStyle.color("tint", color))
+                    modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Outlined.AddCircleOutline, "新建对话或打开市场", Modifier.size((size + 1f).dp),
+                        tint = iconStyle.color("tint", color))
                 }
                 DropdownMenu(newMenu, { newMenu = false }) {
                     DropdownMenuItem(text = { Text(tr("新建对话")) }, onClick = { newMenu = false; onNew() })
+                    DropdownMenuItem(text = { Text(tr("选择模型")) }, onClick = { newMenu = false; onModel() })
+                    DropdownMenuItem(text = { Text(tr("模型与服务商")) }, onClick = { newMenu = false; onModels() })
                     DropdownMenuItem(text = { Text(tr("人设")) }, onClick = { newMenu = false; onPersona() })
                     DropdownMenuItem(text = { Text(tr("世界书")) }, onClick = { newMenu = false; onWorldBook() })
                     DropdownMenuItem(text = { Text(tr("人设与世界书市场")) }, onClick = { newMenu = false; onMarket() })
@@ -244,8 +236,6 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
             }
         }
     }
-}
-
 }
 
 /** Two stacked width-varied lines from the iOS header button. */

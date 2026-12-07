@@ -21,14 +21,14 @@ private val LightPalette = lightColorScheme(
     outlineVariant = Color(0xFFE8E8E8), error = Color(0xFFBA1A1A),
 )
 private val DarkPalette = darkColorScheme(
-    primary = Color(0xFF7AA6FC), onPrimary = Color(0xFF09245A),
-    primaryContainer = Color(0xFF213357), onPrimaryContainer = Color(0xFFB5CEFF),
-    background = Color(0xFF0F0F0F), onBackground = Color(0xFFF0F0F0),
-    surface = Color(0xFF0F0F0F), onSurface = Color(0xFFF0F0F0),
-    surfaceVariant = Color(0xFF272727), onSurfaceVariant = Color(0xFFA8A8A8),
-    surfaceContainer = Color(0xFF272727), surfaceContainerLow = Color(0xFF1F1F1F),
-    surfaceContainerHigh = Color(0xFF333333), outline = Color(0xFF424242),
-    outlineVariant = Color(0xFF303030), error = Color(0xFFFFB4AB),
+    primary = Color(0xFF4D6BFE), onPrimary = Color.White,
+    primaryContainer = Color(0xFF1D2B53), onPrimaryContainer = Color(0xFFD9E2FF),
+    background = Color(0xFF000000), onBackground = Color(0xFFEDEDED),
+    surface = Color(0xFF1A1A1A), onSurface = Color(0xFFEDEDED),
+    surfaceVariant = Color(0xFF242424), onSurfaceVariant = Color(0xFF9B9B9B),
+    surfaceContainer = Color(0xFF1A1A1A), surfaceContainerLow = Color(0xFF0A0A0A),
+    surfaceContainerHigh = Color(0xFF242424), outline = Color(0xFF2E2E2E),
+    outlineVariant = Color(0xFF242424), error = Color(0xFFFFB4AB),
 )
 
 /** Theme tokens override the stock palette; absent fields keep the original colours. */
