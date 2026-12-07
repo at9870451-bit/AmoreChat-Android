@@ -47,7 +47,8 @@ internal fun ThemeStyle.glyph(fallback: ImageVector): ImageVector = when (text("
 
 @Composable
 internal fun ThemeInputField(value: String, onChange: (String) -> Unit, style: ThemeStyle, modifier: Modifier = Modifier,
-                             focusChanged: (Boolean) -> Unit = {}, linesChanged: (Int) -> Unit = {}) {
+                             focusChanged: (Boolean) -> Unit = {}, linesChanged: (Int) -> Unit = {},
+                             drawInnerBackground: Boolean = true) {
     val colors = MaterialTheme.colorScheme
     val font = style.number("fontSize", 10f..36f) ?: 16.5f
     val lineHeight = style.number("lineSpacing", 0f..64f)?.let { font * 1.18f + it }
