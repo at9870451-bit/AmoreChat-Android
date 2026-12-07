@@ -84,6 +84,7 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
             IosSettingsRow(Icons.Outlined.Description, "服务协议", onClick = { open(SettingsPage.Privacy) })
             IosSettingsRow(Icons.Outlined.HelpOutline, "帮助与反馈", last = true, onClick = { open(SettingsPage.Help) })
         }
+        Spacer(Modifier.height(12.dp))
         Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface) {
             IosSettingsRow(Icons.Outlined.Logout, "退出登录", last = true, disclosure = "",
                 onClick = { vm.logout() })
@@ -91,7 +92,7 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
     }
 }
 
-private fun appearanceName(mode: String) = when (mode) { "light" -> "浅色"; "dark" -> "深色"; else -> "跟随系统" }
+private fun appearanceName(mode: String) = when (mode) { "light" -> "浅色"; "dark" -> "深色"; else -> "系统" }
 
 @Composable
 private fun AppearanceUi(vm: AmoreViewModel, state: AppState) {
@@ -144,7 +145,7 @@ private fun FontUi(vm: AmoreViewModel, state: AppState) {
 }
 
 private fun languageName(value: String): String = when (value) {
-    "zh-Hans" -> "简体中文"; "zh-Hant" -> "繁體中文"; "en" -> "English"; else -> tr("跟随系统")
+    "zh-Hans" -> "中文 (简体中文)"; "zh-Hant" -> "中文 (繁體中文)"; "en" -> "English"; else -> tr("跟随系统")
 }
 
 @Composable
