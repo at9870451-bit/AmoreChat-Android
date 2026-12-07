@@ -65,7 +65,7 @@ internal fun ThemeInputField(value: String, onChange: (String) -> Unit, style: T
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
         decorationBox = { inner ->
             val innerPaint = style.color("innerBg", Color.Transparent)
-            val innerAlpha = style.number("innerAlpha", 0f..1f) ?: 1f
+            val innerAlpha = if (drawInnerBackground) style.number("innerAlpha", 0f..1f) ?: 1f else 0f
             val innerBackground = if (drawInnerBackground && innerPaint.alpha * innerAlpha > 0f)
                 Modifier.background(innerPaint.copy(alpha = innerPaint.alpha * innerAlpha), RoundedCornerShape(6.dp)) else Modifier
             Box(Modifier.fillMaxWidth().then(innerBackground)) {
