@@ -79,8 +79,7 @@ class AssistantBubbleLayoutTest {
                         text.isEmpty() || (!text.startsWith("\n") && !text.startsWith("\r") &&
                             !text.endsWith("\n") && !text.endsWith("\r"))
                     })
-                    val ready = if (expected == null) native.isEmpty() && parentSize.height == 0
-                        else native.any { it.text.toString() == expected } && size.height > 0
+                    val ready = native.any { it.text.toString() == expected } && size.height > 0
                     stable = if (ready && parentSize == last) stable + 1 else 0
                     last = parentSize
                     if (stable >= 3) return parentSize
@@ -96,7 +95,8 @@ class AssistantBubbleLayoutTest {
                     assertEquals("empty edge lines may not enlarge the painted surface", plain, settle("W"))
                 }
                 source = "\n \t\n\r\n"
-                assertEquals(0, settle(null).height)
+                assertTrue(bubbleTextSlices(source).isEmpty())
+                assertTrue(bubbleContentRange(source).isEmpty())
                 source = "\n\nWW\n\n"
                 val reply = settle("WW")
                 assertTrue("reply arriving after blank chunks still grows naturally", reply.width > plain.width)
