@@ -199,7 +199,9 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
                 val cfg = ThemeManager.config
                 val style = if (user) cfg.userBubble else cfg.assistantBubble
                 val limit = style.number("maxWidthRatio", 0.35f..1f) ?: if (user) 0.78f else 0.91f
-                val width = Modifier.widthIn(max = (590f * limit).dp)
+                val maxWidth = Modifier.widthIn(max = (590f * limit).dp)
+                // Use wrapContentWidth to let bubble shrink based on content, with max constraint
+                val width = Modifier.wrapContentWidth().then(maxWidth)
                 if (user) UserMessageMenu(vm, state, message) { open ->
                     val click = width.combinedClickable(onClick = {}, onLongClick = open)
                     val body: @Composable () -> Unit = {
@@ -212,10 +214,10 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
                     if (!style.present) Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = click) { body() }
                     else ThemeSurface(style, click, MaterialTheme.colorScheme.surfaceContainerHigh, 23f) { body() }
-                } else if (style.present) ThemeSurface(style, width, Color.Transparent, 20f) {
+                } else if (style.present) ThemeSurface(style, maxWidth, Color.Transparent, 20f) {
                     MarkdownUi(content, Modifier.padding(horizontal = (style.number("paddingX", 0f..64f) ?: 12f).dp,
                         vertical = (style.number("paddingY", 0f..64f) ?: 8f).dp), style)
-                } else Box(width) { MarkdownUi(content) }
+                } else Box(maxWidth) { MarkdownUi(content) }
             }
             RowKind.Actions -> if (user) UserMessageActions(vm, state, message) else MessageActions(vm, state, message, active)
         }

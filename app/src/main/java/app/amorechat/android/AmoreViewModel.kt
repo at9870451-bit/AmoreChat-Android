@@ -536,6 +536,12 @@ class AmoreViewModel private constructor(application: Application,
     fun addAttachment(uri:Uri) {
         if(mutable.value.pendingAttachments.size>=8) { notice("每次最多选择 8 个附件。");return }
         val sessionId=mutable.value.currentSessionId
+        val name = uri.lastPathSegment.orEmpty()
+        // If it's a Markdown or regular ZIP file, treat as import instead of attachment
+        if (name.endsWith(".md", ignoreCase = true) || name.endsWith(".zip", ignoreCase = true)) {
+            prepareImport(uri)
+            return
+        }
         viewModelScope.launch { try {
             val file=repository.attachment(uri)
             val old=mutable.value.sessions.firstOrNull { it.id==sessionId }?.draftAttachments ?: return@launch
