@@ -421,7 +421,10 @@ private fun auth(o: JSONObject): AuthSession {
 class HttpChatEngine(context: Context) : ChatEngine {
     private val media = File(context.applicationContext.noBackupFilesDir, "amore-local/media")
     private val routes = BackendRoutes.shared
-    private val persona = context.applicationContext.resources.openRawResource(R.raw.persona).bufferedReader(Charsets.UTF_8).use { it.readText() }
+    private val persona = runCatching {
+        context.applicationContext.resources.openRawResource(R.raw.persona)
+            .bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }.getOrDefault("")
     private val server = isolatedClient()
     private val provider = isolatedClient()
     private class Active(val job: Job) { val call = AtomicReference<Call?>(null) }
