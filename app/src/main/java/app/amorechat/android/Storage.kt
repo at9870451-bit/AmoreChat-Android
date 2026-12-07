@@ -72,13 +72,20 @@ private fun readAtomic(file: File, limit: Int): ByteArray? {
     return AtomicFile(file).openRead().use { readBounded(it, limit) }
 }
 
-private fun writeAtomic(file: File, bytes: ByteArray) {
+private fun readArchive(file: File): Archive? {
+    if (!file.exists() && !File(file.path + ".bak").exists()) return null
+    return AtomicFile(file).openRead().use { ArchiveCodec.decode(it) }
+}
+
+private fun writeAtomic(file: File, bytes: ByteArray) = writeAtomic(file) { it.write(bytes) }
+
+private inline fun writeAtomic(file: File, write: (java.io.OutputStream) -> Unit) {
     privateDirectory(file.parentFile!!)
     val atomic = AtomicFile(file)
     val output = atomic.startWrite()
     try {
         Os.fchmod(output.fd, 384) // 0600, including the temporary file before writing any bytes.
-        output.write(bytes)
+        write(output)
         output.fd.sync()
         atomic.finishWrite(output)
         Os.chmod(file.path, 384)
@@ -203,8 +210,7 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
             storageBoundary("archive_io") {
                 val file = archiveFile()
                 try {
-                    val bytes = readAtomic(file, ArchiveCodec.MAX_BYTES)
-                    val archive = if (bytes == null) Archive() else ArchiveCodec.decode(bytes)
+                    val archive = readArchive(file) ?: Archive()
                     blockedArchives.remove(file.path)
                     owned(archive)
                 } catch (e: Exception) {
@@ -221,14 +227,14 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
                 val file = archiveFile()
                 if (file.path in blockedArchives) throw AppFailure("archive_recovery_required", "归档仍需恢复，已阻止覆盖原文件。")
                 // Even callers that have not loaded first cannot overwrite a damaged archive.
-                try { readAtomic(file, ArchiveCodec.MAX_BYTES)?.let { ArchiveCodec.decode(it) } }
+                try { readArchive(file) }
                 catch (e: Exception) {
                     if (e is CancellationException) throw e
                     blockedArchives.add(file.path)
                     throw AppFailure("archive_recovery_required", "原归档无法读取，已阻止覆盖；请先恢复。")
                 }
                 val snapshot = owned(archive)
-                writeAtomic(file, ArchiveCodec.encode(snapshot))
+                writeAtomic(file) { ArchiveCodec.encodeTo(snapshot, it) }
                 // A successful merge transfers preview files to durable archive ownership.
                 val committed = referenced(snapshot)
                 pendingImports.keys.toList().forEach { preview ->
@@ -282,8 +288,7 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
         }
         if (archive.preferences.avatarPath.isNotEmpty()) add(File(archive.preferences.avatarPath).canonicalPath)
     }
-    private fun durableReferences(): Set<String> = readAtomic(archiveFile(), ArchiveCodec.MAX_BYTES)
-        ?.let { referenced(ArchiveCodec.decode(it)) } ?: emptySet()
+    private fun durableReferences(): Set<String> = readArchive(archiveFile())?.let(::referenced) ?: emptySet()
 
     /** Identity-bound lease: cancelling one preview cannot delete any pre-existing/shared image. */
     override suspend fun discardImport(preview: ImportPreview): Unit = withContext(Dispatchers.IO) {

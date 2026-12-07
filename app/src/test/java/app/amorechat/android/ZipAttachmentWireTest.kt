@@ -43,7 +43,12 @@ class ZipAttachmentWireTest {
     @Test fun sectionsRoundTripAllUtf8WithoutDuplicates()=runBlocking {
         val a=stored("问答.txt" to "𠮷\n\"你好\"\\\t".repeat(128).toByteArray())
         val original=ZipAttachmentText.ownedText(folder.root,a).readText()
-        val selected=(1..13).joinToString("") { i -> text("@zip $i/13\n请阅读",a).substringAfter("段]\n").substringBeforeLast("\n[/ZIP 附件]") }
+        val sections = mutableListOf<String>()
+        for (i in 1..13) {
+            sections += text("@zip $i/13\n请阅读", a)
+                .substringAfter("段]\n").substringBeforeLast("\n[/ZIP 附件]")
+        }
+        val selected = sections.joinToString("")
         assertEquals(original,selected)
     }
     @Test fun badTextDoesNotPublishPartialFile() {

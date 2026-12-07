@@ -559,15 +559,7 @@ class AmoreViewModel private constructor(application: Application,
                             }
                         }
                     } ?: throw AppFailure("file","无法打开导入文件。")
-                    val zip=temp.inputStream().use { input ->
-                        val head=ByteArray(4); val n=input.read(head)
-                        n==4 && head[0]==0x50.toByte() && head[1]==0x4b.toByte()
-                    }
-                    if (zip || MarkdownHistory.matches(name)) repository.prepareImportFile(temp, name, mutable.value.sessions)
-                    else {
-                        if(temp.length()>ArchiveCodec.MAX_BYTES) throw AppFailure("size","JSON 文件超过 64 MiB。")
-                        repository.prepareImport(temp.readBytes(), name, mutable.value.sessions)
-                    }
+                    repository.prepareImportFile(temp, name, mutable.value.sessions)
                 }
                 mutable.update { it.copy(importPreview=preview) }
             }catch(e:Exception){notice(safe(e,"导入格式无法识别，原有聊天没有改变。"))}
