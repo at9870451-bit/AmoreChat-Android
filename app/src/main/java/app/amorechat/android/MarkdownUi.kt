@@ -199,6 +199,9 @@ internal fun MarkdownBody(content: String, modifier: Modifier = Modifier, theme:
             // Adjacent prose still receives the normal wrap-content TextView spec.
             val viewport = if (part.tableWidthPx == 0) Modifier else Modifier
                 .horizontalScroll(rememberScrollState()).widthIn(min = with(density) { part.tableWidthPx.toDp() })
+            // TablePlugin owns native span layout state. Never recycle that TextView
+            // as prose: its previous wide layout can keep the painted bubble at the cap.
+            key(part.tableWidthPx > 0) {
             AndroidView(modifier = viewport, factory = { ctx ->
                 TextView(ctx).apply {
                     layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -218,8 +221,10 @@ internal fun MarkdownBody(content: String, modifier: Modifier = Modifier, theme:
                 if (view.tag !== next) {
                     if (next is Spanned) renderer.setParsedMarkdown(view, next) else view.text = next
                     view.tag = next
+                    view.requestLayout()
                 }
             })
+            }
         }
     }
 }
