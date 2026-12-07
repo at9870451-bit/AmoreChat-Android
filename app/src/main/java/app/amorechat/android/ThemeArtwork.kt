@@ -36,7 +36,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
+import java.net.URI
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -45,6 +48,14 @@ import kotlin.math.sin
 
 private const val IMAGE_LIMIT = 16 * 1024 * 1024
 private val imageClient by lazy { isolatedClient().newBuilder().callTimeout(20, TimeUnit.SECONDS).build() }
+
+/** Only permit HTTPS image locations from the two configured public API hosts. */
+private fun trustedThemeImage(reference: String): Boolean = try {
+    val uri = Uri.parse(reference)
+    if (uri.scheme != "https" || uri.userInfo != null || uri.fragment != null) false
+    else BackendOrigin.ofUrl(reference) != null &&
+        uri.path.orEmpty().lowercase().let { path -> listOf(".png", ".jpg", ".jpeg", ".webp").any(path::endsWith) }
+} catch (_: Exception) { false }
 
 private fun InputStream.raster(target: File) {
     target.outputStream().use { output ->
@@ -68,6 +79,25 @@ private fun decodeRaster(file: File, maxSide: Int): Bitmap? {
     var sample = 1
     while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxSide) sample *= 2
     return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+}
+
+internal suspend fun cacheRemoteThemeImage(context: Context, raw: String): String = withContext(Dispatchers.IO) {
+    require(trustedThemeImage(raw)) { "主题图片地址不受信任" }
+    val source = File.createTempFile("remote-theme-", ".raster", context.cacheDir)
+    val normalized = File.createTempFile("remote-theme-jpeg-", ".jpg", context.cacheDir)
+    try {
+        val request = Request.Builder().url(raw).header("Accept", "image/png,image/jpeg,image/webp").build()
+        useCall(imageClient.newCall(request)) { response ->
+            val body = requireNotNull(response.body)
+            val type = body.contentType()?.let { "${it.type}/${it.subtype}" }
+            require(response.isSuccessful && type in setOf("image/png", "image/jpeg", "image/webp") && body.contentLength() in 0..IMAGE_LIMIT)
+            body.byteStream().use { it.raster(source) }
+        }
+        val bitmap = requireNotNull(decodeRaster(source, 2048)) { "无法读取主题图片" }
+        try { normalized.outputStream().use { require(bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it)) } }
+        finally { bitmap.recycle() }
+        ThemeManager.cacheLocalImage(normalized)
+    } finally { source.delete(); normalized.delete() }
 }
 
 internal fun prepareThemeUpload(context: Context, uri: Uri, output: File) {
@@ -101,6 +131,7 @@ internal fun ThemeImage(url: String?, modifier: Modifier, fit: String? = null,
                     val local = decodeRaster(file, 1536) ?: return@withContext null
                     return@withContext local.asImageBitmap()
                 }
+                if (!trustedThemeImage(reference) && !reference.startsWith("/api/v1/public/theme-image/")) return@withContext null
                 val cache = File(context.cacheDir, "theme-images").apply { mkdirs() }
                 val hash = MessageDigest.getInstance("SHA-256").digest(reference.toByteArray()).joinToString("") { "%02x".format(it) }
                 val file = File(cache, "$hash.img")

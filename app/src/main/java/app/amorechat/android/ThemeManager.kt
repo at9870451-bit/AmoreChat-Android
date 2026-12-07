@@ -8,7 +8,12 @@ import androidx.compose.runtime.setValue
 import java.io.File
 import java.time.Instant
 import java.util.UUID
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -143,6 +148,27 @@ object ThemeManager {
         return ThemeCodec.parseObject(boundedObject(config.toJson().toString()))
     }
 
+    private suspend fun localizeImages(config: ThemeConfig): ThemeConfig {
+        val root = config.toJson()
+        suspend fun walk(node: Any?, parent: String? = null) {
+            when (node) {
+                is JSONObject -> {
+                    val keys = node.keys().asSequence().toList()
+                    for (key in keys) {
+                        val child = node.opt(key)
+                        val image = key == "imageUrl" || (parent == "assets" && key in setOf("background", "preview", "splash"))
+                        if (image && child is String && child.startsWith("https://")) {
+                            node.put(key, cacheRemoteThemeImage(requireNotNull(context), child))
+                        } else walk(child, key)
+                    }
+                }
+                is JSONArray -> for (index in 0 until node.length()) walk(node.opt(index), parent)
+            }
+        }
+        walk(root)
+        return ThemeCodec.parseObject(boundedObject(root.toString()))
+    }
+
     private fun cacheSnapshot(rows: List<ThemeSummary>, configs: Map<Long, ThemeConfig>): Pair<String, Map<Long, ThemeConfig>> {
         val accepted = linkedMapOf<Long, ThemeConfig>()
         val summaryArray = JSONArray()
@@ -176,7 +202,7 @@ object ThemeManager {
             .take(MAX_THEMES)
         val nextDetails = details.toMutableMap()
         for (summary in newest) {
-            val cfg = try { checked(api.themeConfig(summary.id), summary) }
+            val cfg = try { localizeImages(checked(api.themeConfig(summary.id), summary)) }
             catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { continue }
             nextDetails[summary.id] = cfg
