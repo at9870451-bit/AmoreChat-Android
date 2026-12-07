@@ -7,7 +7,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import org.robolectric.Robolectric
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
@@ -25,7 +28,7 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [28], application = Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class UserBubbleThemeResetTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun resetRefreshesExistingUserTextAndRestoresContrastingLightAndDarkDefaults() {
         ThemeManager.bind(RuntimeEnvironment.getApplication())
@@ -33,7 +36,8 @@ class UserBubbleThemeResetTest {
         assertTrue(ThemeManager.applyLocal(spring))
         var appearance by mutableStateOf("light")
         var background = Color.Unspecified
-        compose.setContent {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        controller.get().setContent {
             AmoreTheme(Preferences(appearance = appearance)) {
                 background = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh
                 UserMessageBubble("USER contrast")
@@ -66,6 +70,9 @@ class UserBubbleThemeResetTest {
                     .getSharedPreferences("standalone.theme", 0).getString("theme", null))
                 println("default USER native Text: $mode foreground=$fg background=$background contrast=$ratio")
             }
-        } finally { compose.runOnIdle { ThemeManager.resetLocal() } }
+        } finally {
+            compose.runOnIdle { ThemeManager.resetLocal() }
+            controller.pause().stop().destroy()
+        }
     }
 }

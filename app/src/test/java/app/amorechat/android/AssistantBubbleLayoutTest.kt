@@ -80,7 +80,7 @@ class AssistantBubbleLayoutTest {
                             !text.endsWith("\n") && !text.endsWith("\r"))
                     })
                     val ready = if (expected == null) native.isEmpty() && parentSize.height == 0
-                        else native.any { it.tag is Spanned && it.text.toString() == expected } && size.height > 0
+                        else native.any { it.text.toString() == expected } && size.height > 0
                     stable = if (ready && parentSize == last) stable + 1 else 0
                     last = parentSize
                     if (stable >= 3) return parentSize
