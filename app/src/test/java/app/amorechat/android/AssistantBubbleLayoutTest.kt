@@ -63,12 +63,18 @@ class AssistantBubbleLayoutTest {
             val root = activity.window.decorView
             val looper = shadowOf(Looper.getMainLooper())
             fun settle(expected: () -> Boolean): IntSize {
+                var stable = 0
+                var last = IntSize.Zero
                 repeat(200) {
                     looper.idleFor(20, TimeUnit.MILLISECONDS)
                     root.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY),
                         View.MeasureSpec.makeMeasureSpec(1400, View.MeasureSpec.EXACTLY))
                     root.layout(0, 0, 900, 1400)
-                    if(size.width > 0 && expected()) return size
+                    stable = if (size.width > 0 && expected() && size == last) stable + 1 else 0
+                    last = size
+                    // AndroidView.setText happens in composition before the following
+                    // Compose measure pass; do not pair new text with the previous surface.
+                    if (stable >= 3) return size
                     Thread.sleep(5)
                 }
                 throw AssertionError("No settled bubble for ${source.take(24)}: $size")
@@ -110,7 +116,8 @@ class AssistantBubbleLayoutTest {
             assertTrue(table.width in 101..157)
             source = "**W**"
             val shortAgain = settle { rendered("W") }
-            assertTrue("Markdown replacement must shrink", shortAgain.width < one.width + 7)
+            assertTrue("Markdown replacement must shrink: one=$one short=$shortAgain", shortAgain.width < one.width + 7)
+            println("assistant bubble native dimensions: short=$one padded=$padded multi=$multiline phone=$phone wide=$wide table=$table shortMarkdown=$shortAgain")
         } finally { controller.pause().stop().destroy() }
     }
 }
