@@ -452,7 +452,6 @@ private fun HistorySearchDialog(vm: AmoreViewModel, state: AppState, onClose: ()
                                     fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
             }

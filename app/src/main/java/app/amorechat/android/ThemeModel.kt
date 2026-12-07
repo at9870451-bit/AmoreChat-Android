@@ -81,6 +81,7 @@ class ThemeStyle internal constructor(private val data: JSONObject? = null) {
     val radius get() = number("radius", 0f..64f)
     val alpha get() = number("alpha", 0f..1f)
     val imageUrl get() = text("imageUrl")?.takeIf(::themeImageReference)
+    val decoration get() = text("decoration")?.takeIf { it == "christmas" || it == "spring" }
 
     fun child(key: String) = ThemeStyle(data?.optJSONObject(key))
     fun text(key: String): String? = data?.string(key)?.take(2048)

@@ -72,6 +72,16 @@ internal fun ThemeInputField(value: String, onChange: (String) -> Unit, style: T
                 if (value.isEmpty()) Text(tr("发消息或按住说话"), Modifier.fillMaxWidth(),
                     style = textStyle.copy(color = style.color("placeholder", colors.onSurfaceVariant)))
                 inner()
+                when (style.text("decoration")) {
+                    "christmas" -> Row(Modifier.align(Alignment.TopEnd).padding(end = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("❄", color = style.color("caret", colors.primary), style = MaterialTheme.typography.labelSmall)
+                        Text("✦", color = style.color("caret", colors.primary), style = MaterialTheme.typography.labelSmall)
+                    }
+                    "spring" -> Row(Modifier.align(Alignment.TopEnd).padding(end = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("✿", color = style.color("caret", colors.primary), style = MaterialTheme.typography.labelSmall)
+                        Text("✧", color = style.color("caret", colors.primary), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
             }
         })
 }
