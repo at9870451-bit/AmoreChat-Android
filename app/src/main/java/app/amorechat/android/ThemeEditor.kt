@@ -70,7 +70,7 @@ internal fun ThemeEditor(vm: AmoreViewModel, draft: ThemeConfig, change: (ThemeC
                     })
                     note = tr("图片已保存到本机并预览")
                 } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { note = tr("图片上传失败，请检查网络和图片大小。") }
+                catch (_: Exception) { note = tr("图片无法保存；请检查格式和大小。") }
                 finally { working = false }
             }
         }
@@ -147,10 +147,10 @@ internal fun ThemeEditor(vm: AmoreViewModel, draft: ThemeConfig, change: (ThemeC
                     target.imageUrl?.let { ThemeImage(it, Modifier.fillMaxWidth().height(100.dp)) }
                     Row {
                         TextButton(onClick = { picked.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                            enabled = signedIn && !working) { Text(tr("选择并上传图片")) }
+                            enabled = !working) { Text(tr("选择并保存到本机")) }
                         if (target.imageUrl != null) TextButton(onClick = { currentPut("imageUrl", null) }, enabled = !working) { Text(tr("去掉图片")) }
                     }
-                    if (!signedIn) Text(tr("登录后可上传图片"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(tr("图片只保存在这台设备，不会上传"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
