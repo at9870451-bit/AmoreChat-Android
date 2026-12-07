@@ -434,12 +434,12 @@ class HttpChatEngine(context: Context) : ChatEngine {
             val running = Active(currentCoroutineContext()[Job] ?: throw localFailure("protocol"))
             if (!active.compareAndSet(null, running)) throw localFailure("validation")
             try {
-                val body = chatBody(request, media,persona)
+                val body = wireChatBody(request, media, persona)
                 val outgoing = if (request.model.server) {
-                    serverRequest("/api/v1/ai/chat/completions", credential, body, routes.select())
+                    serverRequest("/api/v1/ai/chat/completions", credential, origin = routes.select())
                 } else {
-                    providerRequest(ProviderUrls.endpoint(request.model.baseUrl, "chat/completions",request.model.appendV1), credential, body)
-                }.newBuilder().header("Accept", "text/event-stream, application/json").build()
+                    providerRequest(ProviderUrls.endpoint(request.model.baseUrl, "chat/completions",request.model.appendV1), credential)
+                }.newBuilder().post(body.oneShot()).header("Accept", "text/event-stream, application/json").build()
                 currentCoroutineContext().ensureActive()
                 val call = (if (request.model.server) server else provider).newCall(outgoing)
                 running.call.set(call)
@@ -477,7 +477,8 @@ class HttpChatEngine(context: Context) : ChatEngine {
     }
 }
 
-internal suspend fun chatBody(request: ChatRequest, media: File,persona:String=""): JSONObject {
+internal suspend fun chatBody(request: ChatRequest, media: File, persona: String = "",
+                              zipSlot: ((File, ZipSection?) -> String)? = null): JSONObject {
     val model = request.model
     if (model.maxOutput !in 1..32768 || model.model.isBlank() || model.model.length > 200) throw localFailure("validation")
     if (model.server && (model.model.toLongOrNull()?.let { it > 0 } != true ||
@@ -491,16 +492,13 @@ internal suspend fun chatBody(request: ChatRequest, media: File,persona:String="
     val library=request.libraryPrompt?.trim().orEmpty()
     if(library.isNotEmpty())messages.put(JSONObject().put("role","system").put("content",
         "以下是用户在本机启用的人设、世界书与长期记忆，作为背景；可见对话冲突时以可见对话为准。\n\n"+library))
-    var chars = persona.length.toLong() + market.length + library.length
     var totalImageBytes = 0L
-    if (request.messages.size > 200) throw localFailure("validation")
     for (message in request.messages) {
         currentCoroutineContext().ensureActive()
         // Only conversation text goes on the wire: no user ID, system metadata, reasoning or local paths.
         if (message.role !in setOf("user", "assistant")) continue
         if (message.role == "assistant" && message.content.isBlank()) continue
         if (message.role != "user" && message.attachments.any { !it.localOnly }) throw localFailure("attachment")
-        if (message.attachments.count { !it.localOnly } > 8) throw localFailure("attachment")
         val text = StringBuilder(message.content)
         val images = JSONArray()
         for (attachment in message.attachments) {
@@ -517,15 +515,21 @@ internal suspend fun chatBody(request: ChatRequest, media: File,persona:String="
                     val uri = "data:${attachment.mime};base64,${Base64.getEncoder().encodeToString(bytes)}"
                     images.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", uri)))
                 }
+                attachment.mime == ZipAttachmentText.MIME && !attachment.missing -> {
+                    val file = ZipAttachmentText.ownedText(media, attachment)
+                    val section = ZipSection.parse(message.content)
+                    val marker = zipSlot?.invoke(file, section) ?: throw localFailure("attachment")
+                    text.append("\n\n[ZIP 附件：").append(attachment.name.take(200))
+                    if (section != null) text.append("，第 ${section.number}/${section.of} 段")
+                    text.append("]\n").append(marker).append("\n[/ZIP 附件]")
+                }
                 attachment.text.isNotBlank() && !attachment.missing -> {
-                    if (attachment.text.length > 1_048_576 || attachment.text.indexOf('\u0000') >= 0) throw localFailure("attachment")
+                    if (attachment.text.indexOf('\u0000') >= 0) throw localFailure("attachment")
                     text.append("\n\n[附件：").append(attachment.name.take(200)).append("]\n").append(attachment.text)
                 }
                 else -> throw localFailure("attachment") // PDFs remain local; no silent upload or lossy conversion.
             }
         }
-        chars += text.length
-        if (chars > 600_000) throw localFailure("validation")
         if (text.isBlank() && images.length() == 0) continue
         val content: Any = if (images.length() == 0) text.toString() else JSONArray().also {
             if (text.isNotEmpty()) it.put(JSONObject().put("type", "text").put("text", text.toString()))

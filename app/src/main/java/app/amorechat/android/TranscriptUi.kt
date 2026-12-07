@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 private const val TRANSCRIPT_WINDOW_ROWS = 40
 private enum class RowKind { Heading, Reasoning, Content, Actions }
@@ -196,14 +198,11 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
             }
             RowKind.Content -> {
                 val content = message.content.substring(row.start, row.end)
-                val cfg = ThemeManager.config
-                val style = if (user) cfg.userBubble else cfg.assistantBubble
-                val limit = style.number("maxWidthRatio", 0.35f..1f) ?: if (user) 0.78f else 0.91f
-                val maxWidth = Modifier.widthIn(max = (590f * limit).dp)
-                // Use wrapContentWidth to let bubble shrink based on content, with max constraint
-                val width = Modifier.wrapContentWidth().then(maxWidth)
                 if (user) UserMessageMenu(vm, state, message) { open ->
-                    val click = width.combinedClickable(onClick = {}, onLongClick = open)
+                    val style = ThemeManager.config.userBubble
+                    val limit = style.number("maxWidthRatio", 0.35f..1f) ?: 0.78f
+                    val click = Modifier.wrapContentWidth().widthIn(max = (590f * limit).dp)
+                        .combinedClickable(onClick = {}, onLongClick = open)
                     val body: @Composable () -> Unit = {
                         Text(content, style = MaterialTheme.typography.bodyLarge,
                             fontSize = style.number("fontSize", 10f..36f)?.sp ?: MaterialTheme.typography.bodyLarge.fontSize,
@@ -214,13 +213,29 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
                     if (!style.present) Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = click) { body() }
                     else ThemeSurface(style, click, MaterialTheme.colorScheme.surfaceContainerHigh, 23f) { body() }
-                } else if (style.present) ThemeSurface(style, maxWidth, Color.Transparent, 20f) {
-                    MarkdownUi(content, Modifier.padding(horizontal = (style.number("paddingX", 0f..64f) ?: 12f).dp,
-                        vertical = (style.number("paddingY", 0f..64f) ?: 8f).dp), style)
-                } else Box(maxWidth) { MarkdownUi(content) }
+                } else AssistantMessageBubble(content, ThemeManager.config.assistantBubble)
             }
             RowKind.Actions -> if (user) UserMessageActions(vm, state, message) else MessageActions(vm, state, message, active)
         }
+    }
+}
+
+/** The LazyColumn already deducted its content padding. Cap the *outer* surface
+ * once, in pixels, and give Markwon a loose spec (not a fill-width request). */
+@Composable
+internal fun AssistantMessageBubble(content: String, style: ThemeStyle, modifier: Modifier = Modifier) {
+    val ratio = style.number("maxWidthRatio", 0.35f..1f) ?: 0.91f
+    val capped = modifier.layout { measurable, column ->
+        val max = if (column.hasBoundedWidth) (column.maxWidth * ratio).roundToInt() else column.maxWidth
+        val child = measurable.measure(column.copy(minWidth = 0, maxWidth = max))
+        layout(child.width.coerceAtLeast(column.minWidth), child.height) { child.placeRelative(0, 0) }
+    }
+    Column {
+        if (style.present) ThemeSurface(style, capped, Color.Transparent, 20f) {
+            MarkdownBody(content, Modifier.padding(horizontal = (style.number("paddingX", 0f..64f) ?: 12f).dp,
+                vertical = (style.number("paddingY", 0f..64f) ?: 8f).dp), style)
+        } else Box(capped) { MarkdownBody(content, theme = style) }
+        MarkdownCodeActions(content)
     }
 }
 

@@ -2,43 +2,106 @@ package app.amorechat.android
 
 import org.json.JSONArray
 import org.json.JSONObject
-import org.json.JSONTokener
+import okio.Buffer
+import okio.BufferedSink
+import okio.buffer
+import okio.sink
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.io.OutputStream
+import java.io.Reader
 import java.math.BigDecimal
 import java.net.URI
-import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
 /** Pure codec: no files, credentials, network or Android runtime calls. */
 object ArchiveCodec {
     const val FORMAT = "amorechat-android-v1"
-    const val MAX_BYTES = 64 * 1024 * 1024
+    // Only the compatibility ByteArray APIs have a JVM representation limit. Disk streams do not.
+    const val MAX_BYTES = Int.MAX_VALUE - 8
     const val INTERRUPTED = "回复中断，已保留部分内容"
 
     /** Portable exports intentionally omit every local path (including the avatar). */
-    fun encode(archive: Archive, portable: Boolean = false, includeCompaction: Boolean = !portable): ByteArray = Wire.safe("archive_invalid") {
-        val root = JSONObject().put("format", FORMAT)
-            .put("sessions", Wire.array(archive.sessions.map { session(it, portable, includeCompaction) }))
-            .put("models", Wire.array(archive.models.map { model(it) }))
-            .put("selectedSessionId", archive.selectedSessionId)
-        val p = archive.preferences
-        root.put("preferences", JSONObject().put("appearance", p.appearance).put("fontScale", p.fontScale)
-            .put("foldReasoning", p.foldReasoning).put("thinking", p.thinking).put("search", p.search)
-            .put("selectedModelId", p.selectedModelId).put("avatarPath", if (portable) "" else p.avatarPath)
-            .put("language", p.language).put("voiceName", p.voiceName).put("muted", p.muted)
-            .put("backgroundRefresh", p.backgroundRefresh).put("selectedServerModel",p.selectedServerModel).put("contextJson", p.contextJson))
-        if (portable) root.put("notice", "仅含文字与附件缺失标记，不含原图、附件原件、头像、账号缓存或凭据。")
-        val bytes = root.toString().toByteArray(Charsets.UTF_8)
-        if (bytes.size > MAX_BYTES) Wire.fail("archive_too_large")
-        // Validate our own output, including duplicate IDs, roles and non-secret endpoints.
-        decode(bytes)
-        bytes
+    fun encode(archive: Archive, portable: Boolean = false, includeCompaction: Boolean = !portable): ByteArray =
+        byteResult { writeArchive(archive, portable, includeCompaction, it) }
+
+    /** The caller owns [output] and any atomic commit/rollback. No archive-sized UTF-8 conversion. */
+    fun encodeTo(archive: Archive, output: OutputStream, portable: Boolean = false, includeCompaction: Boolean = !portable) =
+        Wire.safe("archive_invalid") {
+            val sink = output.sink().buffer()
+            writeArchive(archive, portable, includeCompaction, sink)
+            sink.flush()
+        }
+
+    private fun byteResult(write: (BufferedSink) -> Unit): ByteArray = Wire.safe("archive_invalid") {
+        // Existing callers require one final ByteArray. Grow in segments, not by doubling a giant array.
+        val buffer = Buffer()
+        write(buffer)
+        if (buffer.size > MAX_BYTES) Wire.fail("archive_too_large")
+        buffer.readByteArray()
     }
 
-    fun decode(bytes: ByteArray): Archive = Wire.safe("archive_corrupt") {
-        val root = Wire.parse(bytes, MAX_BYTES) as? JSONObject ?: Wire.fail("archive_corrupt")
+    private fun headers(archive: Archive, portable: Boolean): JSONObject {
+        val p = archive.preferences
+        return JSONObject().put("format", FORMAT).put("models", Wire.array(archive.models.map(::model)))
+            .put("selectedSessionId", archive.selectedSessionId)
+            .put("preferences", JSONObject().put("appearance", p.appearance).put("fontScale", p.fontScale)
+                .put("foldReasoning", p.foldReasoning).put("thinking", p.thinking).put("search", p.search)
+                .put("selectedModelId", p.selectedModelId).put("avatarPath", if (portable) "" else p.avatarPath)
+                .put("language", p.language).put("voiceName", p.voiceName).put("muted", p.muted)
+                .put("backgroundRefresh", p.backgroundRefresh).put("selectedServerModel", p.selectedServerModel).put("contextJson", p.contextJson))
+            .apply { if (portable) put("notice", "仅含文字与附件缺失标记，不含原图、附件原件、头像、账号缓存或凭据。") }
+    }
+
+    private fun writeArchive(archive: Archive, portable: Boolean, includeCompaction: Boolean, sink: BufferedSink) {
+        val head = headers(archive, portable)
+        fromParts(head, emptyList()) // Validate endpoints, preferences, and model IDs before emitting anything.
+        sink.writeUtf8("{")
+        head.keys().forEach { key ->
+            sink.jsonString(key); sink.writeUtf8(":"); sink.jsonValue(head.get(key)); sink.writeUtf8(",")
+        }
+        sink.writeUtf8("\"sessions\":[")
+        val ids = HashSet<String>()
+        archive.sessions.forEachIndexed { i, s ->
+            if (!ids.add(s.id)) Wire.fail("archive_corrupt")
+            val value = session(s, portable, includeCompaction)
+            readSession(value) // Same status, role, source, ID and schema checks as restoration.
+            if (i != 0) sink.writeUtf8(",")
+            sink.jsonValue(value)
+        }
+        sink.writeUtf8("]}")
+    }
+
+    fun decode(bytes: ByteArray): Archive = decode(bytes.inputStream())
+
+    /** Read one session at a time; large exports need no second copy of the complete JSON tree. */
+    fun decode(input: InputStream): Archive = Wire.safe("archive_corrupt") {
+        val root = JSONObject()
+        var sessions: List<ChatSession>? = null
+        val parser = StrictJson(Wire.reader(input))
+        parser.documentObject { key ->
+            if (key == "sessions") {
+                val result = mutableListOf<ChatSession>()
+                val ids = HashSet<String>()
+                parser.arrayItems(1) { item ->
+                    val s = readSession(Wire.obj(item))
+                    if (!ids.add(s.id)) Wire.fail("archive_corrupt")
+                    result.add(s)
+                }
+                sessions = result
+            } else root.put(key, parser.value(1))
+        }
+        fromParts(root, sessions ?: Wire.fail("archive_corrupt"))
+    }
+
+    internal fun decode(root: JSONObject): Archive = Wire.safe("archive_corrupt") {
+        if (!root.has("sessions")) Wire.fail("archive_corrupt")
+        fromParts(root, readSessions(Wire.list(root, "sessions")))
+    }
+
+    private fun fromParts(root: JSONObject, sessions: List<ChatSession>): Archive {
         if (Wire.string(root, "format") != FORMAT) Wire.fail("archive_version")
-        if (!root.has("sessions") || !root.has("models") || !root.has("preferences")) Wire.fail("archive_corrupt")
-        val sessions = readSessions(Wire.list(root, "sessions"))
+        if (!root.has("models") || !root.has("preferences")) Wire.fail("archive_corrupt")
         val models = Wire.list(root, "models").map { readModel(Wire.obj(it)) }
         Wire.unique(models.map { it.id })
         val p = Wire.objectOrEmpty(root, "preferences")
@@ -49,45 +112,43 @@ object ArchiveCodec {
             Wire.bool(p, "search", false), Wire.string(p, "selectedModelId"), Wire.string(p, "avatarPath"),
             Wire.string(p, "language", "zh-Hans"), Wire.string(p, "voiceName"), Wire.bool(p, "muted", true),
             Wire.bool(p, "backgroundRefresh", false),Wire.string(p,"selectedServerModel",""),Wire.string(p,"contextJson",""))
-        Archive(sessions, models, Wire.string(root, "selectedSessionId"), preferences)
+        return Archive(sessions, models, Wire.string(root, "selectedSessionId"), preferences)
     }
 
     internal fun readSessions(raw: List<Any>): List<ChatSession> {
-        if (raw.size > 4096) Wire.fail("archive_too_large")
-        var count = 0
-        val sessions = raw.map { value ->
-            val s = Wire.obj(value)
-            if (!s.has("messages")) Wire.fail("archive_corrupt")
-            val messages = Wire.list(s, "messages").map { item ->
-                if (++count > 50000) Wire.fail("archive_too_large")
-                val m = Wire.obj(item)
-                val role = Wire.string(m, "role")
-                if (role != "user" && role != "assistant") Wire.fail("archive_role")
-                val reply = readReply(m)
-                val versions = Wire.list(m, "otherReplyVersions").map {
-                    if (++count > 50000) Wire.fail("archive_too_large")
-                    readReply(Wire.obj(it))
-                }
-                val versionIndex = Wire.long(m, "replyVersionIndex", 0)
-                if (versionIndex !in 0L..versions.size.toLong() || (role != "assistant" && versions.isNotEmpty())) {
-                    Wire.fail("archive_corrupt")
-                }
-                ChatMessage(Wire.id(m), role, reply.content, reply.reasoning, reply.createdAt, reply.status,
-                    reply.failure, reply.attachments, reply.sources, reply.vote, reply.reasoningMillis,
-                    versions, versionIndex.toInt())
+        val ids = HashSet<String>()
+        return raw.map { item -> readSession(Wire.obj(item)).also { if (!ids.add(it.id)) Wire.fail("archive_corrupt") } }
+    }
+
+    private fun readSession(s: JSONObject): ChatSession {
+        if (!s.has("messages")) Wire.fail("archive_corrupt")
+        val ids = HashSet<String>()
+        val messages = Wire.list(s, "messages").map { item ->
+            val m = Wire.obj(item)
+            val id = Wire.id(m)
+            if (!ids.add(id)) Wire.fail("archive_corrupt")
+            val role = Wire.string(m, "role")
+            if (role != "user" && role != "assistant") Wire.fail("archive_role")
+            val reply = readReply(m)
+            val versions = Wire.list(m, "otherReplyVersions").map { readReply(Wire.obj(it)) }
+            val versionIndex = Wire.long(m, "replyVersionIndex", 0)
+            if (versionIndex !in 0L..versions.size.toLong() || (role != "assistant" && versions.isNotEmpty())) {
+                Wire.fail("archive_corrupt")
             }
-            Wire.unique(messages.map { it.id })
-            ChatSession(Wire.id(s), Wire.string(s, "title", "新对话"), messages,
-                Wire.long(s, "updatedAt", 0), Wire.string(s, "draft"), Wire.bool(s, "pinned", false),
-                runCatching { readCompaction(s) }.getOrNull(),
-                Wire.list(s,"draftAttachments").also { if(it.size>1024)Wire.fail("archive_too_large") }.map { raw ->
-                    val a=Wire.obj(raw)
-                    Attachment(Wire.id(a),Wire.string(a,"name","附件"),Wire.string(a,"mime","application/octet-stream"),
-                        Wire.string(a,"localPath"),Wire.string(a,"text"),Wire.bool(a,"missing",false),Wire.bool(a,"localOnly",false))
-                }, Wire.string(s,"marketPrompt").takeIf { it.isNotBlank() }, Wire.bool(s, "isEditSnapshot", false))
+            ChatMessage(id, role, reply.content, reply.reasoning, reply.createdAt, reply.status,
+                reply.failure, reply.attachments, reply.sources, reply.vote, reply.reasoningMillis,
+                versions, versionIndex.toInt())
         }
-        Wire.unique(sessions.map { it.id })
-        return sessions
+        return ChatSession(Wire.id(s), Wire.string(s, "title", "新对话"), messages,
+            Wire.long(s, "updatedAt", 0), Wire.string(s, "draft"), Wire.bool(s, "pinned", false),
+            runCatching { readCompaction(s) }.getOrNull(), Wire.list(s, "draftAttachments").map(::readAttachment),
+            Wire.string(s, "marketPrompt").takeIf { it.isNotBlank() }, Wire.bool(s, "isEditSnapshot", false))
+    }
+
+    private fun readAttachment(raw: Any): Attachment {
+        val a = Wire.obj(raw)
+        return Attachment(Wire.id(a), Wire.string(a, "name", "附件"), Wire.string(a, "mime", "application/octet-stream"),
+            Wire.string(a, "localPath"), Wire.string(a, "text"), Wire.bool(a, "missing", false), Wire.bool(a, "localOnly", false))
     }
 
     private fun readReply(m: JSONObject): ReplyVersion {
@@ -98,12 +159,8 @@ object ArchiveCodec {
             "done", "failed" -> rawStatus
             else -> Wire.fail("archive_status")
         }
-        val attachments = Wire.list(m, "attachments").also { if (it.size > 1024) Wire.fail("archive_too_large") }.map {
-            val a = Wire.obj(it)
-            Attachment(Wire.id(a), Wire.string(a, "name", "附件"), Wire.string(a, "mime", "application/octet-stream"),
-                Wire.string(a, "localPath"), Wire.string(a, "text"), Wire.bool(a, "missing", false), Wire.bool(a, "localOnly", false))
-        }
-        val sources = Wire.list(m, "sources").also { if (it.size > 256) Wire.fail("archive_too_large") }.map {
+        val attachments = Wire.list(m, "attachments").map(::readAttachment)
+        val sources = Wire.list(m, "sources").map {
             val source = Wire.obj(it)
             val url = Wire.string(source, "url")
             if (!Wire.safeLink(url)) Wire.fail("archive_url")
@@ -123,7 +180,7 @@ object ArchiveCodec {
         if (!s.has("compaction") || s.isNull("compaction")) return null
         val c = Wire.obj(s.get("compaction"))
         val ids = Wire.list(c, "coveredIds").map { it as? String ?: Wire.fail("archive_corrupt") }
-        if (ids.size > 50000 || ids.any { it.isBlank() || it.length > 512 }) Wire.fail("archive_corrupt")
+        if (ids.any { it.isBlank() || it.length > 512 || it.any { c -> c.code < 32 } }) Wire.fail("archive_corrupt")
         Wire.unique(ids)
         return CompactionState(Wire.string(c, "summary"), ids, Wire.string(c, "digest"), Wire.string(c, "lastUserId"))
     }
@@ -153,27 +210,27 @@ object ArchiveCodec {
         .put("thinkingProtocol", m.thinkingProtocol).put("stableModel",m.stableModel).put("appendV1",m.appendV1)
 
     /** Swift Codable session-array flavour; the default Android envelope remains unchanged. */
-    fun encodeIos(archive: Archive, includeCompaction: Boolean = false): ByteArray = Wire.safe("archive_invalid") {
-        // Validate the common fields before translating millisecond dates to Swift reference seconds.
-        decode(encode(archive, portable = true, includeCompaction = includeCompaction))
+    fun encodeIos(archive: Archive, includeCompaction: Boolean = false): ByteArray = byteResult { sink ->
+        fromParts(headers(archive, true), emptyList())
+        val ids = HashSet<String>()
         fun date(ms: Long): BigDecimal = BigDecimal.valueOf(ms).subtract(BigDecimal(978307200000L)).movePointLeft(3)
-        val result = Wire.array(archive.sessions.map { s ->
-            session(s, true, includeCompaction).apply {
-                put("updatedAt", date(s.updatedAt)); put("isPinned", s.pinned); put("draftAttachments", JSONArray())
-                getJSONArray("messages").let { messages ->
-                    s.messages.forEachIndexed { i, m -> messages.getJSONObject(i).apply {
-                        put("createdAt", date(m.createdAt))
-                        put("status", if (m.status == "done") "complete" else m.status)
-                        put("failureReason", m.failure)
-                        getJSONArray("attachments").let { files ->
-                            m.attachments.forEachIndexed { j, a -> files.getJSONObject(j).put("type", a.mime) }
-                        }
-                    } }
-                }
-            }
-        }).toString().toByteArray(Charsets.UTF_8)
-        if (result.size > MAX_BYTES) Wire.fail("archive_too_large")
-        result
+        sink.writeUtf8("[")
+        archive.sessions.forEachIndexed { n, s ->
+            if (!ids.add(s.id)) Wire.fail("archive_corrupt")
+            val value = session(s, true, includeCompaction)
+            readSession(value)
+            value.put("updatedAt", date(s.updatedAt)).put("isPinned", s.pinned).put("draftAttachments", JSONArray())
+            val messages = value.getJSONArray("messages")
+            s.messages.forEachIndexed { i, m -> messages.getJSONObject(i).apply {
+                put("createdAt", date(m.createdAt)); put("status", if (m.status == "done") "complete" else m.status)
+                put("failureReason", m.failure)
+                val files = getJSONArray("attachments")
+                m.attachments.forEachIndexed { j, a -> files.getJSONObject(j).put("type", a.mime) }
+            } }
+            if (n != 0) sink.writeUtf8(",")
+            sink.jsonValue(value)
+        }
+        sink.writeUtf8("]")
     }
 
     // Raw service metadata remains exact locally. Portable copies remove credential/path-bearing keys.
@@ -192,7 +249,7 @@ object ArchiveCodec {
                 value.startsWith('/') || value.matches(Regex("^[A-Za-z]:[\\\\/].*"))) "[local path omitted]" else value
             else -> value
         }
-        clean(Wire.parse(text.toByteArray(Charsets.UTF_8), MAX_BYTES)).toString()
+        clean(Wire.parse(text.reader())).toString()
     }
 
     private fun session(s: ChatSession, portable: Boolean, includeCompaction: Boolean): JSONObject = JSONObject().put("id", s.id)
@@ -228,11 +285,67 @@ object ArchiveCodec {
         }))
 }
 
+/** JSON strings go directly to the UTF-8 sink. Do not materialize an escaped copy of long Markdown. */
+private fun BufferedSink.jsonString(value: String) {
+    writeByte(34)
+    var start = 0
+    var i = 0
+    val hex = "0123456789abcdef"
+    fun runTo(end: Int) {
+        while (start < end) {
+            var stop = start + minOf(8192, end - start)
+            if (stop < end && value[stop - 1].isHighSurrogate() && value[stop].isLowSurrogate()) stop--
+            writeUtf8(value, start, stop)
+            start = stop
+        }
+    }
+    while (i < value.length) {
+        val c = value[i]
+        if (c.isHighSurrogate() && i + 1 < value.length && value[i + 1].isLowSurrogate()) { i += 2; continue }
+        if (c == '"' || c == '\\' || c.code < 32 || c.isSurrogate()) {
+            runTo(i)
+            if (c == '"' || c == '\\') { writeByte(92); writeByte(c.code) }
+            else {
+                writeUtf8("\\u")
+                for (shift in 12 downTo 0 step 4) writeByte(hex[(c.code ushr shift) and 15].code)
+            }
+            start = i + 1
+        }
+        i++
+    }
+    runTo(i)
+    writeByte(34)
+}
+
+private fun BufferedSink.jsonValue(value: Any) {
+    when (value) {
+        is String -> jsonString(value)
+        is JSONObject -> {
+            writeUtf8("{")
+            val keys = value.keys()
+            while (keys.hasNext()) {
+                val k = keys.next(); jsonString(k); writeUtf8(":"); jsonValue(value.get(k))
+                if (keys.hasNext()) writeUtf8(",")
+            }
+            writeUtf8("}")
+        }
+        is JSONArray -> {
+            writeUtf8("[")
+            for (i in 0 until value.length()) { if (i != 0) writeUtf8(","); jsonValue(value.get(i)) }
+            writeUtf8("]")
+        }
+        is Boolean, is Number -> writeUtf8(value.toString())
+        JSONObject.NULL -> writeUtf8("null")
+        else -> Wire.fail("archive_invalid")
+    }
+}
+
 /** Shared strict JSON boundary. Never propagate parser messages, values, causes or filenames. */
 internal object Wire {
     fun fail(kind: String): Nothing = throw AppFailure(kind, when (kind) {
         "archive_version" -> "归档版本不受支持；原文件未修改。"
-        "archive_too_large", "import_limit" -> "文件结构过大或条目数异常；本机导入上限为 1 GiB，请拆分后重试。"
+        "archive_too_large", "import_limit" -> "此内容超出本机处理能力，未导入；请拆分后重试。"
+        "import_attachment_zip" -> "这不是聊天记录导出 ZIP。请在聊天输入框通过「附件」添加普通 ZIP。"
         "import_zip" -> "ZIP 已损坏、加密或含不安全条目；未导入。"
         "import_unsupported" -> "不支持此导入结构；未导入。"
         "archive_invalid" -> "归档配置无效，未覆盖原文件。"
@@ -241,20 +354,20 @@ internal object Wire {
     inline fun <T> safe(kind: String, block: () -> T): T = try { block() }
         catch (e: AppFailure) { throw e }
         catch (_: Exception) { fail(kind) }
-    fun utf8(bytes: ByteArray): String = Charsets.UTF_8.newDecoder()
-        .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
-        .decode(ByteBuffer.wrap(bytes)).toString()
-    fun parse(bytes: ByteArray, limit: Int): Any = safe("archive_corrupt") {
+    fun reader(input: InputStream): Reader = InputStreamReader(input, Charsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT))
+    fun utf8(bytes: ByteArray): String = reader(bytes.inputStream()).use { it.readText() }
+    fun parse(bytes: ByteArray, limit: Int): Any {
         if (bytes.size > limit) fail("import_limit")
-        val text = utf8(bytes).removePrefix("\uFEFF")
-        StrictJson(text).check()
-        JSONTokener(text).nextValue()
+        return parse(reader(bytes.inputStream()))
     }
+    fun parse(reader: Reader): Any = safe("archive_corrupt") { StrictJson(reader).document() }
     fun obj(value: Any): JSONObject = value as? JSONObject ?: fail("archive_corrupt")
-    fun list(o: JSONObject, key: String): List<Any> {
-        if (!o.has(key)) return emptyList()
-        val a = o.opt(key) as? JSONArray ?: fail("archive_corrupt")
-        return (0 until a.length()).map { a.get(it) }
+    fun list(o: JSONObject, key: String): List<Any> = if (!o.has(key)) emptyList()
+        else items(o.opt(key) as? JSONArray ?: fail("archive_corrupt"))
+    fun items(a: JSONArray): List<Any> = object : AbstractList<Any>() {
+        override val size get() = a.length()
+        override fun get(index: Int): Any = a.get(index)
     }
     fun objectOrEmpty(o: JSONObject, key: String): JSONObject = if (!o.has(key)) JSONObject() else obj(o.get(key))
     fun string(o: JSONObject, key: String, default: String = ""): String {
@@ -290,63 +403,104 @@ internal object Wire {
     } catch (_: Exception) { false }
 }
 
-/** org.json on Android is lenient; preflight enforces RFC8259, depth, duplicate keys and exact Longs. */
-private class StrictJson(private val s: String) {
-    private var i = 0
-    private var nodes = 0
-    fun check() { value(0); ws(); if (i != s.length) bad() }
+/** Strict RFC 8259 reader. Buffering is independent of the size or declared size of the input. */
+private class StrictJson(private val reader: Reader) {
+    private val buffer = CharArray(8192)
+    private var pos = 0
+    private var end = 0
     private fun bad(): Nothing = Wire.fail("archive_corrupt")
-    private fun ws() { while (i < s.length && s[i] in " \r\n\t") i++ }
-    private fun take(c: Char): Boolean { ws(); return if (i < s.length && s[i] == c) { i++; true } else false }
+    private fun peek(): Int {
+        if (pos == end) {
+            end = reader.read(buffer); pos = 0
+            if (end == 0) bad()
+        }
+        return if (end < 0) -1 else buffer[pos].code
+    }
+    private fun next(): Int = peek().also { if (it >= 0) pos++ }
+    private fun ws() { while (peek() in whitespace) pos++ }
+    private fun take(c: Char): Boolean {
+        if (peek() != c.code) return false
+        pos++; return true
+    }
     private fun need(c: Char) { if (!take(c)) bad() }
-    private fun value(depth: Int) {
-        ws(); if (depth > 64 || ++nodes > 1_000_000 || i >= s.length) bad()
-        when (s[i]) {
-            '{' -> {
-                i++; val keys = HashSet<String>()
-                if (!take('}')) {
-                    do { ws(); val key = quoted(); if (!keys.add(key)) bad(); need(':'); value(depth + 1) } while (take(','))
-                    need('}')
-                }
-            }
-            '[' -> { i++; if (!take(']')) { do { value(depth + 1) } while (take(',')); need(']') } }
-            '"' -> quoted()
-            't' -> literal("true")
-            'f' -> literal("false")
-            'n' -> literal("null")
+    private fun finish() { ws(); if (peek() != -1) bad() }
+    fun document(): Any { take('\uFEFF'); val result = value(0); finish(); return result }
+    fun documentObject(field: (String) -> Unit) { take('\uFEFF'); ws(); fields(field); finish() }
+    fun value(depth: Int): Any {
+        if (depth > 64) bad()
+        ws()
+        return when (peek()) {
+            '{'.code -> JSONObject().also { o -> fields { key -> o.put(key, value(depth + 1)) } }
+            '['.code -> JSONArray().also { a -> arrayItems(depth) { a.put(it) } }
+            '"'.code -> quoted()
+            't'.code -> { literal("true"); true }
+            'f'.code -> { literal("false"); false }
+            'n'.code -> { literal("null"); JSONObject.NULL }
             else -> number()
         }
     }
-    private fun literal(word: String) { if (!s.startsWith(word, i)) bad(); i += word.length }
+    private fun fields(field: (String) -> Unit) {
+        need('{'); ws(); if (take('}')) return
+        val keys = HashSet<String>()
+        do {
+            ws(); val key = quoted(); if (!keys.add(key)) bad()
+            ws(); need(':'); field(key); ws()
+        } while (take(','))
+        need('}')
+    }
+    fun arrayItems(depth: Int, item: (Any) -> Unit) {
+        ws(); need('['); ws(); if (take(']')) return
+        do { item(value(depth + 1)); ws() } while (take(','))
+        need(']')
+    }
+    private fun literal(word: String) { for (c in word) need(c) }
     private fun quoted(): String {
-        need('"'); val start = i - 1
-        while (i < s.length) {
-            val c = s[i++]
-            if (c == '"') return JSONTokener(s.substring(start, i)).nextValue() as String
-            if (c.code < 32) bad()
-            if (c == '\\') {
-                if (i >= s.length) bad()
-                when (s[i++]) {
-                    '"', '\\', '/', 'b', 'f', 'n', 'r', 't' -> Unit
-                    'u' -> { repeat(4) { if (i >= s.length || s[i++].digitToIntOrNull(16) == null) bad() } }
+        need('"')
+        val out = StringBuilder()
+        while (true) {
+            // Append contiguous runs directly, including strings spanning many input buffers.
+            if (peek() < 0) bad()
+            val start = pos
+            while (pos < end && buffer[pos] >= ' ' && buffer[pos] != '"' && buffer[pos] != '\\') pos++
+            out.append(buffer, start, pos - start)
+            if (pos == end) continue
+            when (next()) {
+                '"'.code -> return out.toString()
+                '\\'.code -> when (val c = next()) {
+                    '"'.code, '\\'.code, '/'.code -> out.append(c.toChar())
+                    'b'.code -> out.append('\b')
+                    'f'.code -> out.append('\u000c')
+                    'n'.code -> out.append('\n')
+                    'r'.code -> out.append('\r')
+                    't'.code -> out.append('\t')
+                    'u'.code -> {
+                        var unit = 0
+                        repeat(4) {
+                            val n = next()
+                            if (n !in 0..127) bad()
+                            unit = unit * 16 + (n.toChar().digitToIntOrNull(16) ?: bad())
+                        }
+                        out.append(unit.toChar())
+                    }
                     else -> bad()
                 }
+                else -> bad()
             }
         }
-        bad()
     }
-    private fun number() {
-        val start = i
-        if (i < s.length && s[i] == '-') i++
-        if (i >= s.length) bad()
-        if (s[i] == '0') i++ else { if (s[i] !in '1'..'9') bad(); while (i < s.length && s[i] in '0'..'9') i++ }
-        var integral = true
-        if (i < s.length && s[i] == '.') { integral = false; i++; digits() }
-        if (i < s.length && s[i] in "eE") { integral = false; i++; if (i < s.length && s[i] in "+-") i++; digits() }
-        if (i - start > 128) bad()
-        val n = s.substring(start, i)
-        if (integral) { if (n.toLongOrNull() == null) bad() }
-        else { if (n.toDoubleOrNull()?.isFinite() != true || BigDecimal(n).scale() !in -308..1024) bad() }
+    private fun number(): Number {
+        val raw = StringBuilder()
+        while (peek() >= 0 && peek().toChar() in "0123456789-.+eE") {
+            if (raw.length == 128) bad()
+            raw.append(next().toChar())
+        }
+        val n = raw.toString()
+        if (!numberSyntax.matches(n)) bad()
+        if (n.none { it in ".eE" }) return n.toLongOrNull() ?: bad()
+        return BigDecimal(n).also { if (it.scale() !in -308..1024 || !it.toDouble().isFinite()) bad() }
     }
-    private fun digits() { val start = i; while (i < s.length && s[i] in '0'..'9') i++; if (i == start) bad() }
+    private companion object {
+        val whitespace = setOf(9, 10, 13, 32)
+        val numberSyntax = Regex("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+    }
 }

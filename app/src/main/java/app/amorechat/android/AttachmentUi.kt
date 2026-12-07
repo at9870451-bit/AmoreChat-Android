@@ -95,6 +95,12 @@ internal fun AttachmentUi(item: Attachment, modifier: Modifier = Modifier) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (image != null) Image(image!!, tr("本机附件预览"), Modifier.fillMaxWidth().heightIn(max = 360.dp), contentScale = ContentScale.Fit)
                 if (file == null) MutedNote(tr("本机原文件缺失或不在允许的媒体目录中，不能预览或分享。"))
+                if (item.mime == ZipAttachmentText.MIME && file != null && !item.localOnly) {
+                    TextButton(onClick = {
+                        val text = runCatching { ZipAttachmentText.ownedText(File(context.noBackupFilesDir, "amore-local/media"), item) }.getOrNull()
+                        if (text != null) attachmentAction(context, item.copy(localPath=text.path, name=item.name+".txt", mime="text/plain"), false)
+                    }) { Text(tr("查看解压后的完整正文")) }
+                }
                 if (item.text.isNotEmpty()) TextButton(onClick = { selection = true }) { Text(tr("查看并选择完整提取文本")) }
                 if (file != null) TextButton(onClick = { attachmentAction(context, item, false) }) { Text(tr("用本机应用打开")) }
                 if (item.localOnly) MutedNote(tr("原附件仅保存在本机；只向模型发送已提取的文本（若有）。"))

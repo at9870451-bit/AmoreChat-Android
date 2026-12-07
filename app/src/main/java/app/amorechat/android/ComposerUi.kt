@@ -152,6 +152,9 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
                 }
             }
         }
+        if (state.pendingAttachments.any { it.mime == ZipAttachmentText.MIME }) {
+            MutedNote("将发送 ZIP 中文件名和 UTF-8 正文。可在首行写 @zip 1/4 只发送第 1 段。")
+        }
         if (voiceMode) HoldToTalkInput(vm, state) { recording = it }
         else ThemeInputField(draft, vm::updateDraft, style, Modifier.semantics { contentDescription = tr("消息草稿") },
             focusChanged = { focused = it }, linesChanged = { lines = it }, drawInnerBackground = false)

@@ -12,6 +12,7 @@ import android.security.keystore.KeyProperties
 import android.system.Os
 import android.util.AtomicFile
 import android.webkit.CookieManager
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -272,7 +273,11 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
     private fun referenced(archive: Archive): Set<String> = buildSet {
         archive.sessions.forEach { s ->
             (s.draftAttachments+s.messages.flatMap { m -> m.attachments + m.otherReplyVersions.flatMap { it.attachments } }).forEach { a ->
-                if (a.localPath.isNotEmpty()) add(File(a.localPath).canonicalPath)
+                if (a.localPath.isNotEmpty()) {
+                    val original = File(a.localPath)
+                    add(original.canonicalPath)
+                    if (a.mime == ZipAttachmentText.MIME && !a.localOnly) add(ZipAttachmentText.sidecar(original).canonicalPath)
+                }
             }
         }
         if (archive.preferences.avatarPath.isNotEmpty()) add(File(archive.preferences.avatarPath).canonicalPath)
@@ -334,13 +339,14 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
     }
 
     override suspend fun attachment(uri: Uri): Attachment = withContext(Dispatchers.IO) {
-        synchronized(diskLock) { storageBoundary("attachment_invalid") { storeLocalFile(uri) } }
+        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+        storageBoundary("attachment_invalid") { storeLocalFile(uri) { job?.ensureActive() } }
     }
 
     /** Local selection has no app-side byte ceiling: stream to private cache first.
      *  Small supported files keep text/image extraction; oversized files stay as local
      *  attachments instead of being rejected. */
-    private fun storeLocalFile(uri: Uri): Attachment {
+    private fun storeLocalFile(uri: Uri, check: () -> Unit = {}): Attachment {
         if (uri.scheme != "content" || uri.authority.isNullOrBlank()) invalidAttachment()
         val resolver = context.contentResolver
         var name = "附件"
@@ -360,11 +366,29 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
                         val n = input.read(buffer); if (n < 0) break
+                        check()
                         total += n; output.write(buffer, 0, n)
                     }
                 }
             } ?: invalidAttachment()
             if (total <= 0) invalidAttachment()
+            val archiveType = ZipAttachmentText.isZip(name, declared) ||
+                (declared in setOf("", "application/octet-stream") && !name.contains('.') && temp.inputStream().use {
+                    it.read() == 0x50 && it.read() == 0x4b && it.read() == 3 && it.read() == 4
+                })
+            if (archiveType) {
+                val id = newId()
+                val original = File(media(), "$id.zip")
+                val text = ZipAttachmentText.sidecar(original)
+                try {
+                    ZipAttachmentText.extract(SafeImportZip.map(temp, check), text, check)
+                    check()
+                    java.nio.file.Files.move(temp.toPath(), original.toPath())
+                    return Attachment(id, name, ZipAttachmentText.MIME, original.path)
+                } catch (failure: Throwable) {
+                    original.delete(); text.delete(); throw failure
+                }
+            }
             if (total <= ATTACHMENT_LIMIT) {
                 val bytes = temp.readBytes()
                 temp.delete()
@@ -443,52 +467,79 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
                 }
     }
     private fun imported(original: ImportOriginal, created: MutableSet<String>, warnings: MutableSet<String>): Attachment {
-        val bytes = original.bytes
-        var mime = original.mime
-        var text = ""
-        var localOnly = false
-        val extension = when {
-            imageSignature(bytes) -> {
-                jpeg(bytes, 1600) // Bounded decode validation only; original bytes remain unchanged.
-                when {
-                    bytes[0] == 0xff.toByte() -> { mime = "image/jpeg"; "jpg" }
-                    bytes[0] == 137.toByte() -> { mime = "image/png"; "png" }
-                    bytes[0] == 71.toByte() -> { mime = "image/gif"; "gif" }
-                    else -> { mime = "image/webp"; "webp" }
-                }
+        val dir = media()
+        // Never derive a filesystem name from the ZIP entry. Stage on the destination filesystem so
+        // a failed CRC, decode, or disk write cannot expose a partial file or overwrite an old one.
+        val part = File.createTempFile("import-", ".part", dir)
+        try {
+            part.outputStream().use { out ->
+                Os.fchmod(out.fd, 384)
+                original.copyTo(out)
+                out.fd.sync()
             }
-            bytes.size >= 5 && bytes.copyOfRange(0, 5).contentEquals("%PDF-".toByteArray()) -> {
-                mime = "application/pdf"
-                try { text = PdfText.extract(bytes) } catch (e: AppFailure) {
-                    localOnly = true
-                    warnings.add(e.message) // Only fixed, content-free diagnostic strings.
-                }
-                "pdf"
-            }
-            else -> {
-                val ext = original.name.substringAfterLast('.', "").lowercase()
-                val plain = mime in setOf("text/plain", "text/markdown", "text/csv", "application/json") ||
-                    (mime == "application/octet-stream" && ext in setOf("txt", "md", "csv", "json", "log"))
-                if (plain) {
-                    try {
-                        text = Wire.utf8(bytes).removePrefix("\uFEFF")
-                        if (text.any { it.code < 32 && it !in "\r\n\t" }) throw java.io.IOException()
-                        if (mime == "application/octet-stream") mime = "text/plain"
-                    } catch (_: Exception) {
-                        text = ""; localOnly = true
-                        warnings.add("部分附件不是有效 UTF-8 文字；仅保留本机原件。")
+            val size = part.length()
+            val head = ByteArray(minOf(12L, size).toInt())
+            part.inputStream().use { java.io.DataInputStream(it).readFully(head) }
+            var mime = original.mime
+            var text = ""
+            var localOnly = false
+            val ext = original.name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+            val extension = when {
+                imageSignature(head) -> {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(part.path, bounds)
+                    val w = bounds.outWidth; val h = bounds.outHeight
+                    if (w !in 1..32768 || h !in 1..32768 || w.toLong() * h > 80_000_000) invalidAttachment()
+                    var sample = 1
+                    while (maxOf(w, h) / sample > 1600) sample *= 2
+                    val decoded = BitmapFactory.decodeFile(part.path, BitmapFactory.Options().apply { inSampleSize = sample })
+                        ?: invalidAttachment()
+                    decoded.recycle()
+                    if (size > 8L * 1024 * 1024 || w > 16384 || h > 16384 || w.toLong() * h > 40_000_000) {
+                        localOnly = true; warnings.add("部分图片超出发送解码预算，完整原件仅保留在本机。")
                     }
-                } else {
-                    localOnly = true
-                    warnings.add("不支持提取的附件仅保留本机原件，不作为 AI 输入。")
+                    when (head[0]) {
+                        0xff.toByte() -> { mime = "image/jpeg"; "jpg" }
+                        137.toByte() -> { mime = "image/png"; "png" }
+                        71.toByte() -> { mime = "image/gif"; "gif" }
+                        else -> { mime = "image/webp"; "webp" }
+                    }
                 }
-                if (plain) "txt" else "bin"
+                head.size >= 5 && String(head, 0, 5, Charsets.US_ASCII) == "%PDF-" -> {
+                    mime = "application/pdf"
+                    if (size <= PdfText.MAX_BYTES) {
+                        try { text = PdfText.extract(part.readBytes()) }
+                        catch (e: AppFailure) { localOnly = true; warnings.add(e.message) }
+                    } else { localOnly = true; warnings.add("部分 PDF 超出文字提取预算，完整原件仅保留在本机。") }
+                    "pdf"
+                }
+                else -> {
+                    val plain = mime in setOf("text/plain", "text/markdown", "text/csv", "application/json") ||
+                        (mime == "application/octet-stream" && ext in setOf("txt", "md", "markdown", "csv", "json", "log"))
+                    if (plain && size <= ImportMedia.INLINE_TEXT_BYTES) {
+                        try {
+                            text = part.inputStream().use { Wire.reader(it).readText() }.removePrefix("\uFEFF")
+                            if (text.any { it.code < 32 && it !in "\r\n\t" }) throw java.nio.charset.CharacterCodingException()
+                            if (mime == "application/octet-stream") mime = "text/plain"
+                        } catch (_: java.nio.charset.CharacterCodingException) {
+                            text = ""; localOnly = true
+                            warnings.add("部分附件不是有效 UTF-8 文字；仅保留本机原件。")
+                        }
+                    } else {
+                        localOnly = true
+                        warnings.add(if (plain) "部分附件较大，完整原件已保留在本机，未嵌入聊天正文。"
+                            else "不支持提取的附件仅保留本机原件，不作为 AI 输入。")
+                    }
+                    if (localOnly) mime = "application/octet-stream" // Never render unverified image/JSON as such.
+                    if (plain && !localOnly) "txt" else "bin"
+                }
             }
-        }
-        val target = File(media(), "${newId()}.$extension")
-        created.add(target.canonicalPath)
-        writeAtomic(target, bytes)
-        return Attachment(original.attachmentId, original.name, mime, target.path, text, localOnly = localOnly)
+            val target = File(dir, "${newId()}.$extension")
+            val path = target.canonicalPath
+            java.nio.file.Files.move(part.toPath(), target.toPath()) // Same-directory rename without replacement.
+            created.add(path)
+            return Attachment(original.attachmentId, original.name, mime, path, text, localOnly = localOnly)
+        } finally { part.delete() }
     }
 
     /** Iterative SAF traversal: at most 64 files, 64 directories, depth 8 and 64 MiB actual bytes. */

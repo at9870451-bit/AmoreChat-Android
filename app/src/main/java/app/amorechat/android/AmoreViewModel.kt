@@ -149,8 +149,7 @@ class AmoreViewModel private constructor(application: Application,
         viewModelScope.launch { try {
             val attachments=repository.importFolder(uri)
             val old=mutable.value.sessions.firstOrNull { it.id==sessionId }?.draftAttachments.orEmpty()
-            setDraftAttachments(sessionId,(old+attachments).take(8))
-            if(attachments.size>8)notice("文件夹含多个附件；本次仅加入前8项，文件仍保留在原处。")
+            setDraftAttachments(sessionId,old+attachments)
         }catch(e:Exception){notice(safe(e,"文件夹无法读取。"))} }
     }
     fun renameSession(id: String,title: String) { if(title.isNotBlank())updateSession(id) { it.copy(title=title.trim().take(120)) } }
@@ -392,11 +391,7 @@ class AmoreViewModel private constructor(application: Application,
                 val credential=if(model.server)token() else withContext(io) { secrets.modelKey(model.id) }.orEmpty()
                 if(credential.isBlank())throw AppFailure("config","此模型没有已保存的 API Key，请在设置中填写。")
                 val compacted=compactHistory(sessionId,outgoing,model,credential,ticket)
-                // Local fit is a hard guarantee: the stored transcript keeps every message,
-                // only this request copy drops the oldest turns until it fits.
-                val fitted=ChatPolicy.fitContext(compacted)
-                val requestHistory=if(resume==null)fitted else fitted+ChatMessage(role="user",content="请从上一条未完成回复的末尾继续，不要重复已有内容。")
-                if(!ChatPolicy.validContext(requestHistory))throw AppFailure("context","当前输入超出接口范围且无法在本机安全裁剪，请缩短本条消息。")
+                val requestHistory = if (resume == null) compacted else compacted + ChatMessage(role="user", content="请从上一条未完成回复的末尾继续，不要重复已有内容。")
                 val request=ChatRequest(model,requestHistory,opts.thinking&&model.thinking,opts.search&&model.search,marketPrompt,libraryPrompt)
                 engine.stream(request,credential) { event ->
                     currentCoroutineContext().ensureActive()
@@ -509,7 +504,7 @@ class AmoreViewModel private constructor(application: Application,
         if (index < 0) return false
         val original = session.messages[index]
         val clean = text.trim()
-        if ((clean.isEmpty() && original.attachments.isEmpty()) || clean.length > 300_000 || clean == original.content) return false
+        if ((clean.isEmpty() && original.attachments.isEmpty()) || clean == original.content) return false
         if (regenerate && state.selectedModel == null) {
             notice("请先选择可用模型。")
             return false
@@ -534,18 +529,10 @@ class AmoreViewModel private constructor(application: Application,
     }
 
     fun addAttachment(uri:Uri) {
-        if(mutable.value.pendingAttachments.size>=8) { notice("每次最多选择 8 个附件。");return }
         val sessionId=mutable.value.currentSessionId
-        val name = uri.lastPathSegment.orEmpty()
-        // If it's a Markdown or regular ZIP file, treat as import instead of attachment
-        if (name.endsWith(".md", ignoreCase = true) || name.endsWith(".zip", ignoreCase = true)) {
-            prepareImport(uri)
-            return
-        }
         viewModelScope.launch { try {
             val file=repository.attachment(uri)
             val old=mutable.value.sessions.firstOrNull { it.id==sessionId }?.draftAttachments ?: return@launch
-            if(old.size>=8) { notice("每次最多选择 8 个附件。");return@launch }
             setDraftAttachments(sessionId,old+file)
         }catch(e:Exception){notice(safe(e,"附件无法读取，请使用图片、PDF或UTF-8文本。"))} }
     }
@@ -557,15 +544,18 @@ class AmoreViewModel private constructor(application: Application,
                 getApplication<Application>().cacheDir)
             try {
                 val preview=withContext(io) {
-                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                    val resolver = getApplication<Application>().contentResolver
+                    val filename = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
+                    } ?: uri.lastPathSegment.orEmpty()
+                    val name = if (!MarkdownHistory.matches(filename) && resolver.getType(uri)?.substringBefore(';') in setOf("text/markdown", "text/x-markdown")) "$filename.md" else filename
+                    resolver.openInputStream(uri)?.use { input ->
                         temp.outputStream().buffered().use { out ->
-                            val buffer=ByteArray(64*1024);var total=0L
-                            while(true) {
-                                val n=input.read(buffer)
-                                if(n<0) break
-                                total+=n
-                                if(total>1024L*1024*1024) throw AppFailure("size","导入文件超过 1 GiB。")
-                                out.write(buffer,0,n)
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val n = input.read(buffer); if (n < 0) break
+                                out.write(buffer, 0, n)
                             }
                         }
                     } ?: throw AppFailure("file","无法打开导入文件。")
@@ -573,10 +563,10 @@ class AmoreViewModel private constructor(application: Application,
                         val head=ByteArray(4); val n=input.read(head)
                         n==4 && head[0]==0x50.toByte() && head[1]==0x4b.toByte()
                     }
-                    if(zip) repository.prepareImportFile(temp,uri.lastPathSegment.orEmpty(),mutable.value.sessions)
+                    if (zip || MarkdownHistory.matches(name)) repository.prepareImportFile(temp, name, mutable.value.sessions)
                     else {
                         if(temp.length()>ArchiveCodec.MAX_BYTES) throw AppFailure("size","JSON 文件超过 64 MiB。")
-                        repository.prepareImport(temp.readBytes(),uri.lastPathSegment.orEmpty(),mutable.value.sessions)
+                        repository.prepareImport(temp.readBytes(), name, mutable.value.sessions)
                     }
                 }
                 mutable.update { it.copy(importPreview=preview) }
