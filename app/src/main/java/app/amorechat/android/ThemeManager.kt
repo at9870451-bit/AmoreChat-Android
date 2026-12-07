@@ -167,7 +167,7 @@ object ThemeManager {
     /** Downloads only public directory/config GET results; commits a bounded offline snapshot atomically. */
     internal suspend fun refresh(api: AmoreApi, force: Boolean = false): Boolean = operation {
         if (refreshed && !force) return@operation true
-        val received = api.themeGallery(token = null).filter { it.id > 0 }.take(MAX_THEMES)
+        val received = api.themeGallery().filter { it.id > 0 }.take(MAX_THEMES)
         val newest = received.groupBy { it.code.takeIf(String::isNotBlank) ?: "#${it.id}" }
             .values.mapNotNull { versions -> versions.maxWithOrNull(compareBy<ThemeSummary> { it.version }.thenBy { it.id }) }
         val rowsById = (remote.associateBy { it.id } + newest.associateBy { it.id }).values.toList()
