@@ -71,14 +71,21 @@ object ThemeManager {
 
     internal fun downloaded(id: Long): ThemeConfig? = if (id < 0) bundled(id) else details[id]
 
-    /** Loads the same local profile regardless of login, logout, or account changes. */
+    internal fun selectAccount(id: Long?) {
+        if (!initialized) requireNotNull(context) { "ThemeManager 尚未绑定 Android Context" }.let(::bind)
+    }
+
+    internal fun setFavorite(theme: ThemeSummary, selected: Boolean) = favorite(theme, selected)
+
+    internal suspend fun apply(value: ThemeConfig): Boolean = applyLocal(value)
+
     internal fun bind(context: Context) {
         this.context = context.applicationContext
         if (initialized) return
-        initialized = true
         builtIn = presets.mapNotNull { (id, code) -> bundled(id)?.let { cfg ->
             ThemeSummary(id, code, cfg.themeName ?: code, code, cfg.themeVersion ?: 1, cfg.assets.text("preview"), true)
         } }
+        initialized = true
         config = load(SELECTION) ?: ThemeConfig()
         readCatalog()
         favoriteIDs = prefs?.getStringSet(FAVORITES, emptySet()).orEmpty()

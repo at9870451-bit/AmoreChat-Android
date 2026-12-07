@@ -130,8 +130,10 @@ class ThemeAnimations internal constructor(private val data: ThemeStyle) {
 
 private val themeHex = Regex("#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?")
 private val localThemeImage = Regex("/(api/v1/public/theme-image|theme-presets)/[a-zA-Z0-9_-]{1,80}\\.(png|jpe?g|webp)")
-private val deviceThemeImage = Regex("amoretheme://local/[A-Za-z0-9-]{1,80}\\.jpg")
+private val deviceThemeImage = Regex("amoretheme://local/[a-f0-9-]{36}\\.jpg")
 private val privateLocalThemeImage = Regex("local-theme://[0-9a-f]{64}\\.jpg")
+internal fun themeLocalImageReference(value: String): Boolean =
+    deviceThemeImage.matches(value) || privateLocalThemeImage.matches(value)
 
 fun parseThemeColor(hex: String?): Color? {
     if (hex == null || !themeHex.matches(hex)) return null

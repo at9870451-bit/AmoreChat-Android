@@ -96,6 +96,11 @@ internal fun ThemeImage(url: String?, modifier: Modifier, fit: String? = null,
                     } catch (_: java.io.FileNotFoundException) { null }
                     if (bundled != null) return@withContext bundled.asImageBitmap()
                 }
+                if (reference.startsWith("amoretheme://local/")) {
+                    val file = ThemeManager.localImage(reference) ?: return@withContext null
+                    val local = decodeRaster(file, 1536) ?: return@withContext null
+                    return@withContext local.asImageBitmap()
+                }
                 val cache = File(context.cacheDir, "theme-images").apply { mkdirs() }
                 val hash = MessageDigest.getInstance("SHA-256").digest(reference.toByteArray()).joinToString("") { "%02x".format(it) }
                 val file = File(cache, "$hash.img")
