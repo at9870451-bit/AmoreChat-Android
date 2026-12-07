@@ -53,6 +53,7 @@ class AmoreViewModel private constructor(application: Application,
                 archiveReady = true
                 if (mutable.value.current == null) newSession()
             } catch (e: Exception) {
+                runCatching { ThemeManager.bind(getApplication()) }
                 mutable.update { it.copy(loading = false, notice = safe(e, "本机归档无法读取；原文件未覆盖，请先备份。")) }
                 return@launch // Never overwrite a corrupt original archive with an empty one.
             }
@@ -60,7 +61,7 @@ class AmoreViewModel private constructor(application: Application,
                 auth = withContext(io) { secrets.loadSession() }
                 // Cache only: the network refresh happens lazily when the theme
                 // centre is opened, so startup (and unit tests) stay offline-safe.
-                ThemeManager.bind(getApplication())
+                runCatching { ThemeManager.bind(getApplication()) }
                 auth?.let { a -> mutable.update { it.copy(account = a.account, accountStatus = if (a.renewalRequired || a.refreshPending) "需要重新登录；本机内容保留" else "本机账户快照，正在连接…") } }
             } catch (_: Exception) { notice("无法读取安全登录状态，请解锁设备后重新登录。") }
             launch { try { val config = api.publicConfig(); mutable.update { it.copy(config = config) } } catch (_: Exception) {} }

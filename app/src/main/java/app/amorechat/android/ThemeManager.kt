@@ -77,7 +77,8 @@ object ThemeManager {
     internal fun downloaded(id: Long): ThemeConfig? = if (id < 0) bundled(id) else details[id]
 
     internal fun selectAccount(id: Long?) {
-        if (!initialized) requireNotNull(context) { "ThemeManager 尚未绑定 Android Context" }.let(::bind)
+        val app = context ?: return
+        if (!initialized) runCatching { bind(app) }
     }
 
     internal fun setFavorite(theme: ThemeSummary, selected: Boolean) = favorite(theme, selected)
