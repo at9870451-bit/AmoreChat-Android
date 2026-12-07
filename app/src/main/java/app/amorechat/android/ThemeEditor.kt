@@ -155,7 +155,7 @@ internal fun ThemeEditor(vm: AmoreViewModel, draft: ThemeConfig, change: (ThemeC
             }
         }
         (ThemeManager.lastError ?: note.takeIf { it.isNotBlank() })?.let { Text(it, Modifier.padding(horizontal = 12.dp)) }
-        if (signedIn) Text(tr("主题只保存在本机，此应用不会同步到其他设备。"), Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(tr("主题只保存在本机，此应用不会同步到其他设备。"), Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(name, { name = it.take(80) }, Modifier.fillMaxWidth().padding(horizontal = 12.dp), singleLine = true, label = { Text(tr("主题名称")) })
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(8.dp)) {
             TextButton(onClick = close, enabled = !working) { Text(tr("返回")) }
