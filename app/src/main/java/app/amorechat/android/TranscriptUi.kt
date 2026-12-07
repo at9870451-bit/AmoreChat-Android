@@ -42,6 +42,45 @@ private data class TranscriptRow(val message: ChatMessage, val kind: RowKind, va
     val key get() = "${message.id}:$kind:$start"
 }
 
+/** Only whole empty edge lines are hidden. Offsets still refer to the original
+ * message: indentation, hard-break spaces and every interior/code line survive. */
+internal fun bubbleContentRange(text: String): IntRange {
+    var first = -1
+    var last = 0
+    var start = 0
+    while (start < text.length) {
+        var end = start
+        var visible = false
+        while (end < text.length && text[end] != '\n' && text[end] != '\r') {
+            if (!text[end].isWhitespace()) visible = true
+            end++
+        }
+        if (visible) {
+            if (first < 0) first = start
+            last = end
+        }
+        start = end + if (end < text.length && text[end] == '\r' &&
+            end + 1 < text.length && text[end + 1] == '\n') 2 else 1
+    }
+    return if (first < 0) IntRange.EMPTY else first until last
+}
+
+internal fun bubbleTextSlices(text: String): List<IntRange> = buildList {
+    val visible = bubbleContentRange(text)
+    if (visible.isEmpty()) return@buildList
+    var start = visible.first
+    while (start <= visible.last) {
+        val end = minOf(textSliceEnd(text, start), visible.last + 1)
+        add(start until end)
+        start = end
+    }
+}
+
+private fun bubbleDisplayText(text: String): String {
+    val visible = bubbleContentRange(text)
+    return if (visible.isEmpty()) "" else text.substring(visible)
+}
+
 private fun transcriptRows(messages: List<ChatMessage>, expanded: Map<String, Boolean>, fold: Boolean, generating: Boolean): List<TranscriptRow> = buildList {
     messages.forEachIndexed { index, message ->
         if (message.role != "user" && (message.reasoning.isNotEmpty() || message.reasoningMillis > 0)) {
@@ -50,7 +89,7 @@ private fun transcriptRows(messages: List<ChatMessage>, expanded: Map<String, Bo
                 textSlices(message.reasoning).forEach { add(TranscriptRow(message, RowKind.Reasoning, it.first, it.last + 1)) }
             }
         }
-        textSlices(message.content).forEach { add(TranscriptRow(message, RowKind.Content, it.first, it.last + 1)) }
+        bubbleTextSlices(message.content).forEach { add(TranscriptRow(message, RowKind.Content, it.first, it.last + 1)) }
         add(TranscriptRow(message, RowKind.Actions))
     }
 }
@@ -199,31 +238,43 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
             RowKind.Content -> {
                 val content = message.content.substring(row.start, row.end)
                 if (user) UserMessageMenu(vm, state, message) { open ->
-                    val style = ThemeManager.config.userBubble
-                    val limit = style.number("maxWidthRatio", 0.35f..1f) ?: 0.78f
-                    val click = Modifier.wrapContentWidth().widthIn(max = (590f * limit).dp)
-                        .combinedClickable(onClick = {}, onLongClick = open)
-                    val body: @Composable () -> Unit = {
-                        Text(content, style = MaterialTheme.typography.bodyLarge,
-                            fontSize = style.number("fontSize", 10f..36f)?.sp ?: MaterialTheme.typography.bodyLarge.fontSize,
-                            fontWeight = style.weight(), color = style.color("fg", MaterialTheme.colorScheme.onSurface),
-                            modifier = Modifier.padding(horizontal = (style.number("paddingX", 0f..64f) ?: 15f).dp,
-                                vertical = (style.number("paddingY", 0f..64f) ?: 11f).dp))
-                    }
-                    if (!style.present) Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = click) { body() }
-                    else ThemeSurface(style, click, MaterialTheme.colorScheme.surfaceContainerHigh, 23f) { body() }
-                } else AssistantMessageBubble(content, ThemeManager.config.assistantBubble)
+                    UserMessageBubble(content, trimEdges = false, onLongClick = open)
+                } else AssistantMessageBubble(content, ThemeManager.config.assistantBubble, trimEdges = false)
             }
             RowKind.Actions -> if (user) UserMessageActions(vm, state, message) else MessageActions(vm, state, message, active)
         }
     }
 }
 
+/** Shared by the transcript and native colour/reset regression; defaults are explicit. */
+@Composable
+internal fun UserMessageBubble(content: String, modifier: Modifier = Modifier, trimEdges: Boolean = true,
+                               onLongClick: () -> Unit = {}) {
+    val display = remember(content, trimEdges) { if (trimEdges) bubbleDisplayText(content) else content }
+    if (display.isEmpty()) return
+    val style = ThemeManager.config.userBubble
+    val limit = style.number("maxWidthRatio", 0.35f..1f) ?: 0.78f
+    val click = modifier.wrapContentWidth().widthIn(max = (590f * limit).dp)
+        .combinedClickable(onClick = {}, onLongClick = onLongClick)
+    val body: @Composable () -> Unit = {
+        Text(display, style = MaterialTheme.typography.bodyLarge,
+            fontSize = style.number("fontSize", 10f..36f)?.sp ?: MaterialTheme.typography.bodyLarge.fontSize,
+            fontWeight = style.weight(), color = style.color("fg", MaterialTheme.colorScheme.onSurface),
+            modifier = Modifier.padding(horizontal = (style.number("paddingX", 0f..64f) ?: 15f).dp,
+                vertical = (style.number("paddingY", 0f..64f) ?: 11f).dp))
+    }
+    if (!style.present) Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = click) { body() }
+    else ThemeSurface(style, click, MaterialTheme.colorScheme.surfaceContainerHigh, 23f) { body() }
+}
+
 /** The LazyColumn already deducted its content padding. Cap the *outer* surface
  * once, in pixels, and give Markwon a loose spec (not a fill-width request). */
 @Composable
-internal fun AssistantMessageBubble(content: String, style: ThemeStyle, modifier: Modifier = Modifier) {
+internal fun AssistantMessageBubble(content: String, style: ThemeStyle, modifier: Modifier = Modifier,
+                                   trimEdges: Boolean = true) {
+    val display = remember(content, trimEdges) { if (trimEdges) bubbleDisplayText(content) else content }
+    if (display.isEmpty()) return
     val ratio = style.number("maxWidthRatio", 0.35f..1f) ?: 0.91f
     val capped = modifier.layout { measurable, column ->
         val max = if (column.hasBoundedWidth) (column.maxWidth * ratio).roundToInt() else column.maxWidth
@@ -232,9 +283,9 @@ internal fun AssistantMessageBubble(content: String, style: ThemeStyle, modifier
     }
     Column {
         if (style.present) ThemeSurface(style, capped, Color.Transparent, 20f) {
-            MarkdownBody(content, Modifier.padding(horizontal = (style.number("paddingX", 0f..64f) ?: 12f).dp,
+            MarkdownBody(display, Modifier.padding(horizontal = (style.number("paddingX", 0f..64f) ?: 12f).dp,
                 vertical = (style.number("paddingY", 0f..64f) ?: 8f).dp), style)
-        } else Box(capped) { MarkdownBody(content, theme = style) }
+        } else Box(capped) { MarkdownBody(display, theme = style) }
         MarkdownCodeActions(content)
     }
 }

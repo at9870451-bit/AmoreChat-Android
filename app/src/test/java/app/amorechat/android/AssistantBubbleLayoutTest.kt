@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +41,85 @@ class AssistantBubbleLayoutTest {
         is TextView -> listOf(view)
         is ViewGroup -> (0 until view.childCount).flatMap { texts(view.getChildAt(it)) }
         else -> emptyList()
+    }
+
+    @Test fun emptyEdgeLinesDoNotAddBubbleHeightIncludingFallbackAndStreamingReplacement() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val activity = controller.get()
+        var source by mutableStateOf("W")
+        var themed by mutableStateOf(true)
+        var parentSize = IntSize.Zero
+        var size = IntSize.Zero
+        try {
+            activity.setContent {
+                MaterialTheme {
+                    Column(Modifier.width(320.dp)) {
+                        Box(Modifier.onSizeChanged { parentSize = it }) {
+                            val style = if (themed) ThemeStyle(JSONObject().put("bg", "#7F1425")
+                                .put("fg", "#FFE08A").put("paddingX", 13).put("paddingY", 9)) else ThemeStyle()
+                            AssistantMessageBubble(source, style, Modifier.onSizeChanged { size = it })
+                        }
+                    }
+                }
+            }
+            val root = activity.window.decorView
+            val looper = shadowOf(Looper.getMainLooper())
+            fun settle(expected: String?): IntSize {
+                var stable = 0
+                var last = IntSize.Zero
+                repeat(200) {
+                    looper.idleFor(20, TimeUnit.MILLISECONDS)
+                    root.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(1400, View.MeasureSpec.EXACTLY))
+                    root.layout(0, 0, 900, 1400)
+                    val native = texts(root)
+                    // The literal fallback must be safe too; do not wait for Spanned.
+                    assertTrue("edge lines leaked to native TextView", native.all {
+                        val text = it.text.toString()
+                        text.isEmpty() || (!text.startsWith("\n") && !text.startsWith("\r") &&
+                            !text.endsWith("\n") && !text.endsWith("\r"))
+                    })
+                    val ready = if (expected == null) native.isEmpty() && parentSize.height == 0
+                        else native.any { it.tag is Spanned && it.text.toString() == expected } && size.height > 0
+                    stable = if (ready && parentSize == last) stable + 1 else 0
+                    last = parentSize
+                    if (stable >= 3) return parentSize
+                    Thread.sleep(5)
+                }
+                throw AssertionError("No edge-line layout for ${source.take(24)}: $parentSize/$size")
+            }
+            for (theme in listOf(true, false)) {
+                themed = theme; source = "W"
+                val plain = settle("W")
+                for (padded in listOf("\n\nW\n\n", " \t\r\n\r\nW\r\n \t", "\r\rW\r")) {
+                    source = padded
+                    assertEquals("empty edge lines may not enlarge the painted surface", plain, settle("W"))
+                }
+                source = "\n \t\n\r\n"
+                assertEquals(0, settle(null).height)
+                source = "\n\nWW\n\n"
+                val reply = settle("WW")
+                assertTrue("reply arriving after blank chunks still grows naturally", reply.width > plain.width)
+                println("edge-line native geometry: themed=$theme plain=$plain replacement=$reply")
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun displayOffsetsPreserveCodeIndentationInteriorSpacingSurrogatesAndRawMessage() {
+        val body = "  first  \r\n\r\n```kotlin\r\n\r\n    val x = 1  \r\n\r\n```\r\n  last  "
+        val raw = "\r\n \t\r\n" + body + "\r\n\t\r\n"
+        val message = ChatMessage(role = "assistant", content = raw)
+        assertEquals(body, raw.substring(bubbleContentRange(raw)))
+        assertEquals(raw, message.content)
+        assertTrue(bubbleTextSlices(" \t\r\n\n").isEmpty())
+        val longBody = "x".repeat(TEXT_SLICE_CHARS - 1) + "😀\n\n    code  \n" + "y".repeat(TEXT_SLICE_CHARS)
+        val longRaw = "\n".repeat(TEXT_SLICE_CHARS + 5) + longBody + "\n\t\n"
+        val slices = bubbleTextSlices(longRaw)
+        assertEquals(TEXT_SLICE_CHARS + 5, slices.first().first)
+        assertEquals(longBody, slices.joinToString("") { longRaw.substring(it) })
+        assertTrue(slices.all { it.last - it.first + 1 <= TEXT_SLICE_CHARS })
+        assertTrue(slices.all { !longRaw[it.first].isLowSurrogate() && !longRaw[it.last].isHighSurrogate() })
+        assertEquals(longBody, longRaw.substring(bubbleContentRange(longRaw)))
     }
 
     @Test fun paintedBubbleFitsShortGrowingWrappedAndMarkdownContent() {
