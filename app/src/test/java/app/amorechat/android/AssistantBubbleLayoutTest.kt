@@ -100,7 +100,13 @@ class AssistantBubbleLayoutTest {
             assertTrue(wide.height < phone.height)
             column = 240; ratio = 0.65
             source = "| Header A | Header B | Header C | Header D |\n| --- | --- | --- | --- |\n| one | two | three | four |"
-            val table = settle { texts(root).any { it.tag is Spanned && it.text.toString().contains("Header") } && size.width <= 157 }
+            val table = settle {
+                texts(root).any { view ->
+                    val rendered = view.tag as? Spanned
+                    rendered != null && rendered.getSpans(0, rendered.length,
+                        io.noties.markwon.ext.tables.TableSpan::class.java).isNotEmpty() && view.width > size.width
+                } && size.width <= 157
+            }
             assertTrue(table.width in 101..157)
             source = "**W**"
             val shortAgain = settle { rendered("W") }
