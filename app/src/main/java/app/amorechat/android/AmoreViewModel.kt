@@ -193,7 +193,7 @@ class AmoreViewModel private constructor(application: Application,
     internal suspend fun resetTheme(): Boolean = ThemeManager.resetLocal()
 
     internal suspend fun favoriteTheme(theme: ThemeSummary): Boolean =
-        ThemeManager.favorite(theme, theme.id !in ThemeManager.favorites.map { it.id })
+        ThemeManager.setFavorite(theme, theme.id !in ThemeManager.favorites.map { it.id })
 
     internal suspend fun cacheThemeImage(uri: Uri): String {
         val context = getApplication<Application>()

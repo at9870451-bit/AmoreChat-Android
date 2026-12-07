@@ -206,7 +206,7 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
     val paint = nav.color("bg", MaterialTheme.colorScheme.surfaceContainer)
     val border = nav.color("divider", MaterialTheme.colorScheme.outline)
     val chrome = nav.over(ThemeManager.config.glass)
-    ThemeSurface(chrome, Modifier.fillMaxWidth(), Color.Transparent, 0f) {
+    ThemeSurface(chrome, Modifier.fillMaxWidth(), Color.Transparent, 0f, drawBorder = false) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Surface(shape = CircleShape, color = paint,

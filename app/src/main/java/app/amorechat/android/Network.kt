@@ -280,7 +280,7 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
         }
     }
 
-    override suspend fun themeGallery(token: String?): List<ThemeSummary> = networkBoundary {
+    override suspend fun themeGallery(): List<ThemeSummary> = networkBoundary {
         // Public catalogue only. Selection/favorites/DIY/reset never use account APIs.
         val request = serverRequest("/api/v1/themes", origin = routes.select())
         useCall(server.newCall(request)) { response ->

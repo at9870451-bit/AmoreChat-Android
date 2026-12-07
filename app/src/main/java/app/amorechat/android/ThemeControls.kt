@@ -65,8 +65,9 @@ internal fun ThemeInputField(value: String, onChange: (String) -> Unit, style: T
         decorationBox = { inner ->
             val innerPaint = style.color("innerBg", Color.Transparent)
             val innerAlpha = style.number("innerAlpha", 0f..1f) ?: 1f
-            Box(Modifier.fillMaxWidth().then(if (innerPaint.alpha * innerAlpha > 0f) Modifier
-                .background(innerPaint.copy(alpha = innerPaint.alpha * innerAlpha), RoundedCornerShape(6.dp)) else Modifier)) {
+            val innerBackground = if (drawInnerBackground && innerPaint.alpha * innerAlpha > 0f)
+                Modifier.background(innerPaint.copy(alpha = innerPaint.alpha * innerAlpha), RoundedCornerShape(6.dp)) else Modifier
+            Box(Modifier.fillMaxWidth().then(innerBackground)) {
                 if (value.isEmpty()) Text(tr("发消息或按住说话"), Modifier.fillMaxWidth(),
                     style = textStyle.copy(color = style.color("placeholder", colors.onSurfaceVariant)))
                 inner()

@@ -154,7 +154,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
         }
         if (voiceMode) HoldToTalkInput(vm, state) { recording = it }
         else ThemeInputField(draft, vm::updateDraft, style, Modifier.semantics { contentDescription = tr("消息草稿") },
-            focusChanged = { focused = it }, linesChanged = { lines = it })
+            focusChanged = { focused = it }, linesChanged = { lines = it }, drawInnerBackground = false)
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).heightIn(min = 44.dp).horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {

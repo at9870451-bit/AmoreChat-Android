@@ -156,14 +156,15 @@ internal fun ThemeBackground(style: ThemeStyle, modifier: Modifier, fallback: Co
 
 @Composable
 internal fun ThemeSurface(style: ThemeStyle, modifier: Modifier, fallback: Color, radius: Float,
-                          border: Color = Color.Transparent, width: Float = 0f, content: @Composable BoxScope.() -> Unit) {
+                          border: Color = Color.Transparent, width: Float = 0f, drawBorder: Boolean = true,
+                          content: @Composable BoxScope.() -> Unit) {
     val shape = RoundedCornerShape((style.radius ?: radius).dp)
     val shadow = style.number("shadow", 0f..64f) ?: 0f
     val shadowColor = style.color("shadowColor", Color.Black)
     val stroke = style.number("borderWidth", 0f..8f) ?: width
     val paint = style.color("bg", fallback)
     Box(modifier.shadow(shadow.dp, shape, clip = false, ambientColor = shadowColor, spotColor = shadowColor)
-        .clip(shape).then(if (stroke > 0f) Modifier.border(stroke.dp, style.color("borderColor", border), shape) else Modifier)) {
+        .clip(shape).then(if (drawBorder && stroke > 0f) Modifier.border(stroke.dp, style.color("borderColor", border), shape) else Modifier)) {
         val alpha = (style.alpha ?: 1f) * (style.number("glassAlpha", 0f..1f) ?: 1f)
         val layer = Modifier.matchParentSize().blur((style.number("blur", 0f..64f) ?: 0f).dp)
             .graphicsLayer { this.alpha = alpha }

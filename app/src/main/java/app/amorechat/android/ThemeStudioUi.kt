@@ -140,7 +140,8 @@ internal fun ThemeChatPreview(config: ThemeConfig, mode: String) {
 
 @Composable
 private fun PreviewBubble(style: ThemeStyle, content: String, modifier: Modifier, fallback: Color) {
-    ThemeSurface(style, modifier.fillMaxWidth(style.number("maxWidthRatio", 0.35f..1f) ?: 0.8f), fallback, 18f) {
+    val ratio = style.number("maxWidthRatio", 0.35f..1f) ?: 0.8f
+    ThemeSurface(style, modifier.widthIn(max = (590f * ratio).dp), fallback, 18f) {
         Text(tr(content), Modifier.padding(horizontal = (style.number("paddingX", 0f..64f) ?: 12f).dp,
             vertical = (style.number("paddingY", 0f..64f) ?: 8f).dp), color = style.color("fg", MaterialTheme.colorScheme.onSurface),
             fontSize = (style.number("fontSize", 10f..36f) ?: 16f).sp, fontWeight = style.weight())
