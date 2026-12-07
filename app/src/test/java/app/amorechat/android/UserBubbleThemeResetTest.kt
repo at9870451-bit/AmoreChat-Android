@@ -62,7 +62,7 @@ class UserBubbleThemeResetTest {
                     (minOf(fg.luminance(), background.luminance()) + 0.05f)
                 assertTrue("default USER contrast=$ratio ($mode)", ratio >= 4.5f)
                 assertTrue(ThemeManager.config.isDefault)
-                assertEquals("{}", RuntimeEnvironment.getApplication<Application>()
+                assertEquals("{}", RuntimeEnvironment.getApplication()
                     .getSharedPreferences("standalone.theme", 0).getString("theme", null))
                 println("default USER native Text: $mode foreground=$fg background=$background contrast=$ratio")
             }
