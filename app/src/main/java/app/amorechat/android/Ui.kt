@@ -215,13 +215,22 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
     val iconStyle = ThemeManager.config.icons
     val color = nav.color("fg", MaterialTheme.colorScheme.onSurface)
     val size = (iconStyle.number("size", 10f..32f) ?: 22f).coerceAtMost(24f)
+    val paint = nav.color("bg", MaterialTheme.colorScheme.surfaceContainer)
+    val border = nav.color("divider", MaterialTheme.colorScheme.outline)
+    // No full-width header surface: only the buttons keep their own compact backgrounds.
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onHistory, modifier = Modifier.size(48.dp)) {
-                MenuLines(iconStyle.color("tint", color))
-            }
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = onMute, modifier = Modifier.size(48.dp)) {
+        Surface(shape = CircleShape, color = paint,
+            border = BorderStroke(0.5.dp, border.copy(alpha = 0.68f)),
+            modifier = Modifier.size(44.dp).clickable(onClick = onHistory)) {
+            Box(contentAlignment = Alignment.Center) { MenuLines(iconStyle.color("tint", color)) }
+        }
+        Spacer(Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(1.dp),
+            modifier = Modifier.height(44.dp).clip(RoundedCornerShape(22.dp))
+                .background(paint)
+                .border(0.5.dp, border.copy(alpha = 0.68f), RoundedCornerShape(22.dp))) {
+            IconButton(onClick = onMute, modifier = Modifier.size(44.dp)) {
                 Icon(if (state.preferences.muted) Icons.Outlined.VolumeOff else Icons.Filled.VolumeUp,
                     if (state.preferences.muted) "开启朗读" else "静音朗读", Modifier.size(size.dp),
                     tint = iconStyle.color("tint", color))
@@ -229,7 +238,7 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
             var newMenu by remember { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { newMenu = true }, enabled = !state.loading && !state.generating,
-                    modifier = Modifier.size(48.dp)) {
+                    modifier = Modifier.size(44.dp)) {
                     Icon(Icons.Outlined.AddCircleOutline, "新建对话或打开市场", Modifier.size((size + 1f).dp),
                         tint = iconStyle.color("tint", color))
                 }
@@ -243,6 +252,7 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
                 }
             }
         }
+    }
 }
 
 /** Two stacked width-varied lines from the iOS header button. */
