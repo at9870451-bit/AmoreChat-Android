@@ -407,6 +407,14 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
                 temp.inputStream().use { input -> target.outputStream().use { output -> input.copyTo(output) } }
                 temp.delete()
             }
+            // A large DOCX often contains images that push the archive over the
+            // local attachment budget. Extract its text by streaming the XML part
+            // instead of blocking the whole model request at send time.
+            if (ext == "docx" || declared == "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
+                val text = runCatching { DocxText.extract(target) }.getOrNull()?.takeIf { it.isNotBlank() }
+                if (text != null) return Attachment(id, name,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document", target.path, text)
+            }
             return Attachment(id, name, declared.ifBlank { "application/octet-stream" },
                 target.path, localOnly = true)
         } finally { temp.delete() }

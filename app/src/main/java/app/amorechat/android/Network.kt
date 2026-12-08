@@ -503,7 +503,7 @@ internal suspend fun chatBody(request: ChatRequest, media: File, persona: String
         val text = StringBuilder(message.content)
         val images = JSONArray()
         for (attachment in message.attachments) {
-            if (attachment.localOnly) continue
+            if (attachment.localOnly && !isExtractableDocument(attachment)) continue
             if (attachment.missing && attachment.text.isEmpty()) {
                 text.append("\n[历史附件：").append(attachment.name.take(200)).append("；原件缺失，未发送附件内容。]")
                 continue
@@ -528,7 +528,16 @@ internal suspend fun chatBody(request: ChatRequest, media: File, persona: String
                     if (attachment.text.indexOf('\u0000') >= 0) throw localFailure("attachment")
                     text.append("\n\n[附件：").append(attachment.name.take(200)).append("]\n").append(attachment.text)
                 }
-                else -> throw localFailure("attachment") // PDFs remain local; no silent upload or lossy conversion.
+                else -> {
+                    // Do not fail the whole model request because one local document
+                    // could not be parsed when it was attached. Try a streaming text
+                    // extraction at send time; otherwise keep a visible placeholder.
+                    val extracted = localDocumentText(attachment, media)
+                    text.append("\n\n[附件：").append(attachment.name.take(200)).append(']')
+                    if (extracted != null) text.append('\n').append(extracted)
+                    else text.append("\n（本机文件未能提取可发送文字，未上传原件。）")
+                    text.append("\n[/附件]")
+                }
             }
         }
         if (text.isBlank() && images.length() == 0) continue
@@ -582,6 +591,33 @@ internal suspend fun chatBody(request: ChatRequest, media: File, persona: String
         }
     }
     return body
+}
+
+
+private fun isExtractableDocument(attachment: Attachment): Boolean {
+    val ext = attachment.name.substringAfterLast('.', "").lowercase()
+    val mime = attachment.mime.lowercase()
+    return ext == "docx" || ext == "pdf" ||
+        mime == "application/pdf" || mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+}
+
+/** Reads only an app-owned attachment under the private media directory. Never follows a remote URL. */
+private fun localDocumentText(attachment: Attachment, media: File): String? {
+    if (attachment.localPath.isBlank() || attachment.localPath.startsWith("http")) return null
+    val raw = File(attachment.localPath)
+    if (!raw.isAbsolute) return null
+    val file = raw.canonicalFile
+    if (file.parentFile != media.canonicalFile || !file.isFile) return null
+    val ext = attachment.name.substringAfterLast('.', "").lowercase()
+    val mime = attachment.mime.lowercase()
+    val text = when {
+        ext == "docx" || mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ->
+            runCatching { DocxText.extract(file) }.getOrNull()
+        ext == "pdf" || mime == "application/pdf" -> runCatching { PdfText.extract(file) }.getOrNull()
+        else -> null
+    } ?: return null
+    if (text.isBlank() || text.indexOf('\u0000') >= 0) return null
+    return text
 }
 
 private suspend fun imageBytes(a: Attachment, media: File): ByteArray {

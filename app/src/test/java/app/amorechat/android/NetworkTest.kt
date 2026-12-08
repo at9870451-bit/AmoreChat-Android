@@ -1,6 +1,9 @@
 package app.amorechat.android
 
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.runBlocking
 import okhttp3.CookieJar
 import org.json.JSONObject
@@ -109,11 +112,41 @@ class NetworkTest {
         val router=chatBody(ChatRequest(model.copy(id="local",baseUrl="https://openrouter.ai/api/v1",model="generic",server=false),listOf(ChatMessage(role="user",content="hello")),false,true),File("unused"))
         assertEquals("web",router.getJSONArray("plugins").getJSONObject(0).getString("id"))
     }
-    @Test fun remoteImageAndUnsupportedPdfNeverLeaveDevice() = runBlocking {
+    @Test fun remoteAndUnownedDocumentsBecomePlaceholdersInsteadOfFailingTheRequest() = runBlocking {
         val model = ModelProfile(name = "Synthetic", baseUrl = "https://api.example.com", model = "synthetic")
-        for (attachment in listOf(Attachment(name = "x.png", mime = "image/png", localPath = "https://example.com/x.png"), Attachment(name = "x.pdf", mime = "application/pdf", localPath = "/synthetic/x.pdf"))) {
-            try { chatBody(ChatRequest(model, listOf(ChatMessage(role = "user", content = "synthetic", attachments = listOf(attachment))), false, false), File("unused")); fail("Expected local rejection") }
-            catch (e: AppFailure) { assertEquals("attachment", e.kind) }
+        for (attachment in listOf(
+            Attachment(name = "x.png", mime = "image/png", localPath = "https://example.com/x.png"),
+            Attachment(name = "x.pdf", mime = "application/pdf", localPath = "/synthetic/x.pdf", localOnly = true)
+        )) {
+            val body = chatBody(ChatRequest(model, listOf(ChatMessage(role = "user", content = "synthetic", attachments = listOf(attachment))), false, false), File("unused"))
+            val sent = body.getJSONArray("messages").getJSONObject(0).getString("content")
+            assertTrue(sent.contains("未上传原件"), attachment.name)
+            assertFalse(sent.contains("example.com/x.png"), "remote URL must not be read")
+            assertFalse(sent.contains("/synthetic/x.pdf"), "external path must not leak")
         }
     }
+    private fun docx(text: String): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            zip.putNextEntry(ZipEntry("word/document.xml"))
+            zip.write("""<?xml version="1.0"?><w:document xmlns:w="w"><w:body><w:p><w:r><w:t>$text</w:t></w:r></w:p></w:body></w:document>""".toByteArray())
+            zip.closeEntry()
+        }
+        return out.toByteArray()
+    }
+
+    @Test fun localDocxIsExtractedAtSendTimeInsteadOfBlockingTheRequest() = runBlocking {
+        val media = createTempDir(prefix = "amore-network-docx-")
+        val file = File(media, "synthetic.docx").apply { writeBytes(docx("DOCX 合成正文")) }
+        val attachment = Attachment(name = "synthetic.docx",
+            mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            localPath = file.path, localOnly = true)
+        val model = ModelProfile(name = "Synthetic", baseUrl = "https://api.example.com", model = "synthetic")
+        val body = chatBody(ChatRequest(model, listOf(ChatMessage(role = "user", content = "请读取", attachments = listOf(attachment))), false, false), media)
+        val sent = body.getJSONArray("messages").getJSONObject(0).getString("content")
+        assertTrue(sent.contains("DOCX 合成正文"))
+        assertFalse(sent.contains("未能提取"))
+        media.deleteRecursively()
+    }
+
 }

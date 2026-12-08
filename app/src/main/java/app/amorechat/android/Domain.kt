@@ -5,7 +5,7 @@ import java.util.UUID
 
 const val BACKEND_ORIGIN = "https://ww.uc0.cn"
 const val BACKUP_BACKEND_ORIGIN = "https://www.daykai.asia"
-const val APP_VERSION = "0.1.36"
+const val APP_VERSION = "0.1.37"
 fun newId(): String = UUID.randomUUID().toString()
 
 data class Attachment(
