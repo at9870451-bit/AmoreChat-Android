@@ -510,23 +510,30 @@ internal suspend fun chatBody(request: ChatRequest, media: File, persona: String
             }
             when {
                 attachment.mime.startsWith("image/") -> {
-                    val bytes = imageBytes(attachment, media)
-                    totalImageBytes += bytes.size
-                    if (totalImageBytes > 16L * 1024 * 1024) throw localFailure("attachment")
-                    val uri = "data:${attachment.mime};base64,${Base64.getEncoder().encodeToString(bytes)}"
-                    images.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", uri)))
+                    val bytes = try { imageBytes(attachment, media) } catch (_: Exception) { null }
+                    if (bytes == null || totalImageBytes + bytes.size > 16L * 1024 * 1024) {
+                        text.append("\n\n[附件：").append(attachment.name.take(200)).append("]\n（本机图片无法读取，未上传原件。）")
+                    } else {
+                        totalImageBytes += bytes.size
+                        val uri = "data:${attachment.mime};base64,${Base64.getEncoder().encodeToString(bytes)}"
+                        images.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", uri)))
+                    }
                 }
                 attachment.mime == ZipAttachmentText.MIME && !attachment.missing -> {
-                    val file = ZipAttachmentText.ownedText(media, attachment)
-                    val section = ZipSection.parse(message.content)
-                    val marker = zipSlot?.invoke(file, section) ?: throw localFailure("attachment")
-                    text.append("\n\n[ZIP 附件：").append(attachment.name.take(200))
-                    if (section != null) text.append("，第 ${section.number}/${section.of} 段")
-                    text.append("]\n").append(marker).append("\n[/ZIP 附件]")
+                    try {
+                        val file = ZipAttachmentText.ownedText(media, attachment)
+                        val section = ZipSection.parse(message.content)
+                        val marker = zipSlot?.invoke(file, section) ?: throw localFailure("attachment")
+                        text.append("\n\n[ZIP 附件：").append(attachment.name.take(200))
+                        if (section != null) text.append("，第 ${section.number}/${section.of} 段")
+                        text.append("]\n").append(marker).append("\n[/ZIP 附件]")
+                    } catch (_: Exception) {
+                        text.append("\n\n[ZIP 附件：").append(attachment.name.take(200)).append("]\n（本机压缩包正文无法读取，未上传原件。）")
+                    }
                 }
                 attachment.text.isNotBlank() && !attachment.missing -> {
-                    if (attachment.text.indexOf('\u0000') >= 0) throw localFailure("attachment")
-                    text.append("\n\n[附件：").append(attachment.name.take(200)).append("]\n").append(attachment.text)
+                    val clean = attachment.text.replace("\u0000", "")
+                    text.append("\n\n[附件：").append(attachment.name.take(200)).append("]\n").append(clean)
                 }
                 else -> {
                     // Do not fail the whole model request because one local document
