@@ -120,9 +120,9 @@ class NetworkTest {
         )) {
             val body = chatBody(ChatRequest(model, listOf(ChatMessage(role = "user", content = "synthetic", attachments = listOf(attachment))), false, false), File("unused"))
             val sent = body.getJSONArray("messages").getJSONObject(0).getString("content")
-            assertTrue(sent.contains("未上传原件"), attachment.name)
-            assertFalse(sent.contains("example.com/x.png"), "remote URL must not be read")
-            assertFalse(sent.contains("/synthetic/x.pdf"), "external path must not leak")
+            assertTrue(attachment.name, sent.contains("未上传原件"))
+            assertFalse("remote URL must not be read", sent.contains("example.com/x.png"))
+            assertFalse("external path must not leak", sent.contains("/synthetic/x.pdf"))
         }
     }
     private fun docx(text: String): ByteArray {
