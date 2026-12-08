@@ -17,7 +17,7 @@ class LatexTextSugarTest {
     }
 
     @Test fun escapedBracesAndTextCommandAreReadable() {
-        val prepared = LatexTextSugar.prepare("\\(\\textcolor{#FF0000}{\\text{A\\{B\\}}}}")
+        val prepared = LatexTextSugar.prepare("""\( \textcolor{#FF0000}{\text{A\{B\}}} \)""")
         val style = prepared.segments.values.single()
         assertEquals("A{B}", style.text)
         assertEquals(0xFFFF0000.toInt(), style.color)
