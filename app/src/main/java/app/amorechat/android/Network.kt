@@ -326,7 +326,7 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
 
     override suspend fun marketLimit(): Long = networkBoundary {
         val o = request("/api/v1/public/market/config")
-        (o.opt("maxUploadBytes") as? Number)?.toLong()?.coerceIn(1_048_576L, 1_073_741_824L) ?: throw localFailure("protocol")
+        (o.opt("maxUploadBytes") as? Number)?.toLong()?.coerceAtLeast(1_048_576L) ?: throw localFailure("protocol")
     }
 
     override suspend fun marketDownload(item: MarketItem, destination: File) = networkBoundary {
@@ -336,13 +336,11 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
         useCall(server.newCall(b.build())) { response ->
             if (!response.isSuccessful) throw responseFailure(response.code, response.header("Content-Type"), "", true)
             val body = response.body ?: throw localFailure("protocol")
-            if (body.contentLength() > 1_073_741_824L) throw localFailure("too_large")
             body.byteStream().use { input ->
                 destination.outputStream().buffered().use { output ->
-                    val buffer = ByteArray(64 * 1024); var total = 0L
+                    val buffer = ByteArray(64 * 1024)
                     while (true) {
                         val n = input.read(buffer); if (n < 0) break
-                        total += n; if (total > 1_073_741_824L) throw localFailure("too_large")
                         output.write(buffer, 0, n)
                     }
                 }
@@ -352,7 +350,7 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
 
     override suspend fun marketUpload(token: String, file: File, name: String, kind: MarketKind,
                                       title: String, description: String): MarketItem = networkBoundary {
-        if (!file.isFile || file.length() !in 1..1_073_741_824L) throw localFailure("validation")
+        if (!file.isFile || file.length() <= 0L) throw localFailure("validation")
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("kind", kind.api)
             .addFormDataPart("title", title.take(120))

@@ -40,6 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -106,9 +107,13 @@ fun AmoreApp(vm: AmoreViewModel) {
                     market -> MarketScreen(vm, state) { market = false }
                     models -> ModelsUi(vm, state) { models = false }
                     settings -> SettingsUi(vm, state, onClose = { settings = false })
-                    else -> BoxWithConstraints(Modifier.fillMaxSize()) {
-                        val full=maxWidth
-                        val offset by animateDpAsState(if(drawerOpen)width else 0.dp,tween(270),label="drawer")
+                    else -> Box(Modifier.fillMaxSize()) {
+                        val drawerProgress = animateFloatAsState(
+                            targetValue = if (drawerOpen) 1f else 0f,
+                            animationSpec = tween(220),
+                            label = "drawer",
+                        )
+                        val drawerPx = with(density) { width.toPx() }
                         Box(Modifier.width(width).fillMaxHeight().background(MaterialTheme.colorScheme.background).zIndex(if (drawerOpen) 2f else 0f)) {
                             val drawer = ThemeManager.config.navigation.child("drawer")
                             ThemeBackground(ThemeManager.config.page("sidebar"), Modifier.matchParentSize(),
@@ -124,7 +129,12 @@ fun AmoreApp(vm: AmoreViewModel) {
                         val previewLine = if (darkCanvas) Color(0xFF424242) else Color(0xFFD9D9D9)
                         Surface(color=if(drawerOpen) previewColor else MaterialTheme.colorScheme.background,
                             shape=RoundedCornerShape(if(drawerOpen)38.dp else 0.dp),
-                            modifier=Modifier.offset(x=offset).requiredWidth(full).fillMaxHeight()
+                            modifier=Modifier.fillMaxSize()
+                                .graphicsLayer {
+                                    // Animate only the rendered layer; do not remeasure the
+                                    // transcript or drawer on every animation frame.
+                                    translationX = drawerPx * drawerProgress.value
+                                }
                                 .padding(top=if(drawerOpen)36.dp else 0.dp, bottom=if(drawerOpen)20.dp else 0.dp)
                                 .then(if(drawerOpen) Modifier.border(0.5.dp, previewLine.copy(alpha=0.42f),
                                     RoundedCornerShape(38.dp)) else Modifier)
