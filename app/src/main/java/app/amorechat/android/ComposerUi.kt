@@ -54,8 +54,10 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     var cameraBusy by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val dark = when (state.preferences.appearance) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
-    val composerBg = Color.Transparent
-    val composerLine = Color.Transparent
+    // Always keep the input container visible; a theme may override it, but its
+    // absence must not make the composer disappear in light or dark mode.
+    val composerBg = MaterialTheme.colorScheme.surfaceContainer
+    val composerLine = MaterialTheme.colorScheme.outlineVariant
     var focused by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
     var lines by remember { mutableIntStateOf(1) }
