@@ -147,6 +147,7 @@ class NetworkTest {
         assertTrue(sent.contains("DOCX 合成正文"))
         assertFalse(sent.contains("未能提取"))
         media.deleteRecursively()
+        Unit
     }
 
 }
