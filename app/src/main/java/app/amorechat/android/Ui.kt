@@ -215,10 +215,8 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
     val iconStyle = ThemeManager.config.icons
     val color = nav.color("fg", MaterialTheme.colorScheme.onSurface)
     val size = (iconStyle.number("size", 10f..32f) ?: 22f).coerceAtMost(24f)
-    val chrome = nav.over(ThemeManager.config.glass)
-    ThemeSurface(chrome, Modifier.fillMaxWidth(), Color.Transparent, 0f, drawBorder = false) {
-        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onHistory, modifier = Modifier.size(48.dp)) {
                 MenuLines(iconStyle.color("tint", color))
             }
@@ -245,7 +243,6 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
                 }
             }
         }
-    }
 }
 
 /** Two stacked width-varied lines from the iOS header button. */
@@ -327,8 +324,8 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh))
                         }) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(16.dp))
-                            .background(if (active) selectedColor else MaterialTheme.colorScheme.background)
+                        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                            .then(if (active) Modifier.clip(RoundedCornerShape(16.dp)).background(selectedColor) else Modifier)
                             .combinedClickable(enabled = !state.generating, onClick = {
                                 vm.selectSession(session.id)
                                 if (!state.generating && vm.state.value.currentSessionId == session.id) onSelect()

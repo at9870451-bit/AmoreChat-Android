@@ -181,13 +181,19 @@ internal fun MarkdownBody(content: String, modifier: Modifier = Modifier, theme:
     }
     // Use this revision's literal text immediately. Do not retain the old width/text
     // while a previous produceState value is waiting to be replaced after an append.
+    // Styled inline LaTeX is converted before Markwon parses the line; sentinel
+    // tokens are replaced with native colored/scaled spans after rendering.
+    val prepared = remember(content) { LatexTextSugar.prepare(content) }
     val fallback = remember(content) { listOf(MarkdownPart(content)) }
     val parts by key(content, renderer, typeface) {
         produceState(fallback) {
             value = withContext(Dispatchers.Default) {
                 runCatching {
                     // The table plugin's visitor has mutable pending rows; cancelled renders may overlap.
-                    synchronized(renderer) { renderer.layoutParts(content, textSize, typeface) }
+                    synchronized(renderer) {
+                        renderer.layoutParts(prepared.source, textSize, typeface)
+                            .map { it.copy(text = LatexTextSugar.styled(it.text, prepared.segments)) }
+                    }
                 }.getOrElse { fallback }
             }
         }
