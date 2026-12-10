@@ -49,7 +49,7 @@ object ArchiveCodec {
                 .put("foldReasoning", p.foldReasoning).put("thinking", p.thinking).put("search", p.search)
                 .put("selectedModelId", p.selectedModelId).put("avatarPath", if (portable) "" else p.avatarPath)
                 .put("language", p.language).put("voiceName", p.voiceName).put("muted", p.muted)
-                .put("backgroundRefresh", p.backgroundRefresh).put("selectedServerModel", p.selectedServerModel).put("contextJson", p.contextJson))
+                .put("backgroundRefresh", p.backgroundRefresh).put("selectedServerModel", p.selectedServerModel).put("contextJson", p.contextJson).put("bliss", p.bliss))
             .apply { if (portable) put("notice", "仅含文字与附件缺失标记，不含原图、附件原件、头像、账号缓存或凭据。") }
     }
 
@@ -111,7 +111,7 @@ object ArchiveCodec {
             Wire.bool(p, "foldReasoning", true), Wire.bool(p, "thinking", false),
             Wire.bool(p, "search", false), Wire.string(p, "selectedModelId"), Wire.string(p, "avatarPath"),
             Wire.string(p, "language", "zh-Hans"), Wire.string(p, "voiceName"), Wire.bool(p, "muted", true),
-            Wire.bool(p, "backgroundRefresh", false),Wire.string(p,"selectedServerModel",""),Wire.string(p,"contextJson",""))
+            Wire.bool(p, "backgroundRefresh", false),Wire.string(p,"selectedServerModel",""),Wire.string(p,"contextJson",""),Wire.bool(p,"bliss",false))
         return Archive(sessions, models, Wire.string(root, "selectedSessionId"), preferences)
     }
 

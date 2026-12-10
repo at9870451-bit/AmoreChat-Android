@@ -169,6 +169,10 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
                     enabled = !state.loading && model?.search == true, theme = labels.child("search"), button = controls.child("search")) {
                         if (state.preferences.search) vm.preferences { it.copy(search = false) } else searchConsent = true
                     }
+                ThemeModeChip(tr("极乐模式"), Icons.Outlined.Bolt, state.preferences.bliss,
+                    enabled = !state.loading && model?.server == true, theme = labels.child("bliss"), button = controls.child("bliss")) {
+                        vm.preferences { it.copy(bliss = !it.bliss) }
+                    }
             }
             ThemeControlButton(controls.child("attach"), if (attachments) Icons.Outlined.Close else Icons.Outlined.Add,
                 tr(if (attachments) "收起附件选项" else "添加附件"), ready, paint = Color.Transparent,

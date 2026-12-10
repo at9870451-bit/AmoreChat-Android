@@ -5,7 +5,7 @@ import java.util.UUID
 
 const val BACKEND_ORIGIN = "https://ww.uc0.cn"
 const val BACKUP_BACKEND_ORIGIN = "https://www.daykai.asia"
-const val APP_VERSION = "0.1.40"
+const val APP_VERSION = "0.1.41"
 fun newId(): String = UUID.randomUUID().toString()
 
 data class Attachment(
@@ -86,6 +86,7 @@ data class Preferences(
     val voiceName: String = "", val muted: Boolean = true, val backgroundRefresh: Boolean = false,
     val selectedServerModel: String = "",
     val contextJson: String = "",
+    val bliss: Boolean = false,
 )
 data class Archive(
     val sessions: List<ChatSession> = emptyList(), val models: List<ModelProfile> = emptyList(),

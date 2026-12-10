@@ -569,7 +569,7 @@ internal suspend fun chatBody(request: ChatRequest, media: File, persona: String
     val thinking = request.thinking && model.thinking
     val search = request.search && model.search
     if (model.server) {
-        body.put("amore_thinking", thinking).put("amore_web_search", search)
+        body.put("amore_thinking", thinking).put("amore_web_search", search).put("amore_skills_enabled", request.bliss)
     } else {
         val name = model.model.lowercase()
         val host = URI(model.baseUrl).host.lowercase()
