@@ -151,7 +151,7 @@ fun AmoreApp(vm: AmoreViewModel) {
                             ThemeAmbient(Modifier.matchParentSize())
                             FestivalSplash(cfg, Modifier.matchParentSize())
                             Column(Modifier.fillMaxSize()) {
-                                ChatHeader(state,onHistory={drawerOpen=true},onModel={picker=true},onNew=vm::newSession,
+                                ChatHeader(state,onHistory={drawerOpen=true},onNew=vm::newSession,
                                     onMarket={market=true}, onPersona={contextPage="persona"}, onWorldBook={contextPage="worldbook"},
                                     onMute={vm.preferences { it.copy(muted=!it.muted) }})
                                 state.currentMarketTitle?.let { title ->
@@ -208,7 +208,7 @@ fun AmoreApp(vm: AmoreViewModel) {
 }
 
 @Composable
-private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Unit, onNew: () -> Unit,
+private fun ChatHeader(state: AppState, onHistory: () -> Unit, onNew: () -> Unit,
                        onMarket: () -> Unit, onPersona: () -> Unit, onWorldBook: () -> Unit,
                        onMute: () -> Unit) {
     val nav = ThemeManager.config.navigation
@@ -237,7 +237,6 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
                 }
                 DropdownMenu(newMenu, { newMenu = false }) {
                     DropdownMenuItem(text = { Text(tr("新建对话")) }, onClick = { newMenu = false; onNew() })
-                    DropdownMenuItem(text = { Text(tr("选择模型")) }, onClick = { newMenu = false; onModel() })
                     DropdownMenuItem(text = { Text(tr("人设")) }, onClick = { newMenu = false; onPersona() })
                     DropdownMenuItem(text = { Text(tr("世界书")) }, onClick = { newMenu = false; onWorldBook() })
                     DropdownMenuItem(text = { Text(tr("人设与世界书市场")) }, onClick = { newMenu = false; onMarket() })
@@ -309,24 +308,10 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                     val active = session.id == state.currentSessionId
                     val darkCanvas = MaterialTheme.colorScheme.background.luminance() < 0.5f
                     val selectedColor = if (darkCanvas) Color(0xFF272E3F) else Color(0xFFE8F2FF)
-                    val swipe = rememberSwipeToDismissBoxState(
-                        confirmValueChange = { it == SwipeToDismissBoxValue.EndToStart },
-                        positionalThreshold = { it * 0.32f })
-                    LaunchedEffect(swipe.currentValue) {
-                        if (swipe.currentValue == SwipeToDismissBoxValue.EndToStart) {
-                            deleting = session; swipe.reset()
-                        }
-                    }
-                    SwipeToDismissBox(state = swipe, enableDismissFromStartToEnd = false,
-                        backgroundContent = {
-                            // The dismiss background is painted behind every resting row.
-                            // Keep it transparent until the row is actually dragged, so
-                            // unselected conversations show the drawer canvas unchanged.
-                            if (swipe.progress > 0.001f) Box(Modifier.fillMaxSize()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh))
-                        }) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                    // Deliberately no SwipeToDismissBox/Surface wrapper: an unselected
+                    // conversation must not paint any background layer at all. Delete
+                    // remains available from the row's overflow menu.
+                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
                             .then(if (active) Modifier.clip(RoundedCornerShape(16.dp)).background(selectedColor) else Modifier)
                             .combinedClickable(enabled = !state.generating, onClick = {
                                 vm.selectSession(session.id)
