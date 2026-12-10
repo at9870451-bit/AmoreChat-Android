@@ -340,7 +340,6 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                     }
                 }
             }
-        }
         Row(Modifier.fillMaxWidth().heightIn(min = 66.dp).padding(start = 16.dp, end = 18.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.weight(1f).heightIn(min = 44.dp).clickable {
