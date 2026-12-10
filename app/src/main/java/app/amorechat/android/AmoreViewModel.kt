@@ -393,7 +393,7 @@ class AmoreViewModel private constructor(application: Application,
                 if(credential.isBlank())throw AppFailure("config","此模型没有已保存的 API Key，请在设置中填写。")
                 val compacted=compactHistory(sessionId,outgoing,model,credential,ticket)
                 val requestHistory = if (resume == null) compacted else compacted + ChatMessage(role="user", content="请从上一条未完成回复的末尾继续，不要重复已有内容。")
-                val request=ChatRequest(model,requestHistory,opts.thinking&&model.thinking,opts.search&&model.search,marketPrompt,libraryPrompt)
+                val request=ChatRequest(model,requestHistory,opts.thinking&&model.thinking,opts.search&&model.search,opts.bliss,marketPrompt,libraryPrompt)
                 engine.stream(request,credential) { event ->
                     currentCoroutineContext().ensureActive()
                     if(ticket!=liveGeneration)throw CancellationException()

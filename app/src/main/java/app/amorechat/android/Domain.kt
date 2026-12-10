@@ -117,7 +117,7 @@ sealed interface ChatEvent {
     data class Sources(val value: List<WebSource>) : ChatEvent
     data class Completed(val finish: String, val balance: Long? = null) : ChatEvent
 }
-data class ChatRequest(val model: ModelProfile, val messages: List<ChatMessage>, val thinking: Boolean, val search: Boolean, val marketPrompt: String? = null, val libraryPrompt: String? = null)
+data class ChatRequest(val model: ModelProfile, val messages: List<ChatMessage>, val thinking: Boolean, val search: Boolean, val bliss: Boolean = false, val marketPrompt: String? = null, val libraryPrompt: String? = null)
 class AppFailure(val kind: String, override val message: String) : Exception(message)
 
 // No response bodies, passwords, tokens or chat contents belong in exception messages/logs.
