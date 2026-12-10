@@ -89,7 +89,7 @@ fun AmoreApp(vm: AmoreViewModel) {
     val focus=LocalFocusManager.current
     val density=LocalDensity.current
     val scope = rememberCoroutineScope()
-    val width = minOf(340.dp, LocalConfiguration.current.screenWidthDp.dp * 0.783f)
+    val width = minOf(352.dp, LocalConfiguration.current.screenWidthDp.dp * 0.88f)
     BackHandler(enabled = market || models || contextPage.isNotBlank() || (!settings && drawerOpen)) {
         when { market -> market = false; models -> models = false; contextPage.isNotBlank() -> contextPage = ""; else -> drawerOpen = false }
     }
@@ -215,21 +215,14 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
     val iconStyle = ThemeManager.config.icons
     val color = nav.color("fg", MaterialTheme.colorScheme.onSurface)
     val size = (iconStyle.number("size", 10f..32f) ?: 22f).coerceAtMost(24f)
-    val paint = nav.color("bg", MaterialTheme.colorScheme.surfaceContainer)
-    val border = nav.color("divider", MaterialTheme.colorScheme.outline)
-    // No full-width header surface: only the buttons keep their own compact backgrounds.
-    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
+    // DeepSeek reference: bare icons on the black canvas, no button surface or pill.
+    Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Surface(shape = CircleShape, color = paint,
-            border = BorderStroke(0.5.dp, border.copy(alpha = 0.68f)),
-            modifier = Modifier.size(44.dp).clickable(onClick = onHistory)) {
-            Box(contentAlignment = Alignment.Center) { MenuLines(iconStyle.color("tint", color)) }
+        Box(Modifier.size(40.dp).clickable(onClick = onHistory), contentAlignment = Alignment.Center) {
+            MenuLines(iconStyle.color("tint", color))
         }
         Spacer(Modifier.weight(1f))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(1.dp),
-            modifier = Modifier.height(44.dp).clip(RoundedCornerShape(22.dp))
-                .background(paint)
-                .border(0.5.dp, border.copy(alpha = 0.68f), RoundedCornerShape(22.dp))) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             IconButton(onClick = onMute, modifier = Modifier.size(44.dp)) {
                 Icon(if (state.preferences.muted) Icons.Outlined.VolumeOff else Icons.Filled.VolumeUp,
                     if (state.preferences.muted) "开启朗读" else "静音朗读", Modifier.size(size.dp),
@@ -239,7 +232,7 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Un
             Box {
                 IconButton(onClick = { newMenu = true }, enabled = !state.loading && !state.generating,
                     modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Outlined.AddCircleOutline, "新建对话或打开市场", Modifier.size((size + 1f).dp),
+                    Icon(Icons.Outlined.AddCircleOutline, "新建对话或打开市场", Modifier.size((size + 4f).dp),
                         tint = iconStyle.color("tint", color))
                 }
                 DropdownMenu(newMenu, { newMenu = false }) {
@@ -282,31 +275,31 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
     Column(Modifier.fillMaxSize()) {
         // iOS search is a capsule button that pushes a full-screen search view,
         // not an always-focused text field inside the drawer.
-        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 26.dp, top = 12.dp)
-            .heightIn(min = 48.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surface)
+        Box(Modifier.fillMaxWidth().padding(start = 18.dp, end = 22.dp, top = 10.dp)
+            .height(46.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceVariant)
             .border(0.55.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), RoundedCornerShape(50))
             .clickable { searchOpen = true }.padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Outlined.Search, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(tr("搜索对话内容…"), fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("搜索对话内容…"), fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(start = 10.dp, end = 20.dp, top = 12.dp, bottom = 12.dp)) {
+            contentPadding = PaddingValues(start = 10.dp, end = 18.dp, top = 8.dp, bottom = 10.dp)) {
             if (sessions.isEmpty()) item(key = "empty") {
                 Text(tr("暂无历史对话"), Modifier.padding(start = 6.dp, top = 20.dp), fontSize = 16.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             groups.forEach { (group, members) ->
                 item(key = "group-$group") {
-                    Row(Modifier.fillMaxWidth().heightIn(min = if (group == groups.keys.first()) 44.dp else 28.dp)
-                        .padding(top = if (group == groups.keys.first()) 0.dp else 16.dp),
+                    Row(Modifier.fillMaxWidth().heightIn(min = if (group == groups.keys.first()) 40.dp else 30.dp)
+                        .padding(top = if (group == groups.keys.first()) 0.dp else 14.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text(tr(group), Modifier.weight(1f).padding(start = 6.dp), fontSize = 13.sp,
+                        Text(tr(group), Modifier.weight(1f).padding(start = 8.dp), fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (group == groups.keys.first()) IconButton(onClick = { managing = !managing },
                             modifier = Modifier.size(44.dp)) {
-                            Icon(if (managing) Icons.Outlined.CheckCircle else Icons.Outlined.FormatListBulleted,
+                            Icon(if (managing) Icons.Outlined.CheckCircle else Icons.Outlined.Tune,
                                 tr(if (managing) "完成管理" else "管理对话"), Modifier.size(17.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -334,7 +327,7 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh))
                         }) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
                             .then(if (active) Modifier.clip(RoundedCornerShape(16.dp)).background(selectedColor) else Modifier)
                             .combinedClickable(enabled = !state.generating, onClick = {
                                 vm.selectSession(session.id)
@@ -343,7 +336,7 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                             if (session.pinned) Icon(Icons.Filled.PushPin, "已置顶", Modifier.size(13.dp),
                                 tint = MaterialTheme.colorScheme.primary)
                             Text(session.title.ifBlank { tr("新对话") }, Modifier.weight(1f), maxLines = 1,
-                                overflow = TextOverflow.Ellipsis, fontSize = 16.sp,
+                                overflow = TextOverflow.Ellipsis, fontSize = 17.sp,
                                 color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                             if (active || managing) Box {
                                 IconButton(onClick = { menu = true }, modifier = Modifier.size(44.dp)) {
@@ -364,7 +357,7 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(start = 16.dp, end = 20.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 66.dp).padding(start = 16.dp, end = 18.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.weight(1f).heightIn(min = 44.dp).clickable {
                 runCatching { avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }

@@ -56,8 +56,8 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     val dark = when (state.preferences.appearance) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
     // Always keep the input container visible; a theme may override it, but its
     // absence must not make the composer disappear in light or dark mode.
-    val composerBg = MaterialTheme.colorScheme.surfaceContainer
-    val composerLine = MaterialTheme.colorScheme.outlineVariant
+    val composerBg = if (dark) Color(0xFF1A1A1A) else Color(0xFFFFFFFF)
+    val composerLine = if (dark) Color(0xFF303030) else Color(0xFFE4E4E4)
     var focused by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
     var lines by remember { mutableIntStateOf(1) }
@@ -128,10 +128,10 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     val labels = style.child("labels")
     val padX = (style.number("paddingX", 0f..64f) ?: 16f).coerceAtMost(32f).dp
     val padY = style.number("paddingY", 0f..64f)?.coerceAtMost(24f)?.dp
-    ThemeSurface(style, Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp,
-        bottom = (style.number("bottomInset", 0f..64f) ?: 10f).dp), composerBg, 29f, composerLine, 0.7f) {
+    ThemeSurface(style, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp,
+        bottom = (style.number("bottomInset", 0f..64f) ?: 12f).dp), composerBg, 28f, composerLine, 0.65f) {
       Column(Modifier.fillMaxWidth().heightIn(min = (style.number("height", 32f..220f) ?: 0f).dp)
-          .padding(start = padX, end = padX, top = padY ?: 13.dp, bottom = padY ?: 8.dp)) {
+          .padding(start = padX, end = padX, top = padY ?: 12.dp, bottom = padY ?: 8.dp)) {
         if (error.isNotBlank()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(error, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -171,13 +171,14 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
                     }
             }
             ThemeControlButton(controls.child("attach"), if (attachments) Icons.Outlined.Close else Icons.Outlined.Add,
-                tr(if (attachments) "收起附件选项" else "添加附件"), ready, onClick = {
+                tr(if (attachments) "收起附件选项" else "添加附件"), ready, paint = Color.Transparent,
+                tint = MaterialTheme.colorScheme.onSurface, glyphSize = 26f, onClick = {
                     focus.clearFocus(); keyboard?.hide(); attachments = !attachments
                 })
             ThemeControlButton(controls.child("voice"), if (voiceMode) Icons.Outlined.Keyboard else Icons.Outlined.Mic,
                 tr(if (voiceMode) "键盘输入" else "按住说话"), !state.loading && !state.generating,
-                onClick = { voiceMode = !voiceMode }, paint = style.color("voiceBg", Color.Transparent),
-                tint = style.color("voiceFg", MaterialTheme.colorScheme.onSurface))
+                onClick = { voiceMode = !voiceMode }, paint = Color.Transparent,
+                tint = MaterialTheme.colorScheme.onSurface, glyphSize = 25f)
             if (state.generating || canSend) ThemeControlButton(controls.child("send"),
                 if (state.generating) Icons.Filled.Stop else Icons.Outlined.ArrowUpward,
                 tr(if (state.generating) "停止生成" else "发送消息"), true, onClick = {

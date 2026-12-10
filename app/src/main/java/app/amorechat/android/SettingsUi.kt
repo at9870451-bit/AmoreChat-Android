@@ -63,20 +63,16 @@ fun SettingsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
 
 @Composable
 internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPage) -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)) {
         IosSettingsGroup("账户") {
-            IosSettingsRow(Icons.Outlined.AccountCircle, "账号管理", state.account?.username ?: tr("访客"),
+            IosSettingsRow(Icons.Outlined.Person, "账号管理", state.account?.username ?: tr("访客"),
                 onClick = { open(SettingsPage.Account) })
             IosSettingsRow(Icons.Outlined.Storage, "数据管理", last = true, onClick = { open(SettingsPage.Data) })
         }
-        IosSettingsGroup("AI 模型") {
-            IosSettingsRow(Icons.Outlined.AddCircleOutline, "添加模型 / 服务商",
-                state.selectedModel?.name ?: "", last = true, onClick = { open(SettingsPage.Models) })
-        }
         IosSettingsGroup("应用") {
             IosSettingsRow(Icons.Outlined.Language, "语言", languageName(state.preferences.language), onClick = { open(SettingsPage.Language) })
-            IosSettingsRow(Icons.Outlined.DarkMode, "外观", tr(appearanceName(state.preferences.appearance)), disclosure = "⌃⌄", onClick = { open(SettingsPage.Theme) })
+            IosSettingsRow(Icons.Outlined.DarkMode, "外观", tr(appearanceName(state.preferences.appearance)), onClick = { open(SettingsPage.Theme) })
             IosSettingsRow(Icons.Outlined.TextFields, "字体大小", disclosure = "›", onClick = { open(SettingsPage.Font) })
             IosSettingsRow(Icons.Outlined.AutoAwesome, "个性化", last = true, onClick = { open(SettingsPage.Personalization) })
         }
@@ -85,11 +81,13 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
         }
         IosSettingsGroup("关于") {
             IosSettingsRow(Icons.Outlined.Info, "检查更新", APP_VERSION, onClick = { open(SettingsPage.Update) })
-            IosSettingsRow(Icons.Outlined.Description, "服务协议", onClick = { open(SettingsPage.Privacy) })
+            IosSettingsRow(Icons.Outlined.Description, "服务协议", last = true, onClick = { open(SettingsPage.Privacy) })
+        }
+        IosSettingsGroup {
             IosSettingsRow(Icons.Outlined.HelpOutline, "帮助与反馈", last = true, onClick = { open(SettingsPage.Help) })
         }
-        Spacer(Modifier.height(12.dp))
-        Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface) {
+        Spacer(Modifier.height(20.dp))
+        IosSettingsGroup {
             IosSettingsRow(Icons.Outlined.Logout, "退出登录", last = true, disclosure = "",
                 onClick = { vm.logout() })
         }
@@ -100,6 +98,13 @@ private fun appearanceName(mode: String) = when (mode) { "light" -> "浅色"; "d
 
 @Composable
 private fun AppearanceUi(vm: AmoreViewModel, state: AppState) {
+    var studio by remember { mutableStateOf(false) }
+    if (studio) {
+        // Do not open a second Dialog inside the full-screen settings sheet: nested
+        // windows lose the available height and intercept horizontal gestures.
+        ThemeStudioSheet(vm) { studio = false }
+        return
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         SectionCard(tr("主题")) {
@@ -112,18 +117,11 @@ private fun AppearanceUi(vm: AmoreViewModel, state: AppState) {
             }
         }
         MutedNote(tr("跟随系统时，外观随 Android 的深色模式设置变化。"))
-        var studio by remember { mutableStateOf(false) }
         SectionCard(tr("在线主题")) {
             Row(Modifier.fillMaxWidth().clickable { studio = true }
                 .heightIn(min = 58.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("主题中心"), Modifier.weight(1f))
                 Text(tr("›"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        if (studio) {
-            androidx.compose.ui.window.Dialog(onDismissRequest = { studio = false },
-                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-                ThemeStudioSheet(vm) { studio = false }
             }
         }
     }

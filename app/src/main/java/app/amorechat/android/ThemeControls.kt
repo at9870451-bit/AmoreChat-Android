@@ -50,7 +50,7 @@ internal fun ThemeInputField(value: String, onChange: (String) -> Unit, style: T
                              focusChanged: (Boolean) -> Unit = {}, linesChanged: (Int) -> Unit = {},
                              drawInnerBackground: Boolean = true) {
     val colors = MaterialTheme.colorScheme
-    val font = style.number("fontSize", 10f..36f) ?: 16.5f
+    val font = style.number("fontSize", 10f..36f) ?: 17.5f
     val lineHeight = style.number("lineSpacing", 0f..64f)?.let { font * 1.18f + it }
         ?: style.number("lineHeight", 1f..2.5f)?.let { font * it }
     val textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = font.sp, fontWeight = style.weight(),
@@ -122,8 +122,8 @@ internal fun ThemeModeChip(label: String, icon: ImageVector, on: Boolean, enable
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
     val look = when { !enabled -> button.child("disabled"); pressed -> button.child("pressed"); else -> ThemeStyle() }
-    val selectedBg = if (dark) Color(0xFF303F5E) else Color(0xFFD1E3FF)
-    val selectedOutline = if (dark) Color(0xFF33528A) else Color(0xFF8CABED)
+    val selectedBg = if (dark) Color(0xFF222C42) else Color(0xFFD1E3FF)
+    val selectedOutline = if (dark) Color(0xFF33456E) else Color(0xFF8CABED)
     val fg = theme.color(if (on) "onFg" else "fg", if (on) palette.primary else palette.onSurface)
     val iconColor = look.color("icon", theme.color(if (on) "onIcon" else "icon", button.color("icon", fg)))
     val bg = look.color("bg", theme.color(if (on) "onBg" else "bg", button.color("bg", if (on) selectedBg else Color.Transparent)))
@@ -137,7 +137,7 @@ internal fun ThemeModeChip(label: String, icon: ImageVector, on: Boolean, enable
         Row(Modifier.alpha(alpha * (theme.alpha ?: button.alpha ?: 1f)).clip(shape).background(bg)
             .then(if (stroke > 0f) Modifier.border(stroke.dp, theme.color("borderColor", button.color("borderColor", if (on)
                 selectedOutline else if (dark) Color(0xFF4D4D4D) else Color(0xFFCCCCCC))), shape) else Modifier)
-            .heightIn(min = 32.dp).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            .heightIn(min = 34.dp).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy((theme.number("gap", 0f..64f) ?: 5f).coerceAtMost(20f).dp)) {
             Icon(button.glyph(icon), null, Modifier.size((button.number("iconSize", 10f..32f) ?: button.number("size", 10f..32f) ?: 16f).dp), tint = iconColor)
             Text(label, color = fg, style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.5.sp))
