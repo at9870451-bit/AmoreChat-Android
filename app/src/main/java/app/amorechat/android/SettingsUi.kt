@@ -70,6 +70,10 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
                 onClick = { open(SettingsPage.Account) })
             IosSettingsRow(Icons.Outlined.Storage, "数据管理", last = true, onClick = { open(SettingsPage.Data) })
         }
+        IosSettingsGroup("AI 模型") {
+            IosSettingsRow(Icons.Outlined.AddCircleOutline, "添加模型 / 服务商",
+                state.selectedModel?.name ?: "", last = true, onClick = { open(SettingsPage.Models) })
+        }
         IosSettingsGroup("应用") {
             IosSettingsRow(Icons.Outlined.Language, "语言", languageName(state.preferences.language), onClick = { open(SettingsPage.Language) })
             IosSettingsRow(Icons.Outlined.DarkMode, "外观", tr(appearanceName(state.preferences.appearance)), onClick = { open(SettingsPage.Theme) })
