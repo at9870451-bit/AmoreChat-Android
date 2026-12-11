@@ -5,7 +5,7 @@ import java.util.UUID
 
 const val BACKEND_ORIGIN = "https://ww.uc0.cn"
 const val BACKUP_BACKEND_ORIGIN = "https://www.daykai.asia"
-const val APP_VERSION = "0.1.45"
+const val APP_VERSION = "0.1.46"
 fun newId(): String = UUID.randomUUID().toString()
 
 data class Attachment(
@@ -39,7 +39,9 @@ data class ChatSession(
     val marketPrompt: String? = null,
     val isEditSnapshot: Boolean = false,
 )
-data class CompactionState(val summary: String, val coveredIds: List<String>, val digest: String, val lastUserId: String)
+data class CompactionState(val summary: String, val coveredIds: List<String>, val digest: String, val lastUserId: String,
+    val sourceIds: List<String> = emptyList(), val sourceDigest: String = "", val modelId: String = "", val createdAt: Long = 0)
+
 data class ModelProfile(
     val id: String = newId(), val name: String, val baseUrl: String, val model: String,
     val server: Boolean = false, val thinking: Boolean = true, val search: Boolean = false,
@@ -85,7 +87,7 @@ data class Preferences(
     val avatarPath: String = "", val language: String = "zh-Hans",
     val voiceName: String = "", val muted: Boolean = true, val backgroundRefresh: Boolean = false,
     val selectedServerModel: String = "",
-    val contextJson: String = "",
+    val contextJson: String = "", val summaryJson: String = "",
 )
 data class Archive(
     val sessions: List<ChatSession> = emptyList(), val models: List<ModelProfile> = emptyList(),
@@ -102,6 +104,7 @@ data class AppState(
     val notice: String = "", val importPreview: ImportPreview? = null,
     val pendingAttachments: List<Attachment> = emptyList(), val lastAccountSync: Long = 0L,
     val searchTargetMessageId: String? = null,
+    val summaryStatus: Map<String, String> = emptyMap(), val summaryRunning: Set<String> = emptySet(),
 ) {
     val current: ChatSession? get() = sessions.firstOrNull { it.id == currentSessionId }
     val allModels: List<ModelProfile> get() = serverModels + models
@@ -116,7 +119,7 @@ sealed interface ChatEvent {
     data class Sources(val value: List<WebSource>) : ChatEvent
     data class Completed(val finish: String, val balance: Long? = null) : ChatEvent
 }
-data class ChatRequest(val model: ModelProfile, val messages: List<ChatMessage>, val thinking: Boolean, val search: Boolean, val marketPrompt: String? = null, val libraryPrompt: String? = null)
+data class ChatRequest(val model: ModelProfile, val messages: List<ChatMessage>, val thinking: Boolean, val search: Boolean, val marketPrompt: String? = null, val libraryPrompt: String? = null, val summaryOnly: Boolean = false)
 class AppFailure(val kind: String, override val message: String) : Exception(message)
 
 // No response bodies, passwords, tokens or chat contents belong in exception messages/logs.

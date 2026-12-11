@@ -11,7 +11,8 @@ internal val themePages = listOf("chat", "sidebar", "settings")
 
 /** Documents keep unknown fields through a local draft or cloud round-trip. */
 data class ThemeConfig internal constructor(private val document: String = "{}") {
-    private val root by lazy { JSONObject(document) }
+    private val root by lazy { operitProjection(JSONObject(document)) }
+    val operit by lazy { OperitValues(JSONObject(document).optJSONObject("operit")) }
     val schemaVersion get() = root.integer("schema_version")?.coerceIn(1, 1000) ?: 1
     val themeId get() = root.integer("theme_id")?.takeIf { it > 0 || it == -1L || it == -2L }
     val themeName get() = root.string("theme_name")
@@ -145,7 +146,7 @@ fun parseThemeColor(hex: String?): Color? {
 
 internal fun themeImageReference(value: String): Boolean {
     if (value.length > 2048 || '\\' in value) return false
-    if (localThemeImage.matches(value) || privateLocalThemeImage.matches(value)) return true
+    if (localThemeImage.matches(value) || themeLocalImageReference(value) || OperitAssets.reference(value)) return true
     val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
     return uri.scheme.equals("https", true) && uri.host != null && uri.rawUserInfo == null && uri.fragment == null
 }

@@ -1,0 +1,113 @@
+/* Operit status bar / avatar adaptation; a3613c86176c555dce34e0274c997e3ffdc4ad3e.
+ * LGPL-3.0-only. Modified AmoreChat 2026-12-12. */
+package app.amorechat.android
+
+import android.app.Activity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+
+internal val LocalOperitConfig=compositionLocalOf<ThemeConfig?>{null}
+@Composable internal fun renderTheme():ThemeConfig = LocalOperitConfig.current ?: ThemeManager.config
+
+@Suppress("DEPRECATION")
+@Composable internal fun OperitSystemBars(config:ThemeConfig) {
+    val view=LocalView.current;val o=config.operit
+    val activity=view.context as? Activity ?: return
+    val foreground=MaterialTheme.colorScheme.onSurface
+    DisposableEffect(activity,o) {
+        if(!o.enabled)return@DisposableEffect onDispose { }
+        val window=activity.window;val old=window.statusBarColor
+        val controls=WindowCompat.getInsetsController(window,view)
+        val oldLight=controls.isAppearanceLightStatusBars
+        if(o.b("status_bar_hidden"))controls.hide(WindowInsetsCompat.Type.statusBars()) else controls.show(WindowInsetsCompat.Type.statusBars())
+        if(o.b("status_bar_transparent"))window.statusBarColor=android.graphics.Color.TRANSPARENT
+        else if(o.b("use_custom_status_bar_color"))o.i("custom_status_bar_color")?.let { window.statusBarColor=it }
+        controls.isAppearanceLightStatusBars=if(o.b("force_app_bar_content_color_enabled"))o.s("app_bar_content_color_mode")=="dark" else foreground.red<.5f
+        onDispose { window.statusBarColor=old;controls.isAppearanceLightStatusBars=oldLight;controls.show(WindowInsetsCompat.Type.statusBars()) }
+    }
+}
+@Composable internal fun OperitMessageIdentity(user:Boolean,state:AppState,config:ThemeConfig=renderTheme()) {
+    val o=config.operit;if(!o.enabled)return
+    val showAvatar=o.s("chat_style")=="bubble"&&o.b("bubble_show_avatar")
+    val showName=o.b(if(user)"show_user_name" else "show_role_name")
+    if(!showAvatar&&!showName)return
+    Row(Modifier.padding(bottom=5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+        if(showAvatar) {
+            val shape=if(o.s("avatar_shape")=="square")RoundedCornerShape(o.f("avatar_corner_radius").coerceIn(0f,16f).dp) else CircleShape
+            val uri=o.s(if(user)"custom_user_avatar_uri" else "custom_ai_avatar_uri")
+            Box(Modifier.size(30.dp).clip(shape).background(MaterialTheme.colorScheme.secondaryContainer),contentAlignment=Alignment.Center) {
+                if(uri.isNotBlank())ThemeImage(uri,Modifier.matchParentSize())
+                else if(user&&state.preferences.avatarPath.isNotBlank())LocalAvatar(state.preferences.avatarPath,30.dp)
+                else Text(if(user)"U" else "AI",style=MaterialTheme.typography.labelSmall)
+            }
+        }
+        if(showName)Text(if(user)state.account?.username ?: "用户" else ContextLibrary.decode(state.preferences.contextJson).selectedPersona?.name ?: "助手",style=MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable internal fun operitMessageFont(side:String):androidx.compose.ui.text.font.FontFamily? {
+    val context=androidx.compose.ui.platform.LocalContext.current
+    val values=renderTheme().operit
+    val face=remember(context,values,side) {
+        operitTypeface(context,values,side) ?: operitTypeface(context,values)
+    }
+    return face?.let { androidx.compose.ui.text.font.FontFamily(it) }
+}
+
+private val operitDurations=mutableStateMapOf<String,Long>()
+/** Measured generation time is session-local: imported records never get invented timings. */
+@Composable internal fun OperitObserveGeneration(state:AppState) {
+    val id=state.current?.messages?.lastOrNull()?.takeIf { it.role=="assistant" }?.id
+    LaunchedEffect(id,state.generating) {
+        if(id==null||!state.generating)return@LaunchedEffect
+        val start=android.os.SystemClock.elapsedRealtime()
+        try {
+            while(true) {
+                operitDurations[id]=android.os.SystemClock.elapsedRealtime()-start
+                kotlinx.coroutines.delay(250)
+            }
+        } finally {
+            operitDurations[id]=android.os.SystemClock.elapsedRealtime()-start
+            if(operitDurations.size>256)operitDurations.keys.firstOrNull()?.let { operitDurations.remove(it) }
+        }
+    }
+}
+internal fun operitEstimatedTokens(text:String):Int = kotlin.math.ceil(text.sumOf {
+    if(it.code in 0x2E80..0x9FFF)1.0 else .25
+}).toInt()
+@Composable internal fun OperitMessageMetadata(message:ChatMessage,state:AppState) {
+    val o=renderTheme().operit;if(!o.enabled)return
+    val parts=mutableListOf<String>()
+    if(o.b("show_message_token_stats"))parts.add("约 ${operitEstimatedTokens(message.content+message.reasoning)} token")
+    if(o.b("show_message_timestamp"))parts.add(remember(message.createdAt) {
+        java.text.SimpleDateFormat("MM-dd HH:mm",java.util.Locale.getDefault()).format(java.util.Date(message.createdAt))
+    })
+    if(o.b("show_status_tags"))parts.add(when(message.status) {
+        "done"->"已完成";"failed","error"->"失败";"interrupted"->"已停止";else->if(state.generating)"生成中" else message.status
+    })
+    if(message.role!="user") {
+        if(o.b("show_model_name"))parts.add("当前模型：${state.selectedModel?.name ?: "未选择"}")
+        if(o.b("show_model_provider"))parts.add("当前提供商："+(state.selectedModel?.let {
+            if(it.server)"AmoreChat" else runCatching { java.net.URI(it.baseUrl).host }.getOrNull().orEmpty()
+        } ?: "未选择"))
+        val millis=operitDurations[message.id]
+        if(o.b("show_message_timing_stats"))parts.add(millis?.let { "本次 %.1f 秒".format(it/1000.0) } ?: "耗时未记录")
+        if(o.b("show_message_token_speed"))parts.add(millis?.takeIf { it>0 }?.let {
+            "约 %.1f token/s".format(operitEstimatedTokens(message.content+message.reasoning)*1000.0/it)
+        } ?: "速度未记录")
+    }
+    if(parts.isNotEmpty())Text(parts.joinToString(" · "),style=MaterialTheme.typography.labelSmall,
+        color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=4.dp))
+}

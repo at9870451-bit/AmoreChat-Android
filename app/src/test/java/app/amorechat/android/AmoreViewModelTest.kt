@@ -51,8 +51,8 @@ class AmoreViewModelTest {
         override suspend fun stream(request:ChatRequest,credential:String,onEvent:suspend(ChatEvent)->Unit) {requests+=request;calls++;action(calls,onEvent)}
         override fun cancel(){cancelled=true}
     }
-    private fun vm(repo:Repo,secrets:Secrets=Secrets(),api:Api=Api(account),engine:Engine=Engine()):AmoreViewModel {
-        val vm=AmoreViewModel(Application(),repo,secrets,api,engine)
+    private fun vm(repo:Repo,secrets:Secrets=Secrets(),api:Api=Api(account),engine:Engine=Engine(),summaryEngine:Engine=Engine()):AmoreViewModel {
+        val vm=AmoreViewModel(Application(),repo,secrets,api,engine,summaryEngine)
         val store=ViewModelStore();store.put("synthetic",vm);stores+=store;return vm
     }
     @Test fun guestStartupAndDraftRestoreNeverInventAnswerOrRequireLogin()=runTest {
@@ -174,5 +174,48 @@ class AmoreViewModelTest {
         vm.switchReplyVersion(original.id, -1); vm.regenerate(original.id); advanceUntilIdle()
         assertEquals(before, vm.state.value.current!!.messages)
         assertEquals(3, engine.calls)
+    }
+
+    private fun summaryHistory()=(0 until 16).flatMap { i -> listOf(
+        ChatMessage(id="u$i",role="user",content="question $i "+"x".repeat(1000)),
+        ChatMessage(id="a$i",role="assistant",content="answer $i "+"x".repeat(1000))) }
+
+    @Test fun sameUserRetryAndContinueNeverStartAutomaticSummary()=runTest {
+        val rows=summaryHistory().mapIndexed { i,m -> if(i==31)m.copy(status="failed",content="partial") else m }
+        val repo=chatRepo(ChatSession(id="s",messages=rows))
+        val main=Engine();val summary=Engine();val vm=vm(repo,engine=main,summaryEngine=summary)
+        advanceUntilIdle()
+        vm.continueReply("a15");advanceUntilIdle()
+        vm.regenerate("a15");advanceUntilIdle()
+        assertEquals(2,main.calls);assertEquals(0,summary.calls)
+        vm.deleteFrom("a15");vm.generateForUser("u15");advanceUntilIdle()
+        assertEquals(3,main.calls);assertEquals(0,summary.calls)
+    }
+
+    @Test fun disablingCompressionSendsOriginalsEvenWithAValidCache()=runTest {
+        val rows=summaryHistory();val plan=ContextCompactor.plan(rows,null)!!
+        val cache=CompactionState("cached facts",plan.covered,plan.digest,plan.latestUser)
+        val repo=chatRepo(ChatSession(id="s",messages=rows,compaction=cache))
+        repo.value=repo.value.copy(preferences=repo.value.preferences.copy(summaryJson=
+            SummaryPreferences.save("",local,SummarySettings(enabled=false))))
+        val main=Engine();val summary=Engine();val vm=vm(repo,engine=main,summaryEngine=summary)
+        advanceUntilIdle();vm.updateDraft("new request");vm.send();advanceUntilIdle()
+        assertEquals(rows,main.requests.single().messages.dropLast(1))
+        assertEquals(0,summary.calls)
+        assertEquals(rows,vm.state.value.current!!.messages.take(rows.size))
+    }
+
+    @Test fun logoutOrAccountReplacementCancelsRunningSummary()=runTest {
+        val repo=chatRepo(ChatSession(id="s",messages=summaryHistory()))
+        val summary=Engine().apply { action={_,_ -> awaitCancellation()} }
+        val main=Engine();val vm=vm(repo,engine=main,summaryEngine=summary)
+        advanceUntilIdle();vm.compressNow();runCurrent()
+        assertEquals(1,summary.calls);assertTrue("s" in vm.state.value.summaryRunning)
+        vm.logout();runCurrent()
+        assertTrue(summary.cancelled);assertFalse(main.cancelled)
+        assertFalse("s" in vm.state.value.summaryRunning);assertNull(vm.state.value.current!!.compaction)
+        summary.cancelled=false;vm.compressNow();runCurrent()
+        vm.login("synthetic","valid-password");advanceUntilIdle()
+        assertTrue(summary.cancelled);assertNull(vm.state.value.current!!.compaction)
     }
 }

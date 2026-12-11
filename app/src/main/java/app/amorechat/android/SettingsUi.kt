@@ -22,7 +22,7 @@ import java.text.NumberFormat
 internal enum class SettingsPage(val title: String) {
     Home("设置"), Account("账号与 Token"), Data("数据管理"), Models("模型与服务商"),
     Theme("外观"), Font("字体大小"), Personalization("个性化"), Help("帮助与反馈"), Privacy("隐私与服务说明"),
-    Language("语言"), Voice("系统语音"), Background("后台刷新"), Update("检查更新"),
+    Language("语言"), Voice("系统语音"), Background("后台刷新"), Update("检查更新"), Summary("会话压缩"),
 }
 
 internal fun tokenText(value: Long): String = NumberFormat.getIntegerInstance().format(value)
@@ -56,6 +56,7 @@ fun SettingsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
             SettingsPage.Voice -> VoiceSettingsUi(vm, state)
             SettingsPage.Background -> BackgroundRefreshUi(vm, state)
             SettingsPage.Update -> UpdateUi()
+            SettingsPage.Summary -> OperitSummarySettingsUi(vm, state)
             SettingsPage.Models -> Unit
         }
     }
@@ -72,7 +73,9 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
         }
         IosSettingsGroup("AI 模型") {
             IosSettingsRow(Icons.Outlined.AddCircleOutline, "添加模型 / 服务商",
-                state.selectedModel?.name ?: "", last = true, onClick = { open(SettingsPage.Models) })
+                state.selectedModel?.name ?: "", onClick = { open(SettingsPage.Models) })
+            IosSettingsRow(Icons.Outlined.Summarize, "会话压缩", last = true,
+                onClick = { open(SettingsPage.Summary) })
         }
         IosSettingsGroup("应用") {
             IosSettingsRow(Icons.Outlined.Language, "语言", languageName(state.preferences.language), onClick = { open(SettingsPage.Language) })

@@ -76,6 +76,22 @@ class ArchiveCodecTest {
         root.getJSONArray("models").getJSONObject(0).remove("thinkingProtocol")
         assertEquals(old, ArchiveCodec.decode(root.toString().toByteArray()))
     }
+    @Test fun summaryProvenanceAndDoubleSettingsRoundTripWithoutChangingOriginals() {
+        val old=sample()
+        val cache=CompactionState("summary",listOf("m"),"digest","m",listOf("m"),"source-digest","stable-model",123L)
+        val model=old.models.single()
+        val settings=SummaryPreferences.save("",model,SummarySettings(contextKi=512,threshold=.8))
+        val archive=old.copy(sessions=old.sessions.map { it.copy(compaction=cache) },preferences=old.preferences.copy(summaryJson=settings))
+        val decoded=ArchiveCodec.decode(ArchiveCodec.encode(archive))
+        assertEquals(archive,decoded)
+        assertEquals(old.sessions.single().messages,decoded.sessions.single().messages)
+        assertEquals(.8,SummaryPreferences.settings(decoded.preferences.summaryJson,model).threshold,0.0)
+        val legacy=ArchiveCodec.compaction(cache)
+        listOf("sourceIds","sourceDigest","modelId","createdAt").forEach { legacy.remove(it) }
+        val recovered=ArchiveCodec.readCompaction(JSONObject().put("compaction",legacy))!!
+        assertTrue(recovered.sourceIds.isEmpty());assertEquals("",recovered.sourceDigest)
+        assertEquals("summary",recovered.summary)
+    }
     @Test fun portableMetadataStripsPathsAndCredentialsWithoutChangingLocalCopy() {
         val raw = """{"export_path":"chat_sessions/s_files/a.png","token":"SYNTHETIC_SECRET","unknown":{"localURL":"file:///private/x","risk":"keep"}}"""
         val a = Archive(listOf(ChatSession("s", messages = listOf(ChatMessage("m", "user", attachments = listOf(

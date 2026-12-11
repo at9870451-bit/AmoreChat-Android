@@ -118,7 +118,10 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     val costTarget = "${model?.id}:${state.account?.id}:${state.preferences.search}:${state.preferences.thinking}"
     var previewAttachment by remember { mutableStateOf<Attachment?>(null) }
     LaunchedEffect(state.currentSessionId, model?.id, state.account?.id) { searchConsent = false; error = "" }
-    val cfg = ThemeManager.config
+    val cfg = renderTheme()
+    val o=cfg.operit
+    val classic=o.enabled&&o.s("input_style")=="classic"
+    val agent=o.enabled&&!classic
     val style = cfg.input(*listOfNotNull(
         "recording".takeIf { recording && voiceMode }, "sending".takeIf { state.generating },
         "expanded".takeIf { attachments || lines > 1 }, "typing".takeIf { draft.isNotBlank() },
@@ -128,8 +131,10 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     val labels = style.child("labels")
     val padX = (style.number("paddingX", 0f..64f) ?: 16f).coerceAtMost(32f).dp
     val padY = style.number("paddingY", 0f..64f)?.coerceAtMost(24f)?.dp
-    ThemeSurface(style, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp,
-        bottom = (style.number("bottomInset", 0f..64f) ?: 12f).dp), composerBg, 28f, composerLine, 0.65f) {
+    val outer=if(o.enabled&&!o.b("chat_input_floating"))0.dp else 16.dp
+    ThemeSurface(style, Modifier.fillMaxWidth().padding(start = outer, end = outer,
+        bottom = (style.number("bottomInset", 0f..64f) ?: 12f).dp),
+        if(o.enabled)MaterialTheme.colorScheme.surface else composerBg,28f,composerLine,0.65f) {
       Column(Modifier.fillMaxWidth().heightIn(min = (style.number("height", 32f..220f) ?: 0f).dp)
           .padding(start = padX, end = padX, top = padY ?: 12.dp, bottom = padY ?: 8.dp)) {
         if (error.isNotBlank()) {
@@ -157,9 +162,40 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
         if (state.pendingAttachments.any { it.mime == ZipAttachmentText.MIME }) {
             MutedNote("将发送 ZIP 中文件名和 UTF-8 正文。可在首行写 @zip 1/4 只发送第 1 段。")
         }
-        if (voiceMode) HoldToTalkInput(vm, state) { recording = it }
-        else ThemeInputField(draft, vm::updateDraft, style, Modifier.semantics { contentDescription = tr("消息草稿") },
-            focusChanged = { focused = it }, linesChanged = { lines = it }, drawInnerBackground = false)
+        @Composable fun AttachButton() {
+            ThemeControlButton(controls.child("attach"),if(attachments)Icons.Outlined.Close else Icons.Outlined.Add,
+                tr(if(attachments)"收起附件选项" else "添加附件"),ready,paint=Color.Transparent,
+                tint=MaterialTheme.colorScheme.onSurface,glyphSize=26f,onClick={
+                    focus.clearFocus();keyboard?.hide();attachments=!attachments
+                })
+        }
+        @Composable fun VoiceButton() {
+            ThemeControlButton(controls.child("voice"),if(voiceMode)Icons.Outlined.Keyboard else Icons.Outlined.Mic,
+                tr(if(voiceMode)"键盘输入" else "按住说话"),!state.loading&&!state.generating,
+                onClick={voiceMode=!voiceMode},paint=Color.Transparent,tint=MaterialTheme.colorScheme.onSurface,glyphSize=25f)
+        }
+        @Composable fun SendButton() {
+            if(state.generating||canSend)ThemeControlButton(controls.child("send"),
+                if(state.generating)Icons.Filled.Stop else Icons.Outlined.ArrowUpward,
+                tr(if(state.generating)"停止生成" else "发送消息"),true,onClick={
+                    if(state.generating)vm.stop() else {focus.clearFocus();keyboard?.hide();vm.send()}
+                },paint=style.color("sendBg",Color(0xFF3B63D6)),tint=style.color("sendFg",Color.White),stroke=0f,glyphSize=if(state.generating)14f else 17f)
+        }
+        @Composable fun DraftField(modifier:Modifier=Modifier) {
+            if(voiceMode)HoldToTalkInput(vm,state){recording=it}
+            else ThemeInputField(draft,vm::updateDraft,style,modifier.semantics { contentDescription=tr("消息草稿") },
+                focusChanged={focused=it},linesChanged={lines=it},drawInnerBackground=false)
+        }
+        if(agent)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            TextButton(onClick=onModels,modifier=Modifier.weight(1f)) {
+                Text(model?.name?:"选择模型",maxLines=1)
+                Icon(Icons.Outlined.ExpandMore,null,Modifier.size(18.dp))
+            }
+            IconButton(onClick=onModels) { Icon(Icons.Outlined.Tune,"模型设置") }
+        }
+        if(classic)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            AttachButton();Box(Modifier.weight(1f)){DraftField()};VoiceButton();SendButton()
+        } else DraftField()
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).heightIn(min = 44.dp).horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -170,21 +206,8 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
                         if (state.preferences.search) vm.preferences { it.copy(search = false) } else searchConsent = true
                     }
             }
-            ThemeControlButton(controls.child("attach"), if (attachments) Icons.Outlined.Close else Icons.Outlined.Add,
-                tr(if (attachments) "收起附件选项" else "添加附件"), ready, paint = Color.Transparent,
-                tint = MaterialTheme.colorScheme.onSurface, glyphSize = 26f, onClick = {
-                    focus.clearFocus(); keyboard?.hide(); attachments = !attachments
-                })
-            ThemeControlButton(controls.child("voice"), if (voiceMode) Icons.Outlined.Keyboard else Icons.Outlined.Mic,
-                tr(if (voiceMode) "键盘输入" else "按住说话"), !state.loading && !state.generating,
-                onClick = { voiceMode = !voiceMode }, paint = Color.Transparent,
-                tint = MaterialTheme.colorScheme.onSurface, glyphSize = 25f)
-            if (state.generating || canSend) ThemeControlButton(controls.child("send"),
-                if (state.generating) Icons.Filled.Stop else Icons.Outlined.ArrowUpward,
-                tr(if (state.generating) "停止生成" else "发送消息"), true, onClick = {
-                    if (state.generating) vm.stop() else { focus.clearFocus(); keyboard?.hide(); vm.send() }
-                }, paint = style.color("sendBg", Color(0xFF3B63D6)), tint = style.color("sendFg", Color.White),
-                stroke = 0f, glyphSize = if (state.generating) 14f else 17f)
+            if(!classic) { AttachButton();VoiceButton();SendButton() }
+            else IconButton(onClick=onModels) { Icon(Icons.Outlined.Tune,"模型设置") }
         }
         if (attachments) {
             Spacer(Modifier.height(15.dp))

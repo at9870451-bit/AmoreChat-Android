@@ -219,15 +219,36 @@ object ThemeManager {
         true
     }
 
+    private var activeTarget = ""
+    private fun targetKey(id: String) = if(id.isBlank())SELECTION else "operit.persona." + java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).joinToString("") { "%02x".format(it) }
+    internal fun targetConfig(id: String): ThemeConfig {
+        load(targetKey(id))?.let { return it }
+        val global=load(SELECTION) ?: return ThemeConfig()
+        if(id.isBlank())return global
+        // Existing legacy theme is the adapter base; persona Operit values do not cascade.
+        return ThemeCodec.parseObject(global.toJson().also { it.remove("operit") })
+    }
+    internal fun savedThemeDocuments():List<ThemeConfig> = prefs?.all.orEmpty().mapNotNull { (key,value) ->
+        if(value !is String || (key!=SELECTION && key!=DRAFT && !key.startsWith("operit.persona.")))null
+        else runCatching { ThemeCodec.parseObject(boundedObject(value)) }.getOrNull()
+    }
+    internal fun selectTarget(id: String) { if(id!=activeTarget) { activeTarget=id;config=targetConfig(id) } }
+    internal fun applyTarget(id: String, value: ThemeConfig): Boolean = try {
+        val checked=ThemeCodec.parseObject(boundedObject(value.toJson().toString()))
+        check(requireNotNull(prefs).edit().putString(targetKey(id),checked.toJson().toString()).commit())
+        if(id==activeTarget)config=checked
+        lastError=null;true
+    } catch(_:Exception) { lastError="本机目标主题保存失败，草稿已保留。";false }
+
     internal fun applyLocal(value: ThemeConfig): Boolean = try {
         val checked = ThemeCodec.parseObject(boundedObject(value.toJson().toString()))
-        check(requireNotNull(prefs).edit().putString(SELECTION, checked.toJson().toString())
+        check(requireNotNull(prefs).edit().putString(targetKey(activeTarget), checked.toJson().toString())
             .putBoolean("explicit", true).commit())
         config = checked; true
     } catch (_: Exception) { lastError = "本机主题保存失败；原来主题保持不变。"; false }
 
     internal fun resetLocal(): Boolean = try {
-        check(requireNotNull(prefs).edit().putString(SELECTION, "{}").putBoolean("explicit", true).commit())
+        check(requireNotNull(prefs).edit().putString(targetKey(activeTarget), "{}").putBoolean("explicit", true).commit())
         config = ThemeConfig(); true
     } catch (_: Exception) { lastError = "本机主题重置失败；原来主题保持不变。"; false }
 
@@ -263,7 +284,7 @@ object ThemeManager {
         if (!themeLocalImageReference(reference)) return null
         val app = context ?: return null
         val dir = File(app.filesDir, "theme-assets").canonicalFile
-        val file = File(dir, reference.substringAfterLast('/')).canonicalFile
+        val file = File(dir, reference.removePrefix("local-theme://").substringAfterLast('/')).canonicalFile
         return file.takeIf { it.parentFile == dir && it.isFile && it.length() in 1..16_777_216L }
     }
 

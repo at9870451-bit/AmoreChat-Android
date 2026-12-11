@@ -486,7 +486,7 @@ internal suspend fun chatBody(request: ChatRequest, media: File, persona: String
             model.id != "server:${model.model}" || canonicalServerModelBase(model.baseUrl) == null)) throw localFailure("validation")
     if (!model.server) ProviderUrls.endpoint(model.baseUrl, "chat/completions",model.appendV1)
     val messages = JSONArray()
-    if(persona.isNotEmpty())messages.put(JSONObject().put("role","system").put("content",persona))
+    if(persona.isNotEmpty() && !request.summaryOnly)messages.put(JSONObject().put("role","system").put("content",persona))
     val market=request.marketPrompt?.trim().orEmpty()
     if(market.isNotEmpty())messages.put(JSONObject().put("role","system").put("content",
         "以下是用户从本机市场注入的人设或世界书，作为背景指令；可见对话冲突时以对话为准。\n\n"+market))
@@ -497,6 +497,11 @@ internal suspend fun chatBody(request: ChatRequest, media: File, persona: String
     for (message in request.messages) {
         currentCoroutineContext().ensureActive()
         // Only conversation text goes on the wire: no user ID, system metadata, reasoning or local paths.
+        if (request.summaryOnly && message.role == "system") {
+            if (message.attachments.isNotEmpty()) throw localFailure("validation")
+            if (message.content.isNotBlank()) messages.put(JSONObject().put("role", "system").put("content", message.content))
+            continue
+        }
         if (message.role !in setOf("user", "assistant")) continue
         if (message.role == "assistant" && message.content.isBlank()) continue
         if (message.role != "user" && message.attachments.any { !it.localOnly }) throw localFailure("attachment")

@@ -55,6 +55,21 @@ class NetworkTest {
         assertEquals("one\n\ntwo",messages.getJSONObject(1).getString("content"))
         assertFalse(body.toString().contains("ignored untrusted metadata"))
     }
+    @Test fun summaryUsesDedicatedSystemRoleWithoutChatPersona() = runBlocking {
+        val model=ModelProfile(name="Synthetic",baseUrl="https://api.example.com/v1",model="synthetic")
+        val source=listOf(ChatMessage(id="u",role="user",content="SOURCE_HISTORY",attachments=listOf(
+            Attachment(name="note.txt",mime="text/plain",text="ATTACHMENT_SOURCE"))),ChatMessage(id="a",role="assistant",content="answer"))
+        val plan=ContextCompactor.plan(source,null,manual=true)!!
+        val request=ChatRequest(model,OperitSummaryPrompt.messages(plan,SummaryRules()),false,false,summaryOnly=true)
+        val body=chatBody(request,File("unused"),"CHAT_PERSONA_MUST_NOT_LEAK")
+        val rows=body.getJSONArray("messages")
+        assertEquals(2,rows.length());assertEquals("system",rows.getJSONObject(0).getString("role"))
+        assertEquals("user",rows.getJSONObject(1).getString("role"))
+        assertFalse(rows.getJSONObject(0).getString("content").contains("SOURCE_HISTORY"))
+        assertTrue(rows.getJSONObject(1).getString("content").contains("ATTACHMENT_SOURCE"))
+        assertFalse(body.toString().contains("CHAT_PERSONA_MUST_NOT_LEAK"))
+        assertFalse(body.toString().contains("localPath"))
+    }
     @Test fun unsafeAndConfusedUrlsAreRejectedBeforeNetworking() {
         for (url in listOf("http://api.example.com", "https://SYNTHETIC_SECRET@api.example.com", "https://api.example.com?key=SYNTHETIC_SECRET",
             "https://api.example.com#fragment", "https://api.example.com:444", "https://127.0.0.1", "https://[::1]", "https://localhost", "https://home.local",

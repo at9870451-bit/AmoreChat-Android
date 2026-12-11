@@ -71,6 +71,8 @@ import java.util.Locale
 fun AmoreApp(vm: AmoreViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val themeTarget=ContextLibrary.decode(state.preferences.contextJson).selectedPersonaId
+    LaunchedEffect(themeTarget,state.loading) { if(!state.loading)ThemeManager.selectTarget(themeTarget) }
     LaunchedEffect(state.account?.id, state.loading, lifecycle) {
         if (!state.loading) ThemeManager.selectAccount(state.account?.id)
         if (!state.loading && lifecycle.isAtLeast(Lifecycle.State.RESUMED)) {
@@ -95,11 +97,16 @@ fun AmoreApp(vm: AmoreViewModel) {
     }
     LaunchedEffect(drawerOpen,settings,models,market,contextPage) { if(drawerOpen||settings||models||market||contextPage.isNotBlank()) { keyboard?.hide();focus.clearFocus() } }
     AmoreTheme(state.preferences) {
+      OperitSystemBars(ThemeManager.config)
       AppLanguage(state.preferences.language) {
        val speech=rememberSpeechController(state.preferences,state.currentSessionId)
        LaunchedEffect(drawerOpen,settings,models,market,contextPage) { if(drawerOpen||settings||models||market||contextPage.isNotBlank())speech.stop() }
        CompositionLocalProvider(LocalSpeechController provides speech) {
+        val backdrop=rememberOperitBackdrop()
+        CompositionLocalProvider(LocalOperitBackdrop provides backdrop) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Box(Modifier.fillMaxSize()) {
+            OperitStatusBarPaint(ThemeManager.config)
             Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 when {
                     contextPage == "persona" -> PersonaScreen(vm) { contextPage = "" }
@@ -119,6 +126,8 @@ fun AmoreApp(vm: AmoreViewModel) {
                             ThemeBackground(ThemeManager.config.page("sidebar"), Modifier.matchParentSize(),
                                 drawer.color("bg", MaterialTheme.colorScheme.background))
                             CompositionLocalProvider(LocalContentColor provides drawer.color("fg", MaterialTheme.colorScheme.onBackground)) {
+                                if(ThemeManager.config.operit.b("navigation_drawer_water_glass")&&android.os.Build.VERSION.SDK_INT>=33)
+                                    OperitGlassLayer("water",Modifier.matchParentSize(),0f)
                                 HistoryDrawer(vm,state,onSelect={drawerOpen=false},onSettings={settings=true;drawerOpen=false})
                             }
                         }

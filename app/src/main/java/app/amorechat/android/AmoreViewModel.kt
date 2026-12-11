@@ -17,11 +17,13 @@ class AmoreViewModel private constructor(application: Application,
     private val api:AmoreApi,private val engine:ChatEngine,
     private val leaseBegin:((()->Unit)->Unit),private val leaseEnd:()->Unit,
     private val io:kotlin.coroutines.CoroutineContext, private val compute:kotlin.coroutines.CoroutineContext,
+    private val summaryEngine: ChatEngine,
 ) : AndroidViewModel(application) {
     constructor(application:Application):this(application,LocalArchiveRepository(application),AndroidSecretStore(application),HttpAmoreApi(application),HttpChatEngine(application),
-        { stop->ChatLeaseService.begin(application,stop) },{ ChatLeaseService.end(application) },Dispatchers.IO,Dispatchers.Default)
-    internal constructor(application:Application,repository:ArchiveRepository,secrets:SecretStore,api:AmoreApi,engine:ChatEngine):
-        this(application,repository,secrets,api,engine,{ _-> },{},kotlin.coroutines.EmptyCoroutineContext,kotlin.coroutines.EmptyCoroutineContext)
+        { stop->ChatLeaseService.begin(application,stop) },{ ChatLeaseService.end(application) },Dispatchers.IO,Dispatchers.Default,HttpChatEngine(application))
+    internal constructor(application:Application,repository:ArchiveRepository,secrets:SecretStore,api:AmoreApi,engine:ChatEngine,
+        summaryEngine:ChatEngine=HttpChatEngine(application)):
+        this(application,repository,secrets,api,engine,{ _-> },{},kotlin.coroutines.EmptyCoroutineContext,kotlin.coroutines.EmptyCoroutineContext,summaryEngine)
     private val mutable = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = mutable.asStateFlow()
     private val saves = Channel<Archive>(Channel.CONFLATED)
@@ -33,6 +35,33 @@ class AmoreViewModel private constructor(application: Application,
     private var accountJob: Job? = null
     private var archiveReady = false
     private var lastForeground = 0L
+    private val summaries by lazy { OperitSummaryCoordinator(viewModelScope,summaryEngine,
+        { id -> mutable.value.sessions.firstOrNull { it.id==id } }, { mutable.value.currentSessionId },
+        { model -> if(model.server) token() else withContext(io) { secrets.modelKey(model.id) }.orEmpty() },
+        { id, value -> updateSession(id) { it.copy(compaction=value) } },
+        { id, text, running -> mutable.update { it.copy(summaryStatus=it.summaryStatus+(id to text),
+            summaryRunning=if(running)it.summaryRunning+id else it.summaryRunning-id) } }, { accountGeneration }) }
+    fun cancelSummary() = summaries.cancel()
+    fun clearSummary() { mutable.value.current?.let { s -> summaries.clear(s.id); updateSession(s.id) { it.copy(compaction=null) } } }
+    fun compressNow() {
+        val s=mutable.value
+        if(s.accountBusy) { notice("账号资料正在更新，请稍后手动压缩。");return }
+        val model=s.selectedModel ?: run { notice("请先选择模型。");return }
+        val chat=s.current ?: return
+        summaries.start(chat.id,chat.messages,model,s.allModels,s.preferences,manual=true)
+    }
+    fun saveSummarySettings(model:ModelProfile, value:SummarySettings) {
+        summaries.cancel()
+        preferences { it.copy(summaryJson=SummaryPreferences.save(it.summaryJson,model,value)) }
+    }
+    fun saveSummaryRules(value:SummaryRules) {
+        summaries.cancel()
+        preferences { it.copy(summaryJson=SummaryPreferences.saveRules(it.summaryJson,value)) }
+    }
+    fun selectSummaryModel(id:String) {
+        summaries.cancel()
+        preferences { it.copy(summaryJson=SummaryPreferences.setSummaryModel(it.summaryJson,id)) }
+    }
 
     init {
         viewModelScope.launch(io) {
@@ -284,6 +313,8 @@ class AmoreViewModel private constructor(application: Application,
         if(username.trim().length !in 3..64 || password.toByteArray().size !in 8..72 || (register&&!username.matches(Regex("[A-Za-z0-9_]{3,32}")))) { notice("用户名须为 3–32 位字母数字下划线（登录可使用既有用户名），密码须为 8–72 UTF-8 字节。");return }
         if(register&&inviteCode.trim().length<6) { notice("请填写有效邀请码。");return }
         val epoch=++accountGeneration
+        summaries.identityChanged()
+        accountJob?.cancel()
         mutable.update { it.copy(accountBusy=true) }
         viewModelScope.launch {
             try {
@@ -333,6 +364,7 @@ class AmoreViewModel private constructor(application: Application,
     fun logout() {
         if(mutable.value.generating) { notice("请先停止正在生成的回复再退出。");return }
         val old=auth;val epoch=++accountGeneration;accountJob?.cancel();auth=null
+        summaries.identityChanged()
         mutable.update { it.copy(account=null,serverModels=emptyList(),ledger=emptyList(),accountBusy=false,accountStatus="访客 · 聊天只保存在本机") }
         if(mutable.value.preferences.selectedModelId.startsWith("server:"))preferences { it.copy(selectedModelId="") }
         viewModelScope.launch {
@@ -358,6 +390,8 @@ class AmoreViewModel private constructor(application: Application,
         val history=s.messages+user
         updateSession(s.id) { it.copy(messages=history,draft="",draftAttachments=emptyList(),title=if(it.messages.isEmpty())draft.ifBlank { files.firstOrNull()?.name ?: "新对话" }.take(36) else it.title) }
         mutable.update { it.copy(pendingAttachments=emptyList()) }
+        if(!mutable.value.accountBusy) summaries.start(s.id,history,model,mutable.value.allModels,mutable.value.preferences,
+            extraTokens=ContextCompactor.tokens(s.marketPrompt.orEmpty())+ContextCompactor.tokens(mutable.value.preferences.contextJson))
         generate(s.id,history)
     }
     private fun generate(sessionId: String, history: List<ChatMessage>, resume: ChatMessage? = null, replacement: ChatMessage? = null) {
@@ -368,7 +402,9 @@ class AmoreViewModel private constructor(application: Application,
         val library = ContextLibrary.decode(stateNow.preferences.contextJson)
         val lastUser = history.lastOrNull { it.role == "user" }?.content.orEmpty()
         val libraryPrompt = library.injectionText(lastUser, stateNow.sessions, sessionId, System.currentTimeMillis())
-        val outgoing=ChatPolicy.outgoing(history)
+        val summarySettings=SummaryPreferences.settings(stateNow.preferences.summaryJson,model)
+        val outgoing=ChatPolicy.outgoing(ContextCompactor.runtime(history,
+            stateNow.sessions.firstOrNull { it.id==sessionId }?.compaction,summarySettings))
         val answer = replacement ?: resume?.copy(status = "streaming", failure = "")
             ?: ChatMessage(role = "assistant", status = "streaming")
         if (resume == null) updateSession(sessionId) { it.copy(messages = history + answer, updatedAt = System.currentTimeMillis()) }
@@ -391,8 +427,7 @@ class AmoreViewModel private constructor(application: Application,
             try {
                 val credential=if(model.server)token() else withContext(io) { secrets.modelKey(model.id) }.orEmpty()
                 if(credential.isBlank())throw AppFailure("config","此模型没有已保存的 API Key，请在设置中填写。")
-                val compacted=compactHistory(sessionId,outgoing,model,credential,ticket)
-                val requestHistory = if (resume == null) compacted else compacted + ChatMessage(role="user", content="请从上一条未完成回复的末尾继续，不要重复已有内容。")
+                val requestHistory = if (resume == null) outgoing else outgoing + ChatMessage(role="user", content="请从上一条未完成回复的末尾继续，不要重复已有内容。")
                 val request=ChatRequest(model,requestHistory,opts.thinking&&model.thinking,opts.search&&model.search,marketPrompt,libraryPrompt)
                 engine.stream(request,credential) { event ->
                     currentCoroutineContext().ensureActive()
@@ -431,31 +466,6 @@ class AmoreViewModel private constructor(application: Application,
                 }
             }
         }
-    }
-    private suspend fun compactHistory(sessionId:String,history:List<ChatMessage>,model:ModelProfile,credential:String,ticket:Long):List<ChatMessage> {
-        val existing=mutable.value.sessions.firstOrNull { it.id==sessionId }?.compaction
-        val plan=withContext(compute) { ContextCompactor.plan(history,existing) } ?: return history
-        plan.cached?.let { return plan.request(it) }
-        var summary="";var stopped=false
-        val prompt=withContext(compute) { ContextCompactor.prompt(plan) }
-        // Exactly one summary request. No protocol/paid retries, no search/thinking, no originals changed.
-        try {
-            engine.stream(ChatRequest(model.copy(maxOutput=minOf(model.maxOutput,2048)),listOf(ChatMessage(role="user",content=prompt)),false,false),credential) { event ->
-                currentCoroutineContext().ensureActive()
-                if(ticket!=liveGeneration)throw CancellationException()
-                when(event) {
-                    is ChatEvent.Text -> { summary+=event.value;if(summary.length>ContextCompactor.MAX_SUMMARY)throw AppFailure("summary","摘要过长，已停止；原文未改变。") }
-                    is ChatEvent.Completed -> stopped=event.finish=="stop"
-                    else -> Unit
-                }
-            }
-        }catch(e:CancellationException){throw e}
-        catch(e:Exception){throw AppFailure("summary","自动摘要未完成，原文已保留；未自动重试付费请求。")}
-        if(!stopped||summary.isBlank()||ticket!=liveGeneration)throw AppFailure("summary","摘要无效，原文已保留。")
-        val state=CompactionState(summary.trim(),plan.covered,plan.digest,plan.latestUser)
-        if(!ContextCompactor.valid(state,history)||ContextCompactor.tokens(summary)>=plan.source.sumOf { ContextCompactor.tokens(it.content) })throw AppFailure("summary","摘要无法安全替换历史，原文未改变。")
-        updateSession(sessionId) { it.copy(compaction=state) }
-        return plan.request(state)
     }
     fun stop() { engine.cancel();chatJob?.cancel() }
     fun regenerate(messageId: String) {
@@ -677,5 +687,5 @@ class AmoreViewModel private constructor(application: Application,
             notice("已导出本机聊天文字。不会导出登录凭据或 API Key；附件原文件不包含在导出中。")
         }catch(e:Exception){notice(safe(e,"导出失败，请检查文件位置。"))} }
     }
-    override fun onCleared() { engine.cancel();saves.close();super.onCleared() }
+    override fun onCleared() { engine.cancel();summaryEngine.cancel();saves.close();super.onCleared() }
 }

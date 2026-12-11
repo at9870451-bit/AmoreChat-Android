@@ -23,7 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-fun ThemeStudioSheet(vm: AmoreViewModel, onClose: () -> Unit) {
+internal fun LegacyThemeGallery(vm: AmoreViewModel, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val account = vm.state.collectAsState().value.account?.id
     var draft by remember(account) { mutableStateOf<ThemeConfig?>(null) }

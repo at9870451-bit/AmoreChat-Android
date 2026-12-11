@@ -21,8 +21,9 @@ import androidx.compose.ui.window.DialogProperties
 @Composable
 internal fun IosSettingsSheet(title: String = "设置", onClose: () -> Unit, onBack: (() -> Unit)? = null,
                               content: @Composable ColumnScope.() -> Unit) {
-    BackHandler(onBack = onBack ?: onClose)
-    Dialog(onDismissRequest = onClose,
+    val guardedBack = { if(ThemeExitBridge.handler?.invoke()!=true)(onBack ?: onClose)() }
+    BackHandler(onBack = guardedBack)
+    Dialog(onDismissRequest = guardedBack,
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false,
             dismissOnClickOutside = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -31,7 +32,7 @@ internal fun IosSettingsSheet(title: String = "设置", onClose: () -> Unit, onB
                     .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Surface(shape = androidx.compose.foundation.shape.CircleShape,
                         color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(36.dp)) {
-                        Box(Modifier.clickable(onClick = onBack ?: onClose), contentAlignment = Alignment.Center) {
+                        Box(Modifier.clickable(onClick = guardedBack), contentAlignment = Alignment.Center) {
                             Icon(Icons.Outlined.ArrowBack, tr("返回"), Modifier.size(20.dp),
                                 tint = MaterialTheme.colorScheme.onSurface)
                         }

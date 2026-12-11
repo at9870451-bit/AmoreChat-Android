@@ -37,14 +37,16 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private const val TRANSCRIPT_WINDOW_ROWS = 40
-private enum class RowKind { Heading, Reasoning, Content, Actions }
+private enum class RowKind { Identity, Heading, Reasoning, Content, Actions }
 private data class TranscriptRow(val message: ChatMessage, val kind: RowKind, val start: Int = 0, val end: Int = 0) {
     val key get() = "${message.id}:$kind:$start"
 }
 
-private fun transcriptRows(messages: List<ChatMessage>, expanded: Map<String, Boolean>, fold: Boolean, generating: Boolean): List<TranscriptRow> = buildList {
+private fun transcriptRows(messages: List<ChatMessage>, expanded: Map<String, Boolean>, fold: Boolean, generating: Boolean, o:OperitValues): List<TranscriptRow> = buildList {
     messages.forEachIndexed { index, message ->
-        if (message.role != "user" && (message.reasoning.isNotEmpty() || message.reasoningMillis > 0)) {
+        if(o.enabled&&(o.b(if(message.role=="user")"show_user_name" else "show_role_name")||
+            (o.s("chat_style")=="bubble"&&o.b("bubble_show_avatar"))))add(TranscriptRow(message,RowKind.Identity))
+        if ((!o.enabled||o.b("show_thinking_process"))&&message.role != "user" && (message.reasoning.isNotEmpty() || message.reasoningMillis > 0)) {
             add(TranscriptRow(message, RowKind.Heading))
             if (expanded[message.id] ?: (!fold || (generating && index == messages.lastIndex))) {
                 textSlices(message.reasoning).forEach { add(TranscriptRow(message, RowKind.Reasoning, it.first, it.last + 1)) }
@@ -61,8 +63,10 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
     val session = state.currentSessionId
     val expanded = remember(session) { mutableStateMapOf<String, Boolean>() }
     val expansion = expanded.toMap()
-    val rows by produceState<List<TranscriptRow>>(emptyList(), messages, expansion, state.preferences.foldReasoning, state.generating) {
-        value = withContext(Dispatchers.Default) { transcriptRows(messages, expansion, state.preferences.foldReasoning, state.generating) }
+    val o=renderTheme().operit
+    OperitObserveGeneration(state)
+    val rows by produceState<List<TranscriptRow>>(emptyList(), messages, expansion, state.preferences.foldReasoning, state.generating,o) {
+        value = withContext(Dispatchers.Default) { transcriptRows(messages, expansion, state.preferences.foldReasoning, state.generating,o) }
     }
     val list = rememberLazyListState()
     var start by remember(session) { mutableIntStateOf(0) }
@@ -168,6 +172,7 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
         MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)) else Modifier),
         contentAlignment = if (user) Alignment.CenterEnd else Alignment.CenterStart) {
         when (row.kind) {
+            RowKind.Identity -> OperitMessageIdentity(user,state)
             RowKind.Heading -> {
                 val muted = MaterialTheme.colorScheme.onSurfaceVariant
                 val thinking = active && message.content.isEmpty()
@@ -175,7 +180,7 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!thinking) Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(17.dp),
                         tint = MaterialTheme.colorScheme.primary)
-                    if (thinking) ThinkingDots(muted) else {
+                    if (thinking&&(!renderTheme().operit.enabled||renderTheme().operit.b("show_chat_floating_dots_animation"))) ThinkingDots(muted) else {
                         val seconds = ((message.reasoningMillis + 500) / 1000).coerceIn(1, 86_400)
                         Text(if (message.status == "failed" && message.content.isEmpty()) "思考已中断"
                              else if (message.reasoningMillis > 0) "已思考（用时 $seconds 秒）" else "已思考",
@@ -199,23 +204,31 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
             RowKind.Content -> {
                 val content = message.content.substring(row.start, row.end)
                 if (user) UserMessageMenu(vm, state, message) { open ->
-                    val style = ThemeManager.config.userBubble
+                    val style = renderTheme().userBubble
                     val limit = style.number("maxWidthRatio", 0.35f..1f) ?: 0.78f
-                    val click = Modifier.wrapContentWidth().widthIn(max = (590f * limit).dp)
-                        .combinedClickable(onClick = {}, onLongClick = open)
+                    val click = Modifier.layout { measurable,constraints ->
+                        val max=if(constraints.hasBoundedWidth)(constraints.maxWidth*limit).roundToInt() else constraints.maxWidth
+                        val child=measurable.measure(constraints.copy(minWidth=0,maxWidth=max))
+                        layout(child.width,child.height) { child.placeRelative(0,0) }
+                    }.combinedClickable(onClick = {}, onLongClick = open)
                     val body: @Composable () -> Unit = {
                         Text(content, style = MaterialTheme.typography.bodyLarge,
                             fontSize = style.number("fontSize", 10f..36f)?.sp ?: MaterialTheme.typography.bodyLarge.fontSize,
-                            fontWeight = style.weight(), color = style.color("fg", MaterialTheme.colorScheme.onSurface),
-                            modifier = Modifier.padding(horizontal = (style.number("paddingX", 0f..64f) ?: 15f).dp,
-                                vertical = (style.number("paddingY", 0f..64f) ?: 11f).dp))
+                            fontWeight = style.weight(),fontFamily=operitMessageFont("user") ?: MaterialTheme.typography.bodyLarge.fontFamily,
+                            color = style.color("fg", MaterialTheme.colorScheme.onSurface),
+                            modifier = Modifier.padding(start=(style.number("paddingX",0f..64f)?:15f).dp,
+                                end=(style.number("paddingRight",0f..64f)?:style.number("paddingX",0f..64f)?:15f).dp,
+                                top=(style.number("paddingY",0f..64f)?:11f).dp,bottom=(style.number("paddingY",0f..64f)?:11f).dp))
                     }
                     if (!style.present) Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = click) { body() }
                     else ThemeSurface(style, click, MaterialTheme.colorScheme.surfaceContainerHigh, 23f) { body() }
-                } else AssistantMessageBubble(content, ThemeManager.config.assistantBubble)
+                } else AssistantMessageBubble(content, renderTheme().assistantBubble)
             }
-            RowKind.Actions -> if (user) UserMessageActions(vm, state, message) else MessageActions(vm, state, message, active)
+            RowKind.Actions -> Column(horizontalAlignment=if(user)Alignment.End else Alignment.Start) {
+                OperitMessageMetadata(message,state)
+                if (user) UserMessageActions(vm, state, message) else MessageActions(vm, state, message, active)
+            }
         }
     }
 }
@@ -231,9 +244,11 @@ internal fun AssistantMessageBubble(content: String, style: ThemeStyle, modifier
         layout(child.width.coerceAtLeast(column.minWidth), child.height) { child.placeRelative(0, 0) }
     }
     Column {
-        if (style.present) ThemeSurface(style, capped, Color.Transparent, 20f) {
-            MarkdownBody(content, Modifier.padding(horizontal = (style.number("paddingX", 0f..64f) ?: 12f).dp,
-                vertical = (style.number("paddingY", 0f..64f) ?: 8f).dp), style)
+        val fallback=if(renderTheme().operit.enabled&&renderTheme().operit.s("chat_style")=="bubble")MaterialTheme.colorScheme.surfaceContainer else Color.Transparent
+        if (style.present) ThemeSurface(style, capped, fallback, 20f) {
+            MarkdownBody(content, Modifier.padding(start=(style.number("paddingX",0f..64f)?:12f).dp,
+                end=(style.number("paddingRight",0f..64f)?:style.number("paddingX",0f..64f)?:12f).dp,
+                top=(style.number("paddingY",0f..64f)?:8f).dp,bottom=(style.number("paddingY",0f..64f)?:8f).dp), style)
         } else Box(capped) { MarkdownBody(content, theme = style) }
         MarkdownCodeActions(content)
     }
@@ -305,7 +320,7 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
     fun regenerate() { speech?.stop(); vm.regenerate(message.id) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         message.attachments.forEach { AttachmentUi(it, Modifier.widthIn(max = 780.dp)) }
-        if (active && message.content.isBlank()) Row(verticalAlignment = Alignment.CenterVertically,
+        if (active && message.content.isBlank()&&(!renderTheme().operit.enabled||renderTheme().operit.b("show_input_processing_status"))) Row(verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); MutedNote(tr("正在回复…"))
         }

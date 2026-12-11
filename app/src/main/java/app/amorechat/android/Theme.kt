@@ -35,12 +35,22 @@ private val DarkPalette = darkColorScheme(
 @Composable
 private fun basePalette(dark: Boolean): androidx.compose.material3.ColorScheme {
     val base = if (dark) DarkPalette else LightPalette
-    val t = ThemeManager.config
+    val t = renderTheme()
     if (t.isDefault) return base
     fun c(hex: String?, fallback: Color) = parseThemeColor(hex) ?: fallback
+    val o=t.operit
+    val primary=c(t.accent,base.primary)
+    val secondary=if(o.enabled&&o.b("use_custom_colors"))c(o.color("custom_secondary_color"),base.secondary) else base.secondary
+    fun foreground(color:Color):Color = when(o.s("on_color_mode")) {
+        "light" -> Color.White;"dark" -> Color.Black
+        else -> if(.299f*color.red+.587f*color.green+.114f*color.blue>.5f)Color.Black else Color.White
+    }
     return base.copy(
-        primary = c(t.accent, base.primary),
-        onPrimary = t.buttons.color("primaryFg", base.onPrimary),
+        secondary=secondary,onSecondary=if(o.enabled&&o.b("use_custom_colors"))foreground(secondary) else base.onSecondary,
+        primary = primary,
+        primaryContainer=if(o.enabled&&o.b("use_custom_colors"))androidx.compose.ui.graphics.lerp(primary,if(dark)Color.Black else Color.White,if(dark).3f else .7f) else base.primaryContainer,
+        secondaryContainer=if(o.enabled&&o.b("use_custom_colors"))androidx.compose.ui.graphics.lerp(secondary,if(dark)Color.Black else Color.White,if(dark).3f else .7f) else base.secondaryContainer,
+        onPrimary = if(o.enabled&&o.b("use_custom_colors"))foreground(primary) else t.buttons.color("primaryFg", base.onPrimary),
         background = c(t.background, base.background),
         onBackground = t.typography.color("fg", c(t.cardFg, base.onBackground)),
         surface = c(t.cardBg, base.surface),
@@ -56,7 +66,9 @@ private fun basePalette(dark: Boolean): androidx.compose.material3.ColorScheme {
 
 @Composable
 fun AmoreTheme(preferences: Preferences, content: @Composable () -> Unit) {
-    val dark = when (preferences.appearance) {
+    val o=renderTheme().operit
+    val mode=if(o.enabled) { if(o.b("use_system_theme"))"system" else o.s("theme_mode") } else preferences.appearance
+    val dark = when (mode) {
         "light" -> false
         "dark" -> true
         else -> isSystemInDarkTheme()
@@ -64,8 +76,19 @@ fun AmoreTheme(preferences: Preferences, content: @Composable () -> Unit) {
     val density = LocalDensity.current
     // The app preference multiplies, rather than replaces, Android's accessibility size.
     CompositionLocalProvider(LocalDensity provides Density(
-        density.density, density.fontScale * preferences.fontScale.coerceIn(0.85f, 1.5f),
+        density.density, density.fontScale * (if(o.enabled&&o.b("use_custom_font"))o.f("font_scale",1f).coerceIn(.8f,1.5f) else preferences.fontScale.coerceIn(0.85f, 1.5f)),
     )) {
-        MaterialTheme(colorScheme = basePalette(dark), content = content)
+        val context=androidx.compose.ui.platform.LocalContext.current
+        val typeface=androidx.compose.runtime.remember(o,context) { operitTypeface(context,o) }
+        val family=typeface?.let { androidx.compose.ui.text.font.FontFamily(it) }
+        val base=androidx.compose.material3.Typography()
+        MaterialTheme(colorScheme = basePalette(dark), typography=if(family==null)base else base.copy(
+            displayLarge=base.displayLarge.copy(fontFamily=family),displayMedium=base.displayMedium.copy(fontFamily=family),
+            displaySmall=base.displaySmall.copy(fontFamily=family),headlineLarge=base.headlineLarge.copy(fontFamily=family),
+            headlineMedium=base.headlineMedium.copy(fontFamily=family),headlineSmall=base.headlineSmall.copy(fontFamily=family),
+            bodyLarge=base.bodyLarge.copy(fontFamily=family),bodyMedium=base.bodyMedium.copy(fontFamily=family),
+            bodySmall=base.bodySmall.copy(fontFamily=family),titleLarge=base.titleLarge.copy(fontFamily=family),
+            titleMedium=base.titleMedium.copy(fontFamily=family),titleSmall=base.titleSmall.copy(fontFamily=family),
+            labelLarge=base.labelLarge.copy(fontFamily=family),labelMedium=base.labelMedium.copy(fontFamily=family),labelSmall=base.labelSmall.copy(fontFamily=family)),content = content)
     }
 }

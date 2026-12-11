@@ -126,8 +126,8 @@ internal fun ThemeImage(url: String?, modifier: Modifier, fit: String? = null,
                     } catch (_: java.io.FileNotFoundException) { null }
                     if (bundled != null) return@withContext bundled.asImageBitmap()
                 }
-                if (reference.startsWith("amoretheme://local/")) {
-                    val file = ThemeManager.localImage(reference) ?: return@withContext null
+                if (themeLocalImageReference(reference) || OperitAssets.reference(reference)) {
+                    val file = OperitAssets.file(context,reference) ?: ThemeManager.localImage(reference) ?: return@withContext null
                     val local = decodeRaster(file, 1536) ?: return@withContext null
                     return@withContext local.asImageBitmap()
                 }
@@ -177,6 +177,7 @@ internal fun ThemeBackground(style: ThemeStyle, modifier: Modifier, fallback: Co
                 val vector = Offset(sin(angle).toFloat() * size.width, -cos(angle).toFloat() * size.height) * 0.5f
                 drawRect(Brush.linearGradient(colors, center - vector, center + vector))
             }
+            "video" -> OperitVideo(style.text("imageUrl").orEmpty(),renderTheme().operit.b("video_background_muted"),renderTheme().operit.b("video_background_loop"),layer)
             "image" -> ThemeImage(style.imageUrl ?: imageFallback, layer, style.text("fit"), style.number("scale", 1f..3f) ?: 1f,
                 style.number("cropX", 0f..1f) ?: 0.5f, style.number("cropY", 0f..1f) ?: 0.5f)
             else -> Box(layer.background(style.color("color", fallback)))
@@ -199,8 +200,17 @@ internal fun ThemeSurface(style: ThemeStyle, modifier: Modifier, fallback: Color
         val alpha = (style.alpha ?: 1f) * (style.number("glassAlpha", 0f..1f) ?: 1f)
         val layer = Modifier.matchParentSize().blur((style.number("blur", 0f..64f) ?: 0f).dp)
             .graphicsLayer { this.alpha = alpha }
-        Box(layer.background(paint))
-        ThemeImage(style.imageUrl, layer)
+        val side=style.text("operitSide")
+        val o=renderTheme().operit
+        val mode=operitGlassMode(o,side)
+        val glass=mode!=null&&android.os.Build.VERSION.SDK_INT>=33&&LocalOperitBackdrop.current!=null
+        if(glass)OperitGlassLayer(requireNotNull(mode),Modifier.matchParentSize(),style.radius?:radius)
+        else {
+            Box(layer.background(paint))
+            if(side in listOf("user","ai")&&o.b("bubble_${side}_use_image")&&mode==null)
+                OperitNineSlice(o.s("bubble_${side}_image_uri"),nineSliceSpec(o,requireNotNull(side)),layer)
+            else ThemeImage(style.imageUrl,layer)
+        }
         content()
     }
 }
