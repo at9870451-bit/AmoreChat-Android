@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 android {
     namespace = "app.amorechat.android"
     compileSdk = 35
-    defaultConfig { applicationId = "app.amorechat.android"; minSdk = 26; targetSdk = 35; versionCode = 41; versionName = "0.1.40"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig { applicationId = "app.amorechat.android"; minSdk = 26; targetSdk = 35; versionCode = 46; versionName = "0.1.45"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     signingConfigs {
         create("release") {
             storeFile = System.getenv("SIGNING_STORE_PATH")?.let(::file)
@@ -29,6 +29,9 @@ android {
     packaging { resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1") }
     lint { abortOnError = true; checkReleaseBuilds = true }
     testOptions { unitTests.isReturnDefaultValues = true; unitTests.isIncludeAndroidResources = true }
+}
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
 }
 configurations.configureEach { exclude(group = "org.jetbrains", module = "annotations-java5") }
 dependencies {
