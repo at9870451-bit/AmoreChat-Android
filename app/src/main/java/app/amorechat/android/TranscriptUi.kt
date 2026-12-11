@@ -36,24 +36,31 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-private const val TRANSCRIPT_WINDOW_ROWS = 40
-private enum class RowKind { Identity, Heading, Reasoning, Content, Actions }
-private data class TranscriptRow(val message: ChatMessage, val kind: RowKind, val start: Int = 0, val end: Int = 0) {
+internal const val TRANSCRIPT_WINDOW_ROWS = 40
+internal enum class RowKind { Heading, Reasoning, Content, Actions }
+internal data class TranscriptRow(val message: ChatMessage, val kind: RowKind, val start: Int = 0, val end: Int = 0,
+                                  val firstBlock: Boolean = false) {
     val key get() = "${message.id}:$kind:$start"
 }
 
-private fun transcriptRows(messages: List<ChatMessage>, expanded: Map<String, Boolean>, fold: Boolean, generating: Boolean, o:OperitValues): List<TranscriptRow> = buildList {
+/** Identity belongs to the logical first block, never the first row in a moving window.
+ * Keep textSlices and lazy rows: even a very long message only composes the current window. */
+internal fun transcriptRows(messages: List<ChatMessage>, expanded: Map<String, Boolean>, fold: Boolean, generating: Boolean, o:OperitValues): List<TranscriptRow> = buildList {
     messages.forEachIndexed { index, message ->
-        if(o.enabled&&(o.b(if(message.role=="user")"show_user_name" else "show_role_name")||
-            (o.s("chat_style")=="bubble"&&o.b("bubble_show_avatar"))))add(TranscriptRow(message,RowKind.Identity))
+        var first = true
+        fun block(kind: RowKind, start: Int = 0, end: Int = 0) {
+            add(TranscriptRow(message, kind, start, end, firstBlock = first))
+            first = false
+        }
         if ((!o.enabled||o.b("show_thinking_process"))&&message.role != "user" && (message.reasoning.isNotEmpty() || message.reasoningMillis > 0)) {
-            add(TranscriptRow(message, RowKind.Heading))
+            block(RowKind.Heading)
             if (expanded[message.id] ?: (!fold || (generating && index == messages.lastIndex))) {
-                textSlices(message.reasoning).forEach { add(TranscriptRow(message, RowKind.Reasoning, it.first, it.last + 1)) }
+                textSlices(message.reasoning).forEach { block(RowKind.Reasoning, it.first, it.last + 1) }
             }
         }
-        textSlices(message.content).forEach { add(TranscriptRow(message, RowKind.Content, it.first, it.last + 1)) }
-        add(TranscriptRow(message, RowKind.Actions))
+        textSlices(message.content).forEach { block(RowKind.Content, it.first, it.last + 1) }
+        // Attachment-only / pending / failed messages carry identity beside their existing actions.
+        block(RowKind.Actions)
     }
 }
 
@@ -168,11 +175,9 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
     val message = row.message
     val user = message.role == "user"
     val highlight = state.searchTargetMessageId == message.id
-    Box(Modifier.fillMaxWidth().then(if (highlight) Modifier.border(1.dp,
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)) else Modifier),
-        contentAlignment = if (user) Alignment.CenterEnd else Alignment.CenterStart) {
+    OperitMessageBlock(user, state, row.firstBlock, modifier = Modifier.then(if (highlight) Modifier.border(1.dp,
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)) else Modifier)) {
         when (row.kind) {
-            RowKind.Identity -> OperitMessageIdentity(user,state)
             RowKind.Heading -> {
                 val muted = MaterialTheme.colorScheme.onSurfaceVariant
                 val thinking = active && message.content.isEmpty()
@@ -204,25 +209,7 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
             RowKind.Content -> {
                 val content = message.content.substring(row.start, row.end)
                 if (user) UserMessageMenu(vm, state, message) { open ->
-                    val style = renderTheme().userBubble
-                    val limit = style.number("maxWidthRatio", 0.35f..1f) ?: 0.78f
-                    val click = Modifier.layout { measurable,constraints ->
-                        val max=if(constraints.hasBoundedWidth)(constraints.maxWidth*limit).roundToInt() else constraints.maxWidth
-                        val child=measurable.measure(constraints.copy(minWidth=0,maxWidth=max))
-                        layout(child.width,child.height) { child.placeRelative(0,0) }
-                    }.combinedClickable(onClick = {}, onLongClick = open)
-                    val body: @Composable () -> Unit = {
-                        Text(content, style = MaterialTheme.typography.bodyLarge,
-                            fontSize = style.number("fontSize", 10f..36f)?.sp ?: MaterialTheme.typography.bodyLarge.fontSize,
-                            fontWeight = style.weight(),fontFamily=operitMessageFont("user") ?: MaterialTheme.typography.bodyLarge.fontFamily,
-                            color = style.color("fg", MaterialTheme.colorScheme.onSurface),
-                            modifier = Modifier.padding(start=(style.number("paddingX",0f..64f)?:15f).dp,
-                                end=(style.number("paddingRight",0f..64f)?:style.number("paddingX",0f..64f)?:15f).dp,
-                                top=(style.number("paddingY",0f..64f)?:11f).dp,bottom=(style.number("paddingY",0f..64f)?:11f).dp))
-                    }
-                    if (!style.present) Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = click) { body() }
-                    else ThemeSurface(style, click, MaterialTheme.colorScheme.surfaceContainerHigh, 23f) { body() }
+                    UserMessageBubble(content, renderTheme().userBubble, open = open)
                 } else AssistantMessageBubble(content, renderTheme().assistantBubble)
             }
             RowKind.Actions -> Column(horizontalAlignment=if(user)Alignment.End else Alignment.Start) {
@@ -231,6 +218,28 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
             }
         }
     }
+}
+
+@Composable
+internal fun UserMessageBubble(content: String, style: ThemeStyle, modifier: Modifier = Modifier, open: () -> Unit = {}) {
+    val limit = style.number("maxWidthRatio", 0.35f..1f) ?: 0.78f
+    val click = modifier.layout { measurable, constraints ->
+        val max = if (constraints.hasBoundedWidth) (constraints.maxWidth * limit).roundToInt() else constraints.maxWidth
+        val child = measurable.measure(constraints.copy(minWidth = 0, maxWidth = max))
+        layout(child.width, child.height) { child.placeRelative(0, 0) }
+    }.combinedClickable(onClick = {}, onLongClick = open)
+    val body: @Composable () -> Unit = {
+        Text(content, style = MaterialTheme.typography.bodyLarge,
+            fontSize = style.number("fontSize", 10f..36f)?.sp ?: MaterialTheme.typography.bodyLarge.fontSize,
+            fontWeight = style.weight(), fontFamily = operitMessageFont("user") ?: MaterialTheme.typography.bodyLarge.fontFamily,
+            color = style.color("fg", MaterialTheme.colorScheme.onSurface),
+            modifier = Modifier.padding(start = (style.number("paddingX", 0f..64f) ?: 15f).dp,
+                end = (style.number("paddingRight", 0f..64f) ?: style.number("paddingX", 0f..64f) ?: 15f).dp,
+                top = (style.number("paddingY", 0f..64f) ?: 11f).dp, bottom = (style.number("paddingY", 0f..64f) ?: 11f).dp))
+    }
+    if (!style.present) Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = click) { body() }
+    else ThemeSurface(style, click, MaterialTheme.colorScheme.surfaceContainerHigh, 23f) { body() }
 }
 
 /** The LazyColumn already deducted its content padding. Cap the *outer* surface

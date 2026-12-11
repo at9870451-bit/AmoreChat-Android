@@ -13,8 +13,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.constrainHeight
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 
@@ -38,22 +41,73 @@ internal val LocalOperitConfig=compositionLocalOf<ThemeConfig?>{null}
         onDispose { window.statusBarColor=old;controls.isAppearanceLightStatusBars=oldLight;controls.show(WindowInsetsCompat.Type.statusBars()) }
     }
 }
-@Composable internal fun OperitMessageIdentity(user:Boolean,state:AppState,config:ThemeConfig=renderTheme()) {
-    val o=config.operit;if(!o.enabled)return
-    val showAvatar=o.s("chat_style")=="bubble"&&o.b("bubble_show_avatar")
-    val showName=o.b(if(user)"show_user_name" else "show_role_name")
-    if(!showAvatar&&!showName)return
-    Row(Modifier.padding(bottom=5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
-        if(showAvatar) {
-            val shape=if(o.s("avatar_shape")=="square")RoundedCornerShape(o.f("avatar_corner_radius").coerceIn(0f,16f).dp) else CircleShape
-            val uri=o.s(if(user)"custom_user_avatar_uri" else "custom_ai_avatar_uri")
-            Box(Modifier.size(30.dp).clip(shape).background(MaterialTheme.colorScheme.secondaryContainer),contentAlignment=Alignment.Center) {
-                if(uri.isNotBlank())ThemeImage(uri,Modifier.matchParentSize())
-                else if(user&&state.preferences.avatarPath.isNotBlank())LocalAvatar(state.preferences.avatarPath,30.dp)
-                else Text(if(user)"U" else "AI",style=MaterialTheme.typography.labelSmall)
-            }
+internal data class OperitMessageLayout(val enabled: Boolean, val showAvatar: Boolean, val showName: Boolean)
+
+internal fun operitMessageLayout(user: Boolean, values: OperitValues) = OperitMessageLayout(
+    enabled = values.enabled,
+    showAvatar = values.enabled && values.b("bubble_show_avatar") &&
+        (values.s("chat_style") == "bubble" || values.s(if (user) "custom_user_avatar_uri" else "custom_ai_avatar_uri").isNotBlank()),
+    showName = values.enabled && values.b(if (user) "show_user_name" else "show_role_name"),
+)
+
+/** A lazy row is one message block, not a separate identity line. Reserve the avatar
+ * width before measuring any body (including continuation slices / actions). Measure
+ * the body loosely so a short bubble stays next to its avatar instead of filling a Row
+ * weight or leaving the body only the 44dp that should have belonged to the avatar. */
+@Composable
+internal fun OperitMessageBlock(user: Boolean, state: AppState, firstBlock: Boolean,
+                               modifier: Modifier = Modifier, config: ThemeConfig = renderTheme(),
+                               content: @Composable () -> Unit) {
+    val policy = operitMessageLayout(user, config.operit)
+    val side = if (user) "user" else "ai"
+    if (!policy.enabled) {
+        Box(modifier.fillMaxWidth(), contentAlignment = if (user) Alignment.CenterEnd else Alignment.CenterStart) { content() }
+        return
+    }
+    Layout(modifier = modifier.fillMaxWidth(), content = {
+        Box(Modifier.testTag("message.$side.body")) { content() }
+        if (firstBlock && policy.showName) OperitMessageIdentity(user, state, config)
+        if (firstBlock && policy.showAvatar) OperitMessageAvatar(user, state, config)
+    }) { measurables, constraints ->
+        val avatarWidth = if (policy.showAvatar) 36.dp.roundToPx().coerceAtMost(constraints.maxWidth) else 0
+        val gap = if (policy.showAvatar) 8.dp.roundToPx().coerceAtMost((constraints.maxWidth - avatarWidth).coerceAtLeast(0)) else 0
+        val bodyMax = (constraints.maxWidth - avatarWidth - gap).coerceAtLeast(0)
+        val loose = constraints.copy(minWidth = 0, minHeight = 0, maxWidth = bodyMax)
+        val body = measurables[0].measure(loose)
+        var next = 1
+        val name = if (firstBlock && policy.showName) measurables[next++].measure(loose) else null
+        val avatar = if (firstBlock && policy.showAvatar) measurables[next].measure(
+            constraints.copy(minWidth = avatarWidth, maxWidth = avatarWidth, minHeight = avatarWidth, maxHeight = avatarWidth)) else null
+        val bodyTop = if (name != null) name.height + 5.dp.roundToPx() else 0
+        val width = constraints.maxWidth
+        val height = constraints.constrainHeight(bodyTop + maxOf(body.height, avatar?.height ?: 0))
+        layout(width, height) {
+            // Place by the painted body's width, not a weighted full-width content column.
+            val bodyX = if (user) width - avatarWidth - gap - body.width else avatarWidth + gap
+            body.place(bodyX, bodyTop)
+            name?.place(if (user) width - avatarWidth - gap - name.width else avatarWidth + gap, 0)
+            avatar?.place(if (user) width - avatarWidth else 0, bodyTop)
         }
-        if(showName)Text(if(user)state.account?.username ?: "用户" else ContextLibrary.decode(state.preferences.contextJson).selectedPersona?.name ?: "助手",style=MaterialTheme.typography.labelMedium)
+    }
+}
+
+/** The name is part of the content column; it never creates its own transcript row. */
+@Composable internal fun OperitMessageIdentity(user: Boolean, state: AppState, config: ThemeConfig = renderTheme()) {
+    if (!operitMessageLayout(user, config.operit).showName) return
+    Text(if (user) state.account?.username ?: "用户" else ContextLibrary.decode(state.preferences.contextJson).selectedPersona?.name ?: "助手",
+        style = MaterialTheme.typography.labelMedium,
+        modifier = Modifier.testTag("message.${if (user) "user" else "ai"}.name"))
+}
+
+@Composable private fun OperitMessageAvatar(user: Boolean, state: AppState, config: ThemeConfig) {
+    val o = config.operit
+    val shape = if (o.s("avatar_shape") == "square") RoundedCornerShape(o.f("avatar_corner_radius").coerceIn(0f, 16f).dp) else CircleShape
+    val uri = o.s(if (user) "custom_user_avatar_uri" else "custom_ai_avatar_uri")
+    Box(Modifier.size(36.dp).clip(shape).background(MaterialTheme.colorScheme.secondaryContainer)
+        .testTag("message.${if (user) "user" else "ai"}.avatar"), contentAlignment = Alignment.Center) {
+        if (uri.isNotBlank()) ThemeImage(uri, Modifier.matchParentSize())
+        else if (user && state.preferences.avatarPath.isNotBlank()) LocalAvatar(state.preferences.avatarPath, 36.dp, shape)
+        else Text(if (user) "U" else "AI", style = MaterialTheme.typography.labelSmall)
     }
 }
 

@@ -131,7 +131,7 @@ internal fun openHttps(context: Context, url: String) {
 }
 
 @Composable
-internal fun LocalAvatar(path: String, size: Dp = 34.dp) {
+internal fun LocalAvatar(path: String, size: Dp = 34.dp, shape: androidx.compose.ui.graphics.Shape? = null) {
     val image by produceState<ImageBitmap?>(initialValue = null, key1 = path) {
         value = withContext(Dispatchers.IO) {
             runCatching {
@@ -145,7 +145,7 @@ internal fun LocalAvatar(path: String, size: Dp = 34.dp) {
         }
     }
     val avatar = ThemeManager.config.cards.child("avatar")
-    Box(Modifier.size(size).clip(avatar.radius?.let { RoundedCornerShape(it.dp) } ?: CircleShape)
+    Box(Modifier.size(size).clip(shape ?: avatar.radius?.let { RoundedCornerShape(it.dp) } ?: CircleShape)
         .background(avatar.color("bg", MaterialTheme.colorScheme.primaryContainer)),
         contentAlignment = Alignment.Center) {
         if (image != null) Image(image!!, tr("本机头像"), Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
