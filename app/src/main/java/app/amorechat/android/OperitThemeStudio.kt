@@ -35,6 +35,7 @@ fun ThemeStudioSheet(vm: AmoreViewModel, onClose: () -> Unit) {
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
     var notice by remember { mutableStateOf("") }
     var ticket by remember { mutableStateOf<OperitAssetTicket?>(null) }
+    var crop by remember(session) { mutableStateOf<OperitCropRequest?>(null) }
     val latestSession by rememberUpdatedState(session)
     fun cleanup(s:OperitThemeSession,keep:ThemeConfig=s.baseline) {
         OperitAssets.discard(context,s.staged.toSet(),keep);s.staged.clear()
@@ -57,6 +58,9 @@ fun ThemeStudioSheet(vm: AmoreViewModel, onClose: () -> Unit) {
                     OperitAssets.discard(context,setOf(result.uri),null);return@launch
                 }
                 owner.staged.add(result.uri)
+                if(capture.kind=="image"&&(capture.key=="background_image_uri"||capture.key.contains("avatar"))) {
+                    crop=OperitCropRequest(result.uri,capture,capture.key.contains("avatar"));return@launch
+                }
                 var next=owner.draft.operitSet(capture.key,result.uri)
                 if(capture.key=="background_image_uri")next=next.operitSet("use_background_image",true).operitSet("background_media_type",capture.kind)
                 if(capture.kind=="font")next=next.operitSet(capture.key.replace("custom_font_path","font_type"),"file")
@@ -106,8 +110,12 @@ fun ThemeStudioSheet(vm: AmoreViewModel, onClose: () -> Unit) {
         key(tab) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
                 OperitThemePanel(tab,draft,{session.edit(it);revision++}) { k,kind ->
-                    ticket=session.ticket(k,kind)
-                    launcher.launch(arrayOf(when(kind){"image"->"image/*";"video"->"video/*";else->"*/*"}))
+                    val key=k.removePrefix("crop:")
+                    val capture=session.ticket(key,kind);ticket=capture
+                    val current=draft.operit.s(key)
+                    if(k.startsWith("crop:")&&OperitAssets.file(context,current)!=null) {
+                        crop=OperitCropRequest(current,capture,key.contains("avatar"))
+                    } else launcher.launch(arrayOf(when(kind){"image"->"image/*";"video"->"video/*";else->"*/*"}))
                 }
                 SectionCard("实时预览 · 草稿未保存") { OperitDraftPreview(draft,state) }
                 if(notice.isNotBlank())Text(notice,Modifier.testTag("operit.theme.notice"))
@@ -118,6 +126,18 @@ fun ThemeStudioSheet(vm: AmoreViewModel, onClose: () -> Unit) {
                 OperitSourceNotice()
             }
         }
+    }
+    crop?.let { request ->
+        OperitImageCropper(request,onUse={ reference ->
+            val owner=latestSession
+            if(owner.accepts(request.ticket)) {
+                owner.staged.add(reference)
+                var next=owner.draft.operitSet(request.ticket.key,reference)
+                if(request.ticket.key=="background_image_uri")next=next.operitSet("use_background_image",true).operitSet("background_media_type","image")
+                owner.edit(next);revision++
+            } else OperitAssets.discard(context,setOf(reference),null)
+            crop=null
+        },onClose={crop=null})
     }
     pending?.let { action ->
         AlertDialog(onDismissRequest={pending=null},title={Text("有未保存的主题修改")},text={Text("保存并继续、放弃并继续，或取消离开。")},

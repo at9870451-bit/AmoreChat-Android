@@ -160,9 +160,11 @@ fun AmoreApp(vm: AmoreViewModel) {
                             ThemeAmbient(Modifier.matchParentSize())
                             FestivalSplash(cfg, Modifier.matchParentSize())
                             Column(Modifier.fillMaxSize()) {
+                                if(!cfg.operit.b("chat_header_overlay_mode")||!cfg.operit.b("chat_header_transparent")) {
                                 ChatHeader(state,onHistory={drawerOpen=true},onNew=vm::newSession,
                                     onMarket={market=true}, onPersona={contextPage="persona"}, onWorldBook={contextPage="worldbook"},
                                     onMute={vm.preferences { it.copy(muted=!it.muted) }})
+                                }
                                 state.currentMarketTitle?.let { title ->
                                     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -177,6 +179,11 @@ fun AmoreApp(vm: AmoreViewModel) {
                                 }
                                 Transcript(vm,state,Modifier.weight(1f))
                                 Composer(vm,state,onModels={models=true})
+                            }
+                            if(cfg.operit.b("chat_header_overlay_mode")&&cfg.operit.b("chat_header_transparent")) {
+                                ChatHeader(state,onHistory={drawerOpen=true},onNew=vm::newSession,
+                                    onMarket={market=true}, onPersona={contextPage="persona"}, onWorldBook={contextPage="worldbook"},
+                                    onMute={vm.preferences { it.copy(muted=!it.muted) }})
                             }
                             if(drawerOpen)Box(Modifier.fillMaxSize().clickable { drawerOpen=false })
                             }
@@ -222,17 +229,26 @@ fun AmoreApp(vm: AmoreViewModel) {
 private fun ChatHeader(state: AppState, onHistory: () -> Unit, onNew: () -> Unit,
                        onMarket: () -> Unit, onPersona: () -> Unit, onWorldBook: () -> Unit,
                        onMute: () -> Unit) {
-    val nav = ThemeManager.config.navigation
-    val iconStyle = ThemeManager.config.icons
+    val config=ThemeManager.config
+    val nav = config.navigation
+    val iconStyle = config.icons
+    val o=config.operit
+    val title=o.s("custom_chat_title").trim()
     val color = nav.color("fg", MaterialTheme.colorScheme.onSurface)
     val size = (iconStyle.number("size", 10f..32f) ?: 22f).coerceAtMost(24f)
     // DeepSeek reference: bare icons on the black canvas, no button surface or pill.
-    Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp, end = 14.dp),
+    Row(Modifier.fillMaxWidth().height(52.dp)
+        .then(if(o.enabled)Modifier.background(if(o.b("toolbar_transparent")||o.b("chat_header_transparent"))Color.Transparent else nav.color("bg",MaterialTheme.colorScheme.background)) else Modifier)
+        .padding(start = 16.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(40.dp).clickable(onClick = onHistory), contentAlignment = Alignment.Center) {
-            MenuLines(iconStyle.color("tint", color))
+            if(o.enabled&&o.b("navigation_drawer_button_liquid_glass")&&android.os.Build.VERSION.SDK_INT>=33)
+                OperitGlassLayer("liquid",Modifier.matchParentSize(),20f)
+            MenuLines(iconStyle.color("historyTint",iconStyle.color("tint", color)))
         }
-        Spacer(Modifier.weight(1f))
+        if(o.enabled&&title.isNotBlank())Text(title,Modifier.weight(1f).padding(horizontal=8.dp),maxLines=1,
+            overflow=TextOverflow.Ellipsis,color=color,style=MaterialTheme.typography.titleMedium)
+        else Spacer(Modifier.weight(1f))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             IconButton(onClick = onMute, modifier = Modifier.size(44.dp)) {
                 Icon(if (state.preferences.muted) Icons.Outlined.VolumeOff else Icons.Filled.VolumeUp,

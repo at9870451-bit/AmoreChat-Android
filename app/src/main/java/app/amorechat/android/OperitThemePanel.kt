@@ -17,7 +17,7 @@ internal fun OperitThemePanel(tab:Int,draft:ThemeConfig,change:(ThemeConfig)->Un
     val o=draft.operit
     fun set(k:String,v:Any?)=change(draft.operitSet(k,v))
     @Composable fun toggle(k:String,label:String,enabled:Boolean=true) = OperitToggle(label,o.b(k),enabled){set(k,it)}
-    @Composable fun choices(k:String,label:String,vararg options:String) = OperitChoices(label,o.s(k),options.map { it to it }){set(k,it)}
+    @Composable fun choices(k:String,label:String,vararg options:String) = OperitChoices(label,o.s(k),options.map { it to operitChoiceLabel(it) }){set(k,it)}
     @Composable fun slider(k:String,label:String,range:ClosedFloatingPointRange<Float>) = OperitSlider(label,o.f(k),range){set(k,it)}
     @Composable fun color(k:String,label:String) = OperitColor(label,o.i(k)){set(k,it)}
     @Composable fun font(prefix:String="") {
@@ -56,6 +56,7 @@ internal fun OperitThemePanel(tab:Int,draft:ThemeConfig,change:(ThemeConfig)->Un
                 if(o.s("background_media_type")=="video") {
                     toggle("video_background_muted","静音");toggle("video_background_loop","循环播放")
                 } else {
+                    if(o.s("background_image_uri").isNotBlank())OutlinedButton(onClick={media("crop:background_image_uri","image")}) { Text("重新裁剪图片") }
                     toggle("use_background_blur","图片模糊")
                     if(o.b("use_background_blur"))slider("background_blur_radius","模糊半径",1f..30f)
                 }
@@ -98,4 +99,12 @@ internal fun OperitThemePanel(tab:Int,draft:ThemeConfig,change:(ThemeConfig)->Un
         }
         4 -> OperitInterfacePanel(draft,change)
     }
+}
+
+private fun operitChoiceLabel(value:String):String = when(value) {
+    "system"->"系统";"file"->"本机文件";"light"->"浅色";"dark"->"深色";"auto"->"自动"
+    "default"->"系统默认";"serif"->"衬线";"sans-serif"->"无衬线";"monospace"->"等宽";"cursive"->"手写"
+    "image"->"图片";"video"->"视频";"cursor"->"Cursor";"bubble"->"气泡"
+    "nine_patch"->"九切拉伸";"tiled_nine_slice"->"平铺九宫格";"classic"->"经典";"agent"->"智能体"
+    else->value
 }
