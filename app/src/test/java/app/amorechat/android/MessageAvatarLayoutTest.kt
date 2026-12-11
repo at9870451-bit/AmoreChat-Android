@@ -1,6 +1,10 @@
 package app.amorechat.android
 
 import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.test.core.app.ApplicationProvider
 import android.text.Spanned
 import android.view.View
 import android.view.ViewGroup
@@ -22,6 +26,9 @@ import androidx.compose.ui.unit.dp
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
+import org.robolectric.Shadows.shadowOf
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -35,7 +42,21 @@ import org.robolectric.annotation.LooperMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class MessageAvatarLayoutTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private val compose = createAndroidComposeRule<ComponentActivity>()
+    private val hostRegistration = object : ExternalResource() {
+        override fun before() {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val component = ComponentName(app, ComponentActivity::class.java)
+            val manager = shadowOf(app.packageManager)
+            val info = manager.addActivityIfNotPresent(component)
+            info.exported = true; info.enabled = true
+            manager.addOrUpdateActivity(info)
+            manager.addIntentFilterForActivity(component, IntentFilter(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            })
+        }
+    }
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(hostRegistration).around(compose)
     private val bubble = ThemeConfig().operitSet("chat_style", "bubble")
     private val state = AppState(loading = false)
     private fun bounds(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
