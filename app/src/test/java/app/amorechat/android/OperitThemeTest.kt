@@ -5,6 +5,43 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OperitThemeTest {
+    @Test fun unrelatedDiyKeepsOriginalComposerGeometryAndLayout() {
+        val baseline=ThemeCodec.parseObject(JSONObject("""{"input_bar":{"radius":28,"paddingX":16,"bottomInset":12,"bg":"#1A1A1A"}}"""))
+        val unrelated=listOf(
+            baseline.operitSet("custom_primary_color",0xFF123456.toInt()),
+            baseline.operitSet("background_image_uri","owned-background").operitSet("use_background_image",true),
+            baseline.operitSet("use_custom_font",true).operitSet("system_font_name","serif"),
+            baseline.operitSet("chat_style","bubble"),
+            baseline.operitSet("use_system_theme",false),
+        )
+        unrelated.forEach { theme ->
+            assertEquals(OperitInputLayout.ORIGINAL,theme.operit.inputLayout)
+            assertEquals(16f,theme.operit.inputOuterInset,0f)
+            assertEquals(28f,theme.inputBar.radius!!,0f)
+            assertEquals(16f,theme.inputBar.number("paddingX",0f..64f)!!,0f)
+            assertEquals(12f,theme.inputBar.number("bottomInset",0f..64f)!!,0f)
+            assertEquals("#1A1A1A",theme.inputBar.bg)
+            assertNull(theme.toJson().optJSONObject("operit")?.optJSONObject("strings")?.opt("input_style"))
+        }
+    }
+    @Test fun alternateInputLayoutAndGeometryRequireExplicitSelection() {
+        val base=ThemeConfig().operitSet("custom_primary_color",0xFF123456.toInt())
+        assertEquals(OperitInputLayout.CLASSIC,base.operitSet("input_style","classic").operit.inputLayout)
+        assertEquals(OperitInputLayout.AGENT,base.operitSet("input_style","agent").operit.inputLayout)
+        assertEquals(OperitInputLayout.ORIGINAL,base.operitSet("input_style","original").operit.inputLayout)
+        val flat=base.operitSet("chat_input_floating",false)
+        assertEquals(0f,flat.operit.inputOuterInset,0f)
+        assertEquals(0f,flat.inputBar.radius!!,0f)
+        val floating=flat.operitSet("chat_input_floating",true)
+        assertEquals(16f,floating.operit.inputOuterInset,0f)
+        assertEquals(28f,floating.inputBar.radius!!,0f)
+        val restored=ThemeCodec.parseObject(JSONObject(floating.toJson().toString()))
+        assertEquals(floating.operit.inputLayout,restored.operit.inputLayout)
+        assertEquals(16f,restored.operit.inputOuterInset,0f)
+        val reset=base.operitSet("input_style","agent").operitSet("chat_input_floating",false).operitReset()
+        assertEquals(OperitInputLayout.ORIGINAL,reset.operit.inputLayout)
+        assertEquals(16f,reset.operit.inputOuterInset,0f)
+    }
     @Test fun sparseMapsAndUnknownFieldsSurviveEdits() {
         val original=ThemeCodec.parseObject(JSONObject("""{"future":{"keep":42},"operit":{"booleans":{"use_system_theme":false},"futureGroup":{"keep":true}},"user_bubble":{"bg":"#112233"}}"""))
         val updated=original.operitSet("theme_mode","dark").operitSet("custom_primary_color",0x80FF0000.toInt())

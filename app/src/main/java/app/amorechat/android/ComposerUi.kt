@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -120,8 +121,8 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     LaunchedEffect(state.currentSessionId, model?.id, state.account?.id) { searchConsent = false; error = "" }
     val cfg = renderTheme()
     val o=cfg.operit
-    val classic=o.enabled&&o.s("input_style")=="classic"
-    val agent=o.enabled&&!classic
+    val classic=o.inputLayout==OperitInputLayout.CLASSIC
+    val agent=o.inputLayout==OperitInputLayout.AGENT
     val style = cfg.input(*listOfNotNull(
         "recording".takeIf { recording && voiceMode }, "sending".takeIf { state.generating },
         "expanded".takeIf { attachments || lines > 1 }, "typing".takeIf { draft.isNotBlank() },
@@ -131,10 +132,10 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     val labels = style.child("labels")
     val padX = (style.number("paddingX", 0f..64f) ?: 16f).coerceAtMost(32f).dp
     val padY = style.number("paddingY", 0f..64f)?.coerceAtMost(24f)?.dp
-    val outer=if(o.enabled&&!o.b("chat_input_floating"))0.dp else 16.dp
-    ThemeSurface(style, Modifier.fillMaxWidth().padding(start = outer, end = outer,
+    val outer=o.inputOuterInset.dp
+    ThemeSurface(style, Modifier.testTag("composer.surface").fillMaxWidth().padding(start = outer, end = outer,
         bottom = (style.number("bottomInset", 0f..64f) ?: 12f).dp),
-        if(o.enabled)MaterialTheme.colorScheme.surface else composerBg,28f,composerLine,0.65f) {
+        composerBg,28f,composerLine,0.65f) {
       Column(Modifier.fillMaxWidth().heightIn(min = (style.number("height", 32f..220f) ?: 0f).dp)
           .padding(start = padX, end = padX, top = padY ?: 12.dp, bottom = padY ?: 8.dp)) {
         if (error.isNotBlank()) {
@@ -183,10 +184,10 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
         }
         @Composable fun DraftField(modifier:Modifier=Modifier) {
             if(voiceMode)HoldToTalkInput(vm,state){recording=it}
-            else ThemeInputField(draft,vm::updateDraft,style,modifier.semantics { contentDescription=tr("消息草稿") },
+            else ThemeInputField(draft,vm::updateDraft,style,modifier.testTag("composer.draft").semantics { contentDescription=tr("消息草稿") },
                 focusChanged={focused=it},linesChanged={lines=it},drawInnerBackground=false)
         }
-        if(agent)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+        if(agent)Row(Modifier.testTag("composer.agent.model").fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             TextButton(onClick=onModels,modifier=Modifier.weight(1f)) {
                 Text(model?.name?:"选择模型",maxLines=1)
                 Icon(Icons.Outlined.ExpandMore,null,Modifier.size(18.dp))
@@ -196,7 +197,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
         if(classic)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             AttachButton();Box(Modifier.weight(1f)){DraftField()};VoiceButton();SendButton()
         } else DraftField()
-        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.testTag("composer.actions").fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).heightIn(min = 44.dp).horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                 ThemeModeChip(tr("深度思考"), Icons.Outlined.AutoAwesome, state.preferences.thinking && model?.thinking == true,

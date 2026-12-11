@@ -34,6 +34,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 import kotlinx.coroutines.Dispatchers
@@ -237,8 +238,8 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onNew: () -> Unit
     val color = nav.color("fg", MaterialTheme.colorScheme.onSurface)
     val size = (iconStyle.number("size", 10f..32f) ?: 22f).coerceAtMost(24f)
     // DeepSeek reference: bare icons on the black canvas, no button surface or pill.
-    Row(Modifier.fillMaxWidth().height(52.dp)
-        .then(if(o.enabled)Modifier.background(if(o.b("toolbar_transparent")||o.b("chat_header_transparent"))Color.Transparent else nav.color("bg",MaterialTheme.colorScheme.background)) else Modifier)
+    Row(Modifier.testTag("chat.header").fillMaxWidth().height(52.dp)
+        .then(if(o.enabled&&o.explicitBoolean("use_custom_app_bar_color")==true&&!o.b("toolbar_transparent")&&!o.b("chat_header_transparent"))Modifier.background(nav.color("bg",Color.Transparent)) else Modifier)
         .padding(start = 16.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(40.dp).clickable(onClick = onHistory), contentAlignment = Alignment.Center) {

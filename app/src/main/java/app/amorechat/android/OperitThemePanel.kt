@@ -89,13 +89,15 @@ internal fun OperitThemePanel(tab:Int,draft:ThemeConfig,change:(ThemeConfig)->Un
         }
         3 -> {
             Text("输入",style=MaterialTheme.typography.titleLarge)
-            choices("input_style","布局","classic","agent")
-            toggle("chat_input_transparent","透明输入栏");toggle("chat_input_floating","浮动输入栏")
+            OperitChoices("布局",o.explicitString("input_style") ?: "original",
+                listOf("original" to "原版布局","classic" to "经典","agent" to "智能体")) { set("input_style",it) }
+            toggle("chat_input_transparent","透明输入栏")
+            OperitToggle("浮动输入栏",o.explicitBoolean("chat_input_floating") ?: true) { set("chat_input_floating",it) }
             if(o.b("chat_input_transparent")) {
                 toggle("chat_input_liquid_glass","输入栏液态玻璃（Android 13+）")
                 toggle("chat_input_water_glass","输入栏水玻璃（Android 13+）")
             }
-            Text("Classic 单行工具栏；Agent 分离模型设置与消息工具。附件、语音、发送和停止保留原行为。",style=MaterialTheme.typography.bodySmall)
+            Text("默认保留原版布局，不因修改背景、颜色或字体自动重排。仅主动选择经典或智能体才改变按钮位置。",style=MaterialTheme.typography.bodySmall)
         }
         4 -> OperitInterfacePanel(draft,change)
     }
