@@ -273,11 +273,16 @@ class MessageAvatarLayoutTest {
         compose.runOnIdle {
             source = "| Header A | Header B | Header C | Header D |\n| --- | --- | --- | --- |\n| one | two | three | four |"
         }
+        compose.waitForIdle()
         compose.waitUntil(10_000) {
-            texts(compose.activity.window.decorView).any { view ->
-                val styled = view.tag as? Spanned
-                styled != null && styled.getSpans(0, styled.length, io.noties.markwon.ext.tables.TableSpan::class.java).isNotEmpty()
+            var tableReady = false
+            compose.runOnIdle {
+                tableReady = texts(compose.activity.window.decorView).any { view ->
+                    val styled = view.tag as? Spanned
+                    styled != null && styled.getSpans(0, styled.length, io.noties.markwon.ext.tables.TableSpan::class.java).isNotEmpty()
+                }
             }
+            tableReady
         }
         inside(bounds("ai.row"), bounds("ai.bubble"))
         near(firstAi.left, bounds("ai.bubble").left)
