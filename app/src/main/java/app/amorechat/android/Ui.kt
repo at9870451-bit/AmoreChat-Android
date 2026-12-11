@@ -210,6 +210,8 @@ fun AmoreApp(vm: AmoreViewModel) {
                         })
                 }
             }
+            }
+        }
         }
        }
       }
