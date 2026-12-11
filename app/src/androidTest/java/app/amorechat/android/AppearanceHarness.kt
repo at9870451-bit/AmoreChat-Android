@@ -40,7 +40,7 @@ abstract class AppearanceHarness {
     protected var generation by mutableIntStateOf(0)
     protected var panelTab by mutableIntStateOf(0)
     protected var panelDraft by mutableStateOf(ThemeConfig())
-    protected var cropRequest by mutableStateOf<OperitCropRequest?>(null)
+    internal var cropRequest by mutableStateOf<OperitCropRequest?>(null)
     protected var cropped: String? = null
     protected var closed = 0
     protected var sampleState: AppState? by mutableStateOf(null)
