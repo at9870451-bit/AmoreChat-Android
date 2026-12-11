@@ -30,6 +30,9 @@ android {
     lint { abortOnError = true; checkReleaseBuilds = true }
     testOptions { unitTests.isReturnDefaultValues = true; unitTests.isIncludeAndroidResources = true }
 }
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+}
 configurations.configureEach { exclude(group = "org.jetbrains", module = "annotations-java5") }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.04.01"))
