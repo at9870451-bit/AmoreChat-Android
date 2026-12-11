@@ -71,8 +71,16 @@ class MessageAvatarLayoutTest {
         else -> emptyList()
     }
     private fun awaitMarkdown(expected: String) {
+        // Mutable Compose input is published before the async Markwon result. Pump
+        // both main-thread composition/layout and the worker delivery, not only a
+        // stale Android TextView from before the latest state mutation.
+        compose.waitForIdle()
         compose.waitUntil(10_000) {
-            texts(compose.activity.window.decorView).any { it.tag is Spanned && it.text.toString() == expected }
+            var rendered = false
+            compose.runOnIdle {
+                rendered = texts(compose.activity.window.decorView).any { it.tag is Spanned && it.text.toString() == expected }
+            }
+            rendered
         }
         compose.waitForIdle()
     }
