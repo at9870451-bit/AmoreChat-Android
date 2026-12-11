@@ -153,7 +153,8 @@ fun AmoreApp(vm: AmoreViewModel) {
                             Column(Modifier.fillMaxSize()) {
                                 ChatHeader(state,onHistory={drawerOpen=true},onNew=vm::newSession,
                                     onMarket={market=true}, onPersona={contextPage="persona"}, onWorldBook={contextPage="worldbook"},
-                                    onMute={vm.preferences { it.copy(muted=!it.muted) }})
+                                    onMute={vm.preferences { it.copy(muted=!it.muted) }},
+                                    onBliss={vm.preferences { it.copy(bliss=!it.bliss) }})
                                 state.currentMarketTitle?.let { title ->
                                     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -210,7 +211,7 @@ fun AmoreApp(vm: AmoreViewModel) {
 @Composable
 private fun ChatHeader(state: AppState, onHistory: () -> Unit, onNew: () -> Unit,
                        onMarket: () -> Unit, onPersona: () -> Unit, onWorldBook: () -> Unit,
-                       onMute: () -> Unit) {
+                       onMute: () -> Unit, onBliss: () -> Unit) {
     val nav = ThemeManager.config.navigation
     val iconStyle = ThemeManager.config.icons
     val color = nav.color("fg", MaterialTheme.colorScheme.onSurface)
@@ -236,6 +237,9 @@ private fun ChatHeader(state: AppState, onHistory: () -> Unit, onNew: () -> Unit
                         tint = iconStyle.color("tint", color))
                 }
                 DropdownMenu(newMenu, { newMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(tr("极乐模式") + if (state.preferences.bliss) " · 已开启" else " · 已关闭") },
+                        onClick = { newMenu = false; onBliss() })
                     DropdownMenuItem(text = { Text(tr("新建对话")) }, onClick = { newMenu = false; onNew() })
                     DropdownMenuItem(text = { Text(tr("人设")) }, onClick = { newMenu = false; onPersona() })
                     DropdownMenuItem(text = { Text(tr("世界书")) }, onClick = { newMenu = false; onWorldBook() })
