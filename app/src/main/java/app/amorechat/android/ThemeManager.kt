@@ -97,6 +97,7 @@ object ThemeManager {
         favoriteIDs = prefs?.getStringSet(FAVORITES, emptySet()).orEmpty()
             .mapNotNull(String::toLongOrNull).take(MAX_THEMES + presets.size).toSet()
         restoreLocalImages()
+        config = targetConfig(activeTarget)
         publish()
     }
 
@@ -132,11 +133,12 @@ object ThemeManager {
         prefs?.getString(key, null)?.let { ThemeCodec.parseObject(boundedObject(it)) }
     }.getOrNull()
 
-    internal fun draft(): ThemeConfig? = load(DRAFT)
+    internal fun draft(): ThemeConfig? = load(themeDraftKey(activeTarget))
     internal fun saveDraft(value: ThemeConfig?): Boolean = try {
         val edit = requireNotNull(prefs).edit()
-        if (value == null) edit.remove(DRAFT)
-        else edit.putString(DRAFT, boundedObject(value.toJson().toString()).toString())
+        val key = themeDraftKey(activeTarget)
+        if (value == null) edit.remove(key)
+        else edit.putString(key, boundedObject(value.toJson().toString()).toString())
         check(edit.commit()); true
     } catch (_: Exception) { lastError = "本机草稿保存失败，原草稿未更改。"; false }
 
@@ -220,7 +222,7 @@ object ThemeManager {
     }
 
     private var activeTarget = ""
-    private fun targetKey(id: String) = if(id.isBlank())SELECTION else "operit.persona." + java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).joinToString("") { "%02x".format(it) }
+    private fun targetKey(id: String) = themeTargetKey(id)
     internal fun targetConfig(id: String): ThemeConfig {
         load(targetKey(id))?.let { return it }
         val global=load(SELECTION) ?: return ThemeConfig()
@@ -235,7 +237,8 @@ object ThemeManager {
     internal fun selectTarget(id: String) { if(id!=activeTarget) { activeTarget=id;config=targetConfig(id) } }
     internal fun applyTarget(id: String, value: ThemeConfig): Boolean = try {
         val checked=ThemeCodec.parseObject(boundedObject(value.toJson().toString()))
-        check(requireNotNull(prefs).edit().putString(targetKey(id),checked.toJson().toString()).commit())
+        check(requireNotNull(prefs).edit().putString(targetKey(id),checked.toJson().toString())
+            .remove(themeDraftKey(id)).commit())
         if(id==activeTarget)config=checked
         lastError=null;true
     } catch(_:Exception) { lastError="本机目标主题保存失败，草稿已保留。";false }
@@ -247,9 +250,12 @@ object ThemeManager {
         config = checked; true
     } catch (_: Exception) { lastError = "本机主题保存失败；原来主题保持不变。"; false }
 
-    internal fun resetLocal(): Boolean = try {
-        check(requireNotNull(prefs).edit().putString(targetKey(activeTarget), "{}").putBoolean("explicit", true).commit())
-        config = ThemeConfig(); true
+    /** Empty persona documents deliberately block the legacy global-palette fallback. */
+    internal fun resetLocal(id: String = activeTarget): Boolean = try {
+        check(requireNotNull(prefs).edit().putString(targetKey(id), "{}")
+            .remove(themeDraftKey(id)).putBoolean("explicit", true).commit())
+        if (id == activeTarget) config = ThemeConfig()
+        lastError = null; true
     } catch (_: Exception) { lastError = "本机主题重置失败；原来主题保持不变。"; false }
 
     internal fun favorite(theme: ThemeSummary, selected: Boolean): Boolean = try {
@@ -336,7 +342,7 @@ object ThemeManager {
     /** Robolectric process-restart seam; production startup always uses bind(). */
     internal fun resetForTests(context: Context, clearPreferences: Boolean = false) {
         if (clearPreferences) context.applicationContext.getSharedPreferences("standalone.theme", Context.MODE_PRIVATE).edit().clear().commit()
-        this.context = null; initialized = false; refreshed = false; remote = emptyList(); details = emptyMap()
+        this.context = null; initialized = false; activeTarget = ""; refreshed = false; remote = emptyList(); details = emptyMap()
         favoriteIDs = emptySet(); builtIn = emptyList(); config = ThemeConfig(); gallery = emptyList(); favorites = emptyList()
         busy = false; lastError = null; bind(context)
     }

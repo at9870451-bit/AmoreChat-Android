@@ -66,13 +66,11 @@ private fun basePalette(dark: Boolean): androidx.compose.material3.ColorScheme {
 
 @Composable
 fun AmoreTheme(preferences: Preferences, content: @Composable () -> Unit) {
-    val o=renderTheme().operit
-    val mode=if(o.enabled) { if(o.b("use_system_theme"))"system" else o.s("theme_mode") } else preferences.appearance
-    val dark = when (mode) {
-        "light" -> false
-        "dark" -> true
-        else -> isSystemInDarkTheme()
-    }
+    val theme = renderTheme()
+    val o = theme.operit
+    val mode = theme.appearanceMode(preferences.appearance)
+    // Read Configuration on every composition so system mode follows uiMode changes.
+    val dark = appearanceIsDark(mode, isSystemInDarkTheme())
     val density = LocalDensity.current
     // The app preference multiplies, rather than replaces, Android's accessibility size.
     CompositionLocalProvider(LocalDensity provides Density(

@@ -7,6 +7,25 @@ import org.json.JSONObject
 
 internal enum class OperitInputLayout { ORIGINAL, CLASSIC, AGENT }
 
+/** Only an explicitly saved Studio mode overrides the native appearance preference. */
+internal fun ThemeConfig.appearanceMode(fallback: String): String = when (operit.explicitBoolean("use_system_theme")) {
+    true -> "system"
+    false -> operit.s("theme_mode").takeIf { it in setOf("light", "dark") } ?: fallback
+    null -> operit.explicitString("theme_mode")?.takeIf { it in setOf("light", "dark") } ?: fallback
+}
+
+internal fun appearanceIsDark(mode: String, systemDark: Boolean): Boolean = when (mode) {
+    "light" -> false
+    "dark" -> true
+    else -> systemDark
+}
+
+/** Keep the legacy global keys; persona drafts must never leak into another target. */
+internal fun themeTargetKey(id: String): String = if (id.isBlank()) "theme" else "operit.persona." +
+    java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+internal fun themeDraftKey(id: String): String = if (id.isBlank()) "draft" else themeTargetKey(id) + ".draft"
+
 class OperitValues(private val root: JSONObject?) {
     val enabled get() = root != null && root.length() > 0
     fun s(k: String, fallback: String = "") = root?.optJSONObject("strings")?.opt(k) as? String ?: operitDefaults[k] as? String ?: fallback
@@ -52,6 +71,12 @@ internal val operitNullableKeys=setOf("background_image_uri","custom_user_avatar
     "bubble_user_bubble_color","bubble_ai_bubble_color","bubble_user_text_color","bubble_ai_text_color")
 internal fun ThemeConfig.operitReset(): ThemeConfig {
     val copy=toJson()
+    // The adapter starts from a legacy/cloud document; resetting only Operit maps
+    // would leave its palette, backgrounds and decorations painted underneath.
+    listOf("background", "user_bubble", "assistant_bubble", "input_bar", "buttons", "icons",
+        "navigation", "cards", "typography", "glass_effect", "animations", "assets",
+        "theme_id", "theme_name", "theme_version", "theme_category", "theme_status",
+        "theme_start_time", "theme_end_time").forEach(copy::remove)
     val next=copy.optJSONObject("operit") ?: JSONObject().also { copy.put("operit",it) }
     val retained=setOf("custom_ai_avatar_uri","custom_chat_title")
     for(type in listOf("strings","booleans","ints","floats")) {

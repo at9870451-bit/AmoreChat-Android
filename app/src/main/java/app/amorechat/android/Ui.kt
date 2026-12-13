@@ -156,16 +156,17 @@ fun AmoreApp(vm: AmoreViewModel) {
                                 }) {
                             Box(Modifier.fillMaxSize()) {
                             val cfg = ThemeManager.config
+                            val headerBackdrop = rememberOperitBackdrop()
+                            val overlayHeader = cfg.operit.b("chat_header_overlay_mode") && cfg.operit.b("chat_header_transparent")
+                            // Capture wallpaper and content, excluding the header itself.
+                            // Both local glass controls sample this layer without recursion.
+                            Box(Modifier.fillMaxSize().operitCapture(headerBackdrop)) {
                             ThemeBackground(cfg.page("chat"), Modifier.matchParentSize(), MaterialTheme.colorScheme.background,
                                 cfg.assets.text("background"))
                             ThemeAmbient(Modifier.matchParentSize())
                             FestivalSplash(cfg, Modifier.matchParentSize())
                             Column(Modifier.fillMaxSize()) {
-                                if(!cfg.operit.b("chat_header_overlay_mode")||!cfg.operit.b("chat_header_transparent")) {
-                                ChatHeader(state,onHistory={drawerOpen=true},onNew=vm::newSession,
-                                    onMarket={market=true}, onPersona={contextPage="persona"}, onWorldBook={contextPage="worldbook"},
-                                    onMute={vm.preferences { it.copy(muted=!it.muted) }})
-                                }
+                                if (!overlayHeader) Spacer(Modifier.height(56.dp))
                                 state.currentMarketTitle?.let { title ->
                                     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -181,11 +182,10 @@ fun AmoreApp(vm: AmoreViewModel) {
                                 Transcript(vm,state,Modifier.weight(1f))
                                 Composer(vm,state,onModels={models=true})
                             }
-                            if(cfg.operit.b("chat_header_overlay_mode")&&cfg.operit.b("chat_header_transparent")) {
-                                ChatHeader(state,onHistory={drawerOpen=true},onNew=vm::newSession,
-                                    onMarket={market=true}, onPersona={contextPage="persona"}, onWorldBook={contextPage="worldbook"},
-                                    onMute={vm.preferences { it.copy(muted=!it.muted) }})
                             }
+                            ChatHeader(state,backdrop=headerBackdrop,onHistory={drawerOpen=true},onNew=vm::newSession,
+                                onMarket={market=true}, onPersona={contextPage="persona"}, onWorldBook={contextPage="worldbook"},
+                                onMute={vm.preferences { it.copy(muted=!it.muted) }})
                             if(drawerOpen)Box(Modifier.fillMaxSize().clickable { drawerOpen=false })
                             }
                         }
@@ -227,47 +227,55 @@ fun AmoreApp(vm: AmoreViewModel) {
 }
 
 @Composable
-private fun ChatHeader(state: AppState, onHistory: () -> Unit, onNew: () -> Unit,
+private fun ChatHeader(state: AppState, backdrop: OperitBackdrop,
+                       onHistory: () -> Unit, onNew: () -> Unit,
                        onMarket: () -> Unit, onPersona: () -> Unit, onWorldBook: () -> Unit,
                        onMute: () -> Unit) {
-    val config=ThemeManager.config
+    val config = ThemeManager.config
     val nav = config.navigation
     val iconStyle = config.icons
-    val o=config.operit
-    val title=o.s("custom_chat_title").trim()
+    val o = config.operit
+    val title = o.s("custom_chat_title").trim()
     val color = nav.color("fg", MaterialTheme.colorScheme.onSurface)
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val tint = if (o.explicitBoolean("use_custom_app_bar_color") == true &&
+        !o.b("toolbar_transparent") && !o.b("chat_header_transparent"))
+        parseThemeColor(o.color("custom_app_bar_color")) ?: Color.Transparent else Color.Transparent
     val size = (iconStyle.number("size", 10f..32f) ?: 22f).coerceAtMost(24f)
-    // DeepSeek reference: bare icons on the black canvas, no button surface or pill.
-    Row(Modifier.testTag("chat.header").fillMaxWidth().height(52.dp)
-        .then(if(o.enabled&&o.explicitBoolean("use_custom_app_bar_color")==true&&!o.b("toolbar_transparent")&&!o.b("chat_header_transparent"))Modifier.background(nav.color("bg",Color.Transparent)) else Modifier)
-        .padding(start = 16.dp, end = 14.dp),
+    // Paint only the circle and shared capsule. This row has no background,
+    // even when a previously saved theme opted into a custom toolbar color.
+    Row(Modifier.testTag("chat.header").fillMaxWidth().height(56.dp)
+        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(40.dp).clickable(onClick = onHistory), contentAlignment = Alignment.Center) {
-            if(o.enabled&&o.b("navigation_drawer_button_liquid_glass")&&android.os.Build.VERSION.SDK_INT>=33)
-                OperitGlassLayer("liquid",Modifier.matchParentSize(),20f)
-            MenuLines(iconStyle.color("historyTint",iconStyle.color("tint", color)))
-        }
-        if(o.enabled&&title.isNotBlank())Text(title,Modifier.weight(1f).padding(horizontal=8.dp),maxLines=1,
-            overflow=TextOverflow.Ellipsis,color=color,style=MaterialTheme.typography.titleMedium)
-        else Spacer(Modifier.weight(1f))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            IconButton(onClick = onMute, modifier = Modifier.size(44.dp)) {
-                Icon(if (state.preferences.muted) Icons.Outlined.VolumeOff else Icons.Filled.VolumeUp,
-                    if (state.preferences.muted) "开启朗读" else "静音朗读", Modifier.size(size.dp),
-                    tint = iconStyle.color("tint", color))
+        HeaderGlassSurface(backdrop, dark, tint, Modifier.size(44.dp).testTag("chat.header.menu.glass")) {
+            HeaderGlassAction(tr("打开历史对话"), "chat.header.history", onClick = onHistory) {
+                MenuLines(iconStyle.color("historyTint", iconStyle.color("tint", color)))
             }
-            var newMenu by remember { mutableStateOf(false) }
-            Box {
-                IconButton(onClick = { newMenu = true }, enabled = !state.loading && !state.generating,
-                    modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Outlined.AddCircleOutline, "新建对话或打开市场", Modifier.size((size + 4f).dp),
-                        tint = iconStyle.color("tint", color))
+        }
+        if (o.enabled && title.isNotBlank()) Text(title, Modifier.weight(1f).padding(horizontal = 12.dp),
+            maxLines = 1, overflow = TextOverflow.Ellipsis, color = color,
+            style = MaterialTheme.typography.titleMedium)
+        else Spacer(Modifier.weight(1f))
+        HeaderGlassSurface(backdrop, dark, tint, Modifier.size(width = 88.dp, height = 44.dp)
+            .testTag("chat.header.actions.glass")) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                HeaderGlassAction(tr(if (state.preferences.muted) "开启朗读" else "静音朗读"),
+                    "chat.header.reader", onClick = onMute) {
+                    Icon(if (state.preferences.muted) Icons.Outlined.VolumeOff else Icons.Filled.VolumeUp,
+                        null, Modifier.size(size.dp), tint = iconStyle.color("tint", color))
                 }
-                DropdownMenu(newMenu, { newMenu = false }) {
-                    DropdownMenuItem(text = { Text(tr("新建对话")) }, onClick = { newMenu = false; onNew() })
-                    DropdownMenuItem(text = { Text(tr("人设")) }, onClick = { newMenu = false; onPersona() })
-                    DropdownMenuItem(text = { Text(tr("世界书")) }, onClick = { newMenu = false; onWorldBook() })
-                    DropdownMenuItem(text = { Text(tr("人设与世界书市场")) }, onClick = { newMenu = false; onMarket() })
+                var newMenu by remember { mutableStateOf(false) }
+                Box {
+                    HeaderGlassAction(tr("新建对话或打开市场"), "chat.header.new",
+                        enabled = !state.loading && !state.generating, onClick = { newMenu = true }) {
+                        NewConversationGlyph(iconStyle.color("tint", color), Modifier.size((size + 2f).dp))
+                    }
+                    DropdownMenu(newMenu, { newMenu = false }) {
+                        DropdownMenuItem(text = { Text(tr("新建对话")) }, onClick = { newMenu = false; onNew() })
+                        DropdownMenuItem(text = { Text(tr("人设")) }, onClick = { newMenu = false; onPersona() })
+                        DropdownMenuItem(text = { Text(tr("世界书")) }, onClick = { newMenu = false; onWorldBook() })
+                        DropdownMenuItem(text = { Text(tr("人设与世界书市场")) }, onClick = { newMenu = false; onMarket() })
+                    }
                 }
             }
         }

@@ -219,7 +219,22 @@ class AmoreViewModel private constructor(application: Application,
     internal suspend fun saveCustomTheme(config: ThemeConfig): Boolean =
         ThemeManager.applyLocal(config.custom(config.themeName))
 
-    internal suspend fun resetTheme(): Boolean = ThemeManager.resetLocal()
+    /** Choosing a native mode also leaves the applied DIY/Operit appearance for this target. */
+    fun selectAppearance(mode: String) {
+        if (mode !in setOf("system", "light", "dark")) return
+        val target = contextLibrary().selectedPersonaId
+        ThemeManager.selectTarget(target)
+        if (!ThemeManager.resetLocal(target)) {
+            notice(ThemeManager.lastError.orEmpty()); return
+        }
+        preferences { it.copy(appearance = mode) }
+    }
+
+    internal suspend fun resetTheme(): Boolean {
+        val target = contextLibrary().selectedPersonaId
+        ThemeManager.selectTarget(target)
+        return ThemeManager.resetLocal(target)
+    }
 
     internal suspend fun favoriteTheme(theme: ThemeSummary): Boolean =
         ThemeManager.setFavorite(theme, theme.id !in ThemeManager.favorites.map { it.id })

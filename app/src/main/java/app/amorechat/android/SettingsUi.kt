@@ -79,7 +79,7 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
         }
         IosSettingsGroup("应用") {
             IosSettingsRow(Icons.Outlined.Language, "语言", languageName(state.preferences.language), onClick = { open(SettingsPage.Language) })
-            IosSettingsRow(Icons.Outlined.DarkMode, "外观", tr(appearanceName(state.preferences.appearance)), onClick = { open(SettingsPage.Theme) })
+            IosSettingsRow(Icons.Outlined.DarkMode, "外观", tr(appearanceName(ThemeManager.config.appearanceMode(state.preferences.appearance))), onClick = { open(SettingsPage.Theme) })
             IosSettingsRow(Icons.Outlined.TextFields, "字体大小", disclosure = "›", onClick = { open(SettingsPage.Font) })
             IosSettingsRow(Icons.Outlined.AutoAwesome, "个性化", last = true, onClick = { open(SettingsPage.Personalization) })
         }
@@ -116,10 +116,10 @@ private fun AppearanceUi(vm: AmoreViewModel, state: AppState) {
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         SectionCard(tr("主题")) {
             listOf("system", "light", "dark").forEach { mode ->
-                Row(Modifier.fillMaxWidth().clickable { vm.preferences { it.copy(appearance = mode) } }
+                Row(Modifier.fillMaxWidth().clickable { vm.selectAppearance(mode) }
                     .heightIn(min = 58.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(tr(appearanceName(mode)), Modifier.weight(1f))
-                    RadioButton(selected = state.preferences.appearance == mode, onClick = null)
+                    RadioButton(selected = ThemeManager.config.appearanceMode(state.preferences.appearance) == mode, onClick = null)
                 }
             }
         }

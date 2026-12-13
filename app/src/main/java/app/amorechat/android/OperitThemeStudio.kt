@@ -82,10 +82,11 @@ fun ThemeStudioSheet(vm: AmoreViewModel, onClose: () -> Unit) {
         val external=library.selectedPersonaId
         if(external!=target)leave { target=external;notice="" }
     }
-    BackHandler { if(gallery)gallery=false else leave(onClose) }
-    if(gallery) { LegacyThemeGallery(vm) {
+    fun closeGallery() {
         gallery=false;session.edit(ThemeManager.targetConfig(target));session.saved();revision++
-    };return }
+    }
+    BackHandler { if(gallery)closeGallery() else leave(onClose) }
+    if(gallery) { LegacyThemeGallery(vm, ::closeGallery);return }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp)) {
             Box(Modifier.weight(1f)) {
