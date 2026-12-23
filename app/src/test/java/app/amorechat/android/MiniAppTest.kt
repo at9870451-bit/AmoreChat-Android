@@ -55,5 +55,7 @@ class MiniAppTest {
         assertEquals(first.fingerprint, second.fingerprint)
         val changed = MiniAppExtractor.extract(sample.replace("whenReady()", "save()"))!!
         assertTrue(first.fingerprint != changed.fingerprint)
+        val manifestChanged = MiniAppExtractor.extract(sample.replace("\"items\":[]", "\"items\":[1]"))!!
+        assertTrue(first.fingerprint != manifestChanged.fingerprint)
     }
 }

@@ -16,11 +16,11 @@ data class MiniAppDraft(
     /** The JSON object that seeds a brand-new app's state: `state` if present, otherwise the whole manifest. */
     val seedStateText: String?,
 ) {
-    /** Stable content fingerprint (FNV-1a, deterministic across launches), used with the message id as the app's identity. */
+    /** Stable FNV-1a fingerprint of the whole draft (HTML plus JSON manifest), used with the message id as the app's identity. */
     val fingerprint: String
         get() {
             var hash = 0xcbf29ce484222325uL
-            for (byte in html.toByteArray(Charsets.UTF_8)) {
+            for (byte in (html + "\u001F" + (manifestText ?: "")).toByteArray(Charsets.UTF_8)) {
                 hash = hash xor byte.toUByte().toULong()
                 hash *= 0x00000100000001b3uL
             }
