@@ -55,7 +55,7 @@ class BackendRoutesTest {
             api.createMembershipOrder("SYNTHETIC_TOKEN", 1, "test")
             fail("Expected failure")
         } catch (_: AppFailure) { }
-        assertEquals(BackendOrigin.entries.map { it.healthUrl }, probes.map { it.url.toString() })
+        assertEquals(listOf(BackendOrigin.PRIMARY.healthUrl, BackendOrigin.BACKUP.healthUrl), probes.map { it.url.toString() })
         assertTrue(probes.all { it.method == "GET" && it.header("Cookie") == null && it.header("Authorization") == null })
         val actual = sent.single()
         assertEquals("$BACKUP_BACKEND_ORIGIN/api/v1/membership/orders", actual.url.toString())
@@ -79,6 +79,22 @@ class BackendRoutesTest {
         primaryReady = true
         now += 16_000
         assertEquals(BackendOrigin.PRIMARY, routes.select())
+    }
+
+    @Test fun apiOriginIsUsedWhenPrimaryAndBackupAreBlocked() = runBlocking {
+        val probed = mutableListOf<String>()
+        val probe = isolatedClient().newBuilder().addInterceptor { chain ->
+            val request = chain.request()
+            probed += request.url.host
+            if (request.url.host == BackendOrigin.API.host) reply(request, 200, """{"status":"ok"}""")
+            else reply(request, 403, "<html>blocked</html>")
+        }.build()
+        val routes = BackendRoutes(probe)
+        assertEquals(BackendOrigin.API, routes.select())
+        assertEquals("api.daykai.asia", BackendOrigin.API.host)
+        assertEquals(BackendOrigin.entries.map { it.host }, probed)
+        assertEquals(BackendOrigin.API, BackendOrigin.ofUrl("https://api.daykai.asia"))
+        assertEquals("$API_BACKEND_ORIGIN/api/v1/ai", canonicalServerModelBase("$API_BACKEND_ORIGIN/api/v1/ai/"))
     }
 
     @Test fun retryAfterAndRedirectsDoNotRepeatPost() {

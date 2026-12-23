@@ -395,6 +395,36 @@ class AmoreViewModel private constructor(application: Application,
         viewModelScope.launch {try { val receipt=api.feedback(token(),content.trim(),contact.trim(),newId());notice("反馈已提交：$receipt") }catch(e:Exception){notice(safe(e,"反馈提交未确认，请先核对结果，不要反复提交。"))} }
     }
 
+    /**
+     * One-off request from a mini-app's `PolarisRoom.chat` bridge. It never
+     * touches sessions, drafts, transcript or the visible conversation.
+     */
+    suspend fun miniAppReply(history: List<ChatMessage>): String {
+        if (history.isEmpty()) return ""
+        val model = mutable.value.selectedModel ?: throw AppFailure("config", "请先选择可用模型。")
+        if (mutable.value.generating) throw AppFailure("busy", "主聊天正在生成回复，请稍后再试。")
+        val credential = if (model.server) token() else withContext(io) { secrets.modelKey(model.id) }.orEmpty()
+        if (credential.isBlank()) throw AppFailure("config", "此模型没有已保存的 API Key，请在设置中填写。")
+        val answer = StringBuilder()
+        var completed = false
+        engine.stream(ChatRequest(model, history, thinking = false, search = false), credential) { event ->
+            when (event) {
+                is ChatEvent.Text -> answer.append(event.value)
+                is ChatEvent.Completed -> {
+                    if (event.finish != "stop") throw AppFailure(event.finish, when (event.finish) {
+                        "length" -> "模型达到输出长度限制。"
+                        "content_filter" -> "上游模型过滤了回复。"
+                        else -> "模型回复尚未正常结束。"
+                    })
+                    completed = true
+                }
+                else -> {}
+            }
+        }
+        if (!completed) throw AppFailure("incomplete", "连接在回复完成前结束。")
+        return answer.toString()
+    }
+
     fun send() {
         val s=mutable.value.current ?: return
         val draft=s.draft.trim();val files=mutable.value.pendingAttachments

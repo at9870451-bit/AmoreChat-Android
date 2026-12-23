@@ -16,7 +16,7 @@ internal const val BACKEND_HEALTH_PATH = "/api/v1/public/health"
 private const val SERVER_MODEL_PATH = "/api/v1/ai"
 
 internal enum class BackendOrigin(val url: String) {
-    PRIMARY(BACKEND_ORIGIN), BACKUP(BACKUP_BACKEND_ORIGIN);
+    PRIMARY(BACKEND_ORIGIN), BACKUP(BACKUP_BACKEND_ORIGIN), API(API_BACKEND_ORIGIN);
 
     val host: String get() = url.removePrefix("https://")
     val healthUrl: String get() = url + BACKEND_HEALTH_PATH
@@ -36,6 +36,7 @@ internal const val SERVER_MODEL_BASE = BACKEND_ORIGIN + SERVER_MODEL_PATH
 /** Recognize previous built-in profiles as data only. The transport never uses their URL. */
 internal fun canonicalServerModelBase(raw: String): String? = when (raw.removeSuffix("/")) {
     SERVER_MODEL_BASE, BACKUP_BACKEND_ORIGIN + SERVER_MODEL_PATH,
+    API_BACKEND_ORIGIN + SERVER_MODEL_PATH,
     "http://www.daykai.asia" + SERVER_MODEL_PATH -> SERVER_MODEL_BASE
     else -> null
 }

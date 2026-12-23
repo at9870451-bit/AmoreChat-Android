@@ -1,0 +1,95 @@
+package app.amorechat.android
+
+import android.content.Context
+import android.os.Environment
+import android.util.Base64
+import java.io.File
+
+/**
+ * Local storage for generated mini-apps. Each app lives in
+ * filesDir/miniapps/<id>/ with index.html, manifest.json and state.json, so
+ * reopening it keeps its saved state. Exported files land in the app's
+ * external Downloads/Exports folder, reachable from the system file manager.
+ */
+internal class MiniAppStore(context: Context) {
+    private val appContext = context.applicationContext
+    private val root = File(appContext.filesDir, "miniapps")
+    private val exports = File(
+        appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: appContext.filesDir,
+        "Exports",
+    )
+
+    class Prepared(val directory: File, val htmlFile: File)
+
+    /** Writes index.html and manifest.json only when their content changed, so
+     * reopening an app never resets its saved state. */
+    fun prepare(draft: MiniAppDraft, id: String): Prepared {
+        val directory = directory(id)
+        if (!directory.exists()) directory.mkdirs()
+        val htmlFile = File(directory, "index.html")
+        val htmlBytes = draft.html.toByteArray(Charsets.UTF_8)
+        if (!htmlFile.isFile || !htmlFile.readBytes().contentEquals(htmlBytes)) htmlFile.writeBytes(htmlBytes)
+        val manifestText = draft.manifestText
+        if (manifestText != null) {
+            val manifestFile = File(directory, "manifest.json")
+            val manifestBytes = manifestText.toByteArray(Charsets.UTF_8)
+            if (!manifestFile.isFile || !manifestFile.readBytes().contentEquals(manifestBytes)) {
+                manifestFile.writeBytes(manifestBytes)
+            }
+        }
+        return Prepared(directory, htmlFile)
+    }
+
+    fun loadState(id: String): String? = try {
+        val file = File(directory(id), "state.json")
+        if (file.isFile) file.readText(Charsets.UTF_8) else null
+    } catch (_: Exception) {
+        null
+    }
+
+    fun saveState(id: String, stateText: String) {
+        try {
+            val dir = directory(id)
+            if (!dir.exists()) dir.mkdirs()
+            File(dir, "state.json").writeText(stateText, Charsets.UTF_8)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Writes a file exported from a mini-app (`PolarisRoom.saveFile`). Returns the stored name. */
+    fun saveExport(name: String, base64: String): String? {
+        val data = try { Base64.decode(base64, Base64.DEFAULT) } catch (_: Exception) { return null }
+        if (data.size > 64 * 1024 * 1024) return null
+        try {
+            if (!exports.exists()) exports.mkdirs()
+            val clean = safeComponent(name).ifEmpty { "小手机文件" }
+            val dot = clean.lastIndexOf('.')
+            val base = if (dot > 0) clean.substring(0, dot) else clean
+            val suffix = if (dot > 0) clean.substring(dot) else ""
+            var candidate = clean
+            var attempt = 2
+            while (File(exports, candidate).exists()) {
+                if (attempt > 999) return null
+                candidate = "$base-$attempt$suffix"
+                attempt++
+            }
+            File(exports, candidate).writeBytes(data)
+            return candidate
+        } catch (_: Exception) {
+            return null
+        }
+    }
+
+    fun exportsDirectory(): File = exports
+
+    private fun directory(id: String): File = File(root, safeComponent(id))
+
+    companion object {
+        fun safeComponent(raw: String): String {
+            var value = raw.trim()
+            for (bad in charArrayOf('/', '\\', ':', '\u0000')) value = value.replace(bad, '_')
+            value = value.trimStart('.')
+            return value.take(120)
+        }
+    }
+}

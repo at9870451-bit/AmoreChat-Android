@@ -69,6 +69,7 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
     val messages = state.current?.messages.orEmpty()
     val session = state.currentSessionId
     val expanded = remember(session) { mutableStateMapOf<String, Boolean>() }
+    var openedMiniApp by remember(session) { mutableStateOf<MiniAppLaunch?>(null) }
     val expansion = expanded.toMap()
     val o=renderTheme().operit
     OperitObserveGeneration(state)
@@ -142,7 +143,8 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
             items(visible, key = { it.key }, contentType = { it.kind }) { row ->
                 val message = row.message
                 val active = state.generating && message.id == last?.id
-                MessageRow(vm, state, row, active, expansion[message.id] ?: (!state.preferences.foldReasoning || active)) {
+                MessageRow(vm, state, row, active, expansion[message.id] ?: (!state.preferences.foldReasoning || active),
+                    onOpenMiniApp = { openedMiniApp = it }) {
                     expanded[message.id] = !(expansion[message.id] ?: (!state.preferences.foldReasoning || active))
                 }
             }
@@ -166,12 +168,14 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
                 }
             }
         }
+        openedMiniApp?.let { launch -> MiniAppScreen(launch, vm) { openedMiniApp = null } }
     }
 }
 
 @Composable
 private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, active: Boolean,
-                       expanded: Boolean, onReasoning: () -> Unit) {
+                       expanded: Boolean, onReasoning: () -> Unit,
+                       onOpenMiniApp: (MiniAppLaunch) -> Unit) {
     val message = row.message
     val user = message.role == "user"
     val highlight = state.searchTargetMessageId == message.id
@@ -210,7 +214,17 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
                 val content = message.content.substring(row.start, row.end)
                 if (user) UserMessageMenu(vm, state, message) { open ->
                     UserMessageBubble(content, renderTheme().userBubble, open = open)
-                } else AssistantMessageBubble(content, renderTheme().assistantBubble)
+                } else Column {
+                    AssistantMessageBubble(content, renderTheme().assistantBubble)
+                    // The assistant delivered a 小手机 page: an HTML fence plus a JSON manifest.
+                    val draft = remember(message.id, message.content, message.status) {
+                        if (message.status == "done") MiniAppExtractor.extract(message.content) else null
+                    }
+                    if (draft != null && row.end >= message.content.length) {
+                        MiniAppCard(draft, onOpen = { onOpenMiniApp(MiniAppLaunch(message.id + "-" + draft.fingerprint, draft)) },
+                            modifier = Modifier.padding(top = 8.dp))
+                    }
+                }
             }
             RowKind.Actions -> Column(horizontalAlignment=if(user)Alignment.End else Alignment.Start) {
                 OperitMessageMetadata(message,state)
