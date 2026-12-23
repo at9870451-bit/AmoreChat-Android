@@ -94,7 +94,7 @@ class BackendRoutesTest {
         assertEquals("api.daykai.asia", BackendOrigin.API.host)
         assertEquals(BackendOrigin.entries.map { it.host }, probed)
         assertEquals(BackendOrigin.API, BackendOrigin.ofUrl("https://api.daykai.asia"))
-        assertEquals("$API_BACKEND_ORIGIN/api/v1/ai", canonicalServerModelBase("$API_BACKEND_ORIGIN/api/v1/ai/"))
+        assertEquals(SERVER_MODEL_BASE, canonicalServerModelBase("$API_BACKEND_ORIGIN/api/v1/ai/"))
     }
 
     @Test fun retryAfterAndRedirectsDoNotRepeatPost() {

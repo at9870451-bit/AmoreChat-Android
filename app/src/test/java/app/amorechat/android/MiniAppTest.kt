@@ -40,7 +40,7 @@ class MiniAppTest {
         assertEquals("番茄钟", draft.name)
         assertNull(draft.iconSymbol)
         assertNull(draft.manifestText)
-        assertNotNull(JSONObject(draft.seedStateText!!))
+        assertNull(draft.seedStateText)
     }
 
     @Test fun ordinaryRepliesAreNotMiniApps() {
