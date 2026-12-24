@@ -66,8 +66,8 @@ object MiniAppExtractor {
         val jsonIndex = fences.indexOfLast(::isJSONFence)
         val hidden = hashSetOf(htmlIndex)
         if (jsonIndex >= 0) hidden += jsonIndex
-        val lines = source.split("\n").toMutableList()
-        val ranges = mutableListOf<IntRange>()
+        val lines = source.split("\n")
+        val drop = BooleanArray(lines.size)
         var index = 0
         var fenceIndex = 0
         while (index < lines.size) {
@@ -76,18 +76,17 @@ object MiniAppExtractor {
                 index++
                 continue
             }
-            val marker = trimmed[0]
-            val fence = trimmed.takeWhile { it == marker }
+            val fence = trimmed.takeWhile { it == trimmed[0] }
             var cursor = index + 1
             while (cursor < lines.size && !closesFence(lines[cursor], fence)) cursor++
             if (hidden.contains(fenceIndex)) {
-                ranges += index until minOf(cursor + 1, lines.size)
+                val end = minOf(cursor + 1, lines.size)
+                for (i in index until end) drop[i] = true
             }
             fenceIndex++
             index = minOf(cursor + 1, lines.size)
         }
-        for (range in ranges.asReversed()) lines.subList(range.first, range.last).clear()
-        return lines.joinToString("\n").trim()
+        return lines.filterIndexed { i, _ -> !drop[i] }.joinToString("\n").trim()
     }
 
     /** Fenced blocks (``` or ~~~): a closing fence is the same marker run with nothing but whitespace after it. */
