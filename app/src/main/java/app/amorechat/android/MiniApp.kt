@@ -63,8 +63,8 @@ object MiniAppExtractor {
         val fences = fencedBlocks(source)
         // A model sometimes emits several HTML blocks; hide every one of them
         // plus the final JSON manifest so only the single app card remains.
-        val hidden = fences.indices.filterTo(hashSetOf()) { looksLikeHTML(it) || isHTMLFence(it) }
-        val jsonIndex = fences.indexOfLast(::isJSONFence)
+        val hidden = fences.indices.filterTo(hashSetOf()) { looksLikeHTML(fences[it]) || isHTMLFence(fences[it]) }
+        val jsonIndex = fences.indexOfLast { isJSONFence(it) }
         if (jsonIndex >= 0) hidden += jsonIndex
         if (hidden.isEmpty()) return source
         val lines = source.split("\n")
