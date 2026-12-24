@@ -102,15 +102,16 @@ internal class MiniAppStore(context: Context) {
             if (html.contains(marker, ignoreCase = true)) return html
             val tag = "$marker\n<script>\n$bridgeScript\n</script>"
             val lower = html.lowercase()
-            val headClose = lower.indexOf("</head")
-            if (headClose >= 0) {
-                val closeEnd = html.indexOf('>', headClose + 6)
-                if (closeEnd >= 0) return html.substring(0, closeEnd) + "\n" + tag + "\n" + html.substring(closeEnd)
-            }
+            // Inject right after <head ...> so the bridge exists before any inline page script.
             val headOpen = lower.indexOf("<head")
             if (headOpen >= 0) {
                 val openEnd = html.indexOf('>', headOpen + 5)
                 if (openEnd >= 0) return html.substring(0, openEnd + 1) + "\n" + tag + html.substring(openEnd + 1)
+            }
+            val headClose = lower.indexOf("</head")
+            if (headClose >= 0) {
+                val closeEnd = html.indexOf('>', headClose + 6)
+                if (closeEnd >= 0) return html.substring(0, closeEnd) + "\n" + tag + "\n" + html.substring(closeEnd)
             }
             val htmlOpen = lower.indexOf("<html")
             if (htmlOpen >= 0) {
