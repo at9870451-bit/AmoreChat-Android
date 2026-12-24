@@ -222,21 +222,21 @@ private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, v
                 .build()
             val client = object : WebViewClient() {
                 override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-                    MiniAppBridge.debug("start " + (url ?: ""))
+                    bridge.debug("start " + (url ?: ""))
                 }
                 override fun onReceivedError(view: WebView, request: WebResourceRequest?, error: android.webkit.WebResourceError) {
-                    MiniAppBridge.debug("err " + error.errorCode + " " + (request?.url?.toString() ?: "") + " " + error.description)
+                    bridge.debug("err " + error.errorCode + " " + (request?.url?.toString() ?: "") + " " + error.description)
                 }
                 override fun onPageFinished(view: WebView, url: String?) {
-                    MiniAppBridge.debug("finish " + (url ?: ""))
+                    bridge.debug("finish " + (url ?: ""))
                     view.evaluateJavascript("(function(){return JSON.stringify({bridge:!!window.PolarisRoom,len:document.body?document.body.innerHTML.length:0,bg:getComputedStyle(document.body||document.documentElement).backgroundColor,title:document.title});})()") { json ->
-                        MiniAppBridge.debug("probe " + json)
+                        bridge.debug("probe " + json)
                     }
                 }
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     if (request.url.host != MINIAPP_HOST) return null
                     val resp = loader.shouldInterceptRequest(request.url)
-                    MiniAppBridge.debug("get " + request.url.path + " -> " + (resp?.statusCode ?: "null"))
+                    bridge.debug("get " + request.url.path + " -> " + (resp?.statusCode ?: "null"))
                     return resp
                 }
 
