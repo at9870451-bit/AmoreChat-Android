@@ -2,7 +2,6 @@ package app.amorechat.android
 
 import android.annotation.SuppressLint
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.os.Handler
 import android.os.Looper
@@ -66,7 +65,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.webkit.WebViewAssetLoader
-import androidx.webkit.WebViewCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -163,7 +161,7 @@ internal fun MiniAppScreen(launch: MiniAppLaunch, vm: AmoreViewModel, onClose: (
     var prepared by remember(launch.id) { mutableStateOf<MiniAppStore.Prepared?>(null) }
     var failure by remember(launch.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(launch.id) {
-        try { prepared = withContext(Dispatchers.IO) { store.prepare(launch.draft, launch.id) } }
+        try { prepared = withContext(Dispatchers.IO) { store.prepare(launch.draft, launch.id, MiniAppBridge.INJECT_SCRIPT) } }
         catch (_: Exception) { failure = "无法写入本机小手机文件。" }
     }
     Dialog(onDismissRequest = onClose,
@@ -210,7 +208,6 @@ private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, v
             val loader = WebViewAssetLoader.Builder()
                 .addPathHandler(MINIAPP_PATH, WebViewAssetLoader.InternalStoragePathHandler(ctx, prepared.directory))
                 .build()
-            var documentStart = false
             val client = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val url = request.url
@@ -242,18 +239,8 @@ private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, v
                     }
                     return true
                 }
-                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                    // Fallback for WebViews without document-start script support.
-                    if (!documentStart && view != null) view.evaluateJavascript(MiniAppBridge.SCRIPT, null)
-                }
             }
             val view = WebView(ctx)
-            documentStart = try {
-                WebViewCompat.addDocumentStartJavaScript(view, MiniAppBridge.SCRIPT, setOf(MINIAPP_ORIGIN))
-                true
-            } catch (_: Exception) {
-                false
-            }
             view.setBackgroundColor(AndroidColor.BLACK)
             view.settings.apply {
                 javaScriptEnabled = true
@@ -383,6 +370,7 @@ internal class MiniAppBridge(
   };
 })();
 """.trimIndent()
+        val INJECT_SCRIPT: String = "<script>\n$SCRIPT\n</script>"
     }
 
     @Volatile private var webView: WebView? = null

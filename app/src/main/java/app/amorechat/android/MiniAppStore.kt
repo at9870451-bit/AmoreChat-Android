@@ -24,12 +24,14 @@ internal class MiniAppStore(context: Context) {
     /** Writes index.html and manifest.json only when their content changed, so
      * reopening an app never resets its saved state. Android WebView's file://
      * loader sniffs HTML via the extension: index.htm for <!DOCTYPE html>,
-     * index.html for plain HTML fragments (some models omit the doctype). */
-    fun prepare(draft: MiniAppDraft, id: String): Prepared {
+     * index.html for plain HTML fragments (some models omit the doctype).
+     * The `window.PolarisRoom` bridge script is inlined into the HTML head so
+     * generated pages can call it without depending on WebView version hooks. */
+    fun prepare(draft: MiniAppDraft, id: String, bridgeScript: String): Prepared {
         val directory = directory(id)
         if (!directory.exists()) directory.mkdirs()
-        val html = draft.html
-        val fileName = if (html.contains("<!doctype html", ignoreCase = true)) "index.htm" else "index.html"
+        val html = injectBridgeScript(draft.html, bridgeScript)
+        val fileName = if (draft.html.contains("<!doctype html", ignoreCase = true)) "index.htm" else "index.html"
         val htmlFile = File(directory, fileName)
         val htmlBytes = html.toByteArray(Charsets.UTF_8)
         if (!htmlFile.isFile || !htmlFile.readBytes().contentEquals(htmlBytes)) htmlFile.writeBytes(htmlBytes)
@@ -91,6 +93,33 @@ internal class MiniAppStore(context: Context) {
     private fun directory(id: String): File = File(root, safeComponent(id))
 
     companion object {
+        /** Inlines the `window.PolarisRoom` bridge before any page script so a
+         * generated page can call `PolarisRoom.whenReady()` synchronously. Android
+         * WebView's document-start injection is not available on every WebView
+         * version and `onPageStarted` evaluateJavascript can race inline scripts. */
+        fun injectBridgeScript(html: String, bridgeScript: String): String {
+            val marker = "<!--amore-miniapp-bridge-injected-->"
+            if (html.contains(marker, ignoreCase = true)) return html
+            val tag = "$marker\n<script>\n$bridgeScript\n</script>"
+            val lower = html.lowercase()
+            val headClose = lower.indexOf("</head")
+            if (headClose >= 0) {
+                val closeEnd = html.indexOf('>', headClose + 6)
+                if (closeEnd >= 0) return html.substring(0, closeEnd) + "\n" + tag + "\n" + html.substring(closeEnd)
+            }
+            val headOpen = lower.indexOf("<head")
+            if (headOpen >= 0) {
+                val openEnd = html.indexOf('>', headOpen + 5)
+                if (openEnd >= 0) return html.substring(0, openEnd + 1) + "\n" + tag + html.substring(openEnd + 1)
+            }
+            val htmlOpen = lower.indexOf("<html")
+            if (htmlOpen >= 0) {
+                val openEnd = html.indexOf('>', htmlOpen + 5)
+                if (openEnd >= 0) return html.substring(0, openEnd + 1) + "\n" + tag + html.substring(openEnd + 1)
+            }
+            return tag + "\n" + html
+        }
+
         fun safeComponent(raw: String): String {
             var value = raw.trim()
             for (bad in charArrayOf('/', '\\', ':', '\u0000')) value = value.replace(bad, '_')

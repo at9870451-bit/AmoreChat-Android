@@ -219,12 +219,16 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
                     val draft = remember(message.id, message.content, message.status) {
                         if (message.status == "done") MiniAppExtractor.extract(message.content) else null
                     }
+                    // textSlices can split one long HTML reply into several content rows.
+                    // Show the explanation and the card exactly once, on the first content row,
+                    // regardless of whether a reasoning heading preceded it.
+                    val firstContent = row.start == 0
                     val shownContent = if (draft != null) {
-                        if (row.firstBlock) MiniAppExtractor.visibleChatText(message.content) else ""
+                        if (firstContent) MiniAppExtractor.visibleChatText(message.content) else ""
                     } else content
                     if (shownContent.isNotEmpty()) AssistantMessageBubble(shownContent, renderTheme().assistantBubble)
                     // The assistant delivered a 小手机 page: an HTML fence plus a JSON manifest.
-                    if (draft != null) {
+                    if (draft != null && firstContent) {
                         MiniAppCard(draft, onOpen = { onOpenMiniApp(MiniAppLaunch(message.id + "-" + draft.fingerprint, draft)) },
                             modifier = Modifier.padding(top = 8.dp))
                     }

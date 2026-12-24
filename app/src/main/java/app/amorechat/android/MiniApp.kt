@@ -61,11 +61,12 @@ object MiniAppExtractor {
      * history, copy and sharing; only the app code is hidden behind the card. */
     fun visibleChatText(source: String): String {
         val fences = fencedBlocks(source)
-        val htmlIndex = fences.indexOfLast { looksLikeHTML(it) || isHTMLFence(it) }
-        if (htmlIndex < 0) return source
+        // A model sometimes emits several HTML blocks; hide every one of them
+        // plus the final JSON manifest so only the single app card remains.
+        val hidden = fences.indices.filterTo(hashSetOf()) { looksLikeHTML(it) || isHTMLFence(it) }
         val jsonIndex = fences.indexOfLast(::isJSONFence)
-        val hidden = hashSetOf(htmlIndex)
         if (jsonIndex >= 0) hidden += jsonIndex
+        if (hidden.isEmpty()) return source
         val lines = source.split("\n")
         val drop = BooleanArray(lines.size)
         var index = 0

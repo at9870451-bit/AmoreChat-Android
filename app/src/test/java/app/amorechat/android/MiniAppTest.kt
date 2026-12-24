@@ -72,6 +72,39 @@ class MiniAppTest {
         assertEquals("普通回复", MiniAppExtractor.visibleChatText("普通回复"))
     }
 
+    @Test fun visibleChatTextHidesAllHtmlFencesAndMultipleMiniApps() {
+        val multiple = """
+            开始
+            ```html
+            <!DOCTYPE html><html><head><title>甲</title></head><body>1</body></html>
+            ```
+            ```html
+            <!DOCTYPE html><html><head><title>乙</title></head><body>2</body></html>
+            ```
+            ```json
+            {"name":"乙"}
+            ```
+            结束
+        """.trimIndent()
+        val draft = MiniAppExtractor.extract(multiple)
+        assertNotNull(draft)
+        assertEquals("乙", draft!!.name)
+        val visible = MiniAppExtractor.visibleChatText(multiple)
+        assertTrue(visible.contains("开始"))
+        assertTrue(visible.contains("结束"))
+        assertTrue(!visible.contains("<!DOCTYPE html>"))
+        assertTrue(!visible.contains("```"))
+    }
+
+    @Test fun injectBridgeScriptIntoHeadBeforePageScripts() {
+        val html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><script>window.PolarisRoom.whenReady()</script></head><body>hi</body></html>"
+        val injected = MiniAppStore.injectBridgeScript(html, "window.PolarisRoom = {};")
+        assertTrue(injected.indexOf("<!--amore-miniapp-bridge-injected-->") < injected.indexOf("<script>window.PolarisRoom.whenReady()"))
+        assertEquals(injected, MiniAppStore.injectBridgeScript(injected, "window.PolarisRoom = {};"))
+        val fragment = "<div>hello</div>"
+        assertTrue(MiniAppStore.injectBridgeScript(fragment, "window.PolarisRoom = {};").startsWith("<!--amore-miniapp-bridge-injected-->"))
+    }
+
     @Test fun personaRequiresWeChatDarkUiAndRealModelChat() {
         val persona = File(System.getProperty("user.dir"), "src/main/res/raw/persona.txt")
         assertTrue("missing ${persona.absolutePath}", persona.isFile)
