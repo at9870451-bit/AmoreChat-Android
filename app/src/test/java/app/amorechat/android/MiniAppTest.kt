@@ -105,6 +105,17 @@ class MiniAppTest {
         assertTrue(MiniAppStore.injectBridgeScript(fragment, "window.PolarisRoom = {};").startsWith("<!--amore-miniapp-bridge-injected-->"))
     }
 
+    @Test fun injectBridgeScriptUnwrapsPreWrappedScriptAndIncludesErrorHandler() {
+        val html = "<!DOCTYPE html><html><head></head><body>hi</body></html>"
+        val bridge = MiniAppBridge.INJECT_SCRIPT
+        val injected = MiniAppStore.injectBridgeScript(html, bridge)
+        assertEquals(2, injected.split("<script>", ignoreCase = true).size - 1)
+        assertTrue(!injected.contains("<script>\n<script>", ignoreCase = true))
+        assertTrue(injected.contains("window.addEventListener('error'"))
+        assertTrue(injected.contains("window.PolarisRoom = {"))
+        assertEquals(injected, MiniAppStore.injectBridgeScript(injected, bridge))
+    }
+
     @Test fun personaRequiresWeChatDarkUiAndRealModelChat() {
         val persona = File(System.getProperty("user.dir"), "src/main/res/raw/persona.txt")
         assertTrue("missing ${persona.absolutePath}", persona.isFile)

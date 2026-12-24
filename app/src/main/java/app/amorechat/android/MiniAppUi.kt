@@ -156,8 +156,11 @@ internal fun MiniAppScreen(launch: MiniAppLaunch, vm: AmoreViewModel, onClose: (
     var prepared by remember(launch.id) { mutableStateOf<MiniAppStore.Prepared?>(null) }
     var failure by remember(launch.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(launch.id) {
-        try { prepared = withContext(Dispatchers.IO) { store.prepare(launch.draft, launch.id, MiniAppBridge.INJECT_SCRIPT) } }
-        catch (_: Exception) { failure = "无法写入本机小手机文件。" }
+        try {
+            prepared = withContext(Dispatchers.IO) {
+                store.prepare(launch.draft, launch.id, MiniAppBridge.ERROR_SCRIPT + "\n" + MiniAppBridge.SCRIPT)
+            }
+        } catch (_: Exception) { failure = "无法写入本机小手机文件。" }
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         val ready = prepared
@@ -197,28 +200,7 @@ private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, v
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            val errorScript = """
-(function () {
-  function show(msg) {
-    if (document.getElementById('__amore_err')) return;
-    var d = document.createElement('div');
-    d.id = '__amore_err';
-    d.style.cssText = 'position:fixed;left:0;top:0;right:0;z-index:2147483647;padding:10px 12px;background:#b3261e;color:#fff;font:12px/1.5 monospace;white-space:pre-wrap;';
-    d.textContent = '小手机加载异常：' + msg;
-    (document.body || document.documentElement).appendChild(d);
-  }
-  window.addEventListener('error', function (e) { show((e.message || 'script error') + ' @ ' + (e.filename || '') + ':' + (e.lineno || 0)); });
-  window.addEventListener('unhandledrejection', function (e) { show('Promise: ' + (e.reason && e.reason.message ? e.reason.message : e.reason)); });
-  setTimeout(function () {
-    if (!window.PolarisRoom) show('PolarisRoom 未注入');
-    else if (!document.body || document.body.innerHTML.trim().length < 10) show('页面无内容');
-  }, 800);
-})();
-""".trimIndent()
-            val html = MiniAppStore.injectBridgeScript(
-                prepared.htmlFile.readText(Charsets.UTF_8),
-                errorScript + "\n" + MiniAppBridge.SCRIPT
-            )
+            val html = prepared.htmlFile.readText(Charsets.UTF_8)
             val client = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val url = request.url
@@ -284,6 +266,24 @@ internal class MiniAppBridge(
 ) {
     companion object {
         const val HOST_NAME = "AmoreMiniApp"
+        val ERROR_SCRIPT: String = """
+(function () {
+  function show(msg) {
+    if (document.getElementById('__amore_err')) return;
+    var d = document.createElement('div');
+    d.id = '__amore_err';
+    d.style.cssText = 'position:fixed;left:0;top:0;right:0;z-index:2147483647;padding:10px 12px;background:#b3261e;color:#fff;font:12px/1.5 monospace;white-space:pre-wrap;';
+    d.textContent = '小手机加载异常：' + msg;
+    (document.body || document.documentElement).appendChild(d);
+  }
+  window.addEventListener('error', function (e) { show((e.message || 'script error') + ' @ ' + (e.filename || '') + ':' + (e.lineno || 0)); });
+  window.addEventListener('unhandledrejection', function (e) { show('Promise: ' + (e.reason && e.reason.message ? e.reason.message : e.reason)); });
+  setTimeout(function () {
+    if (!window.PolarisRoom) show('PolarisRoom 未注入');
+    else if (!document.body || document.body.innerHTML.trim().length < 10) show('页面无内容');
+  }, 800);
+})();
+""".trimIndent()
         val SCRIPT: String = """
 (function () {
   var host = window.AmoreMiniApp;
@@ -363,7 +363,7 @@ internal class MiniAppBridge(
   };
 })();
 """.trimIndent()
-        val INJECT_SCRIPT: String = "<script>\n$SCRIPT\n</script>"
+        val INJECT_SCRIPT: String = ERROR_SCRIPT + "\n" + SCRIPT
     }
 
     @Volatile private var webView: WebView? = null
