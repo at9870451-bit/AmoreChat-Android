@@ -215,7 +215,10 @@ private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, v
   }, 800);
 })();
 """.trimIndent()
-            val html = MiniAppStore.injectBridgeScript(prepared.htmlFile.readText(Charsets.UTF_8), errorScript)
+            val html = MiniAppStore.injectBridgeScript(
+                prepared.htmlFile.readText(Charsets.UTF_8),
+                errorScript + "\n" + MiniAppBridge.SCRIPT
+            )
             val client = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val url = request.url
