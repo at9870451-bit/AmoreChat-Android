@@ -60,6 +60,17 @@ jobs:
             --notes "Signed APK built from $GITHUB_SHA" || \
           gh release upload "$TAG" "$APK" SHA256SUMS signature.txt manifest-summary.txt SOURCE-COMMIT.txt \
             --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Publish test results to release on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="android-build-${GITHUB_SHA::12}"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "AmoreChat Android ${GITHUB_SHA::12}" --notes "Failed build diagnostics for $GITHUB_SHA" >/dev/null 2>&1 || true
+          find app/build/test-results app/build/reports -type f -print0 2>/dev/null | tar --null -T - -czf /tmp/amore-test-diagnostics.tgz || true
+          if [ -s /tmp/amore-test-diagnostics.tgz ]; then
+            gh release upload "$TAG" /tmp/amore-test-diagnostics.tgz --repo "$GITHUB_REPOSITORY" --clobber
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         continue-on-error: true
