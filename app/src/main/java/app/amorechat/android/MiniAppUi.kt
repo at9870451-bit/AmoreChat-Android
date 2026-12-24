@@ -46,6 +46,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -164,10 +165,14 @@ internal fun MiniAppScreen(launch: MiniAppLaunch, vm: AmoreViewModel, onClose: (
             }
         } catch (_: Exception) { failure = "无法写入本机小手机文件。" }
     }
+    val logs = remember(launch.id) { mutableStateListOf<String>() }
+    DisposableEffect(launch.id) {
+        onDispose { MiniAppBridge.clearDebug() }
+    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         val ready = prepared
         if (ready != null) {
-            MiniAppWeb(ready, launch, vm, onClose, Modifier.fillMaxSize())
+            MiniAppWeb(ready, launch, vm, onClose, Modifier.fillMaxSize(), onStatus = { logs.add(it) })
         } else if (failure != null) {
             Column(Modifier.align(Alignment.Center).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -175,6 +180,15 @@ internal fun MiniAppScreen(launch: MiniAppLaunch, vm: AmoreViewModel, onClose: (
                 Icon(Icons.Outlined.Apps, null, Modifier.size(30.dp), tint = Color.White.copy(alpha = 0.7f))
                 Text(failure ?: "", fontSize = 14.sp, color = Color.White.copy(alpha = 0.72f),
                     textAlign = TextAlign.Center)
+            }
+        }
+        if (logs.isNotEmpty()) {
+            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                .background(AndroidColor.parseColor("#CC000000")).padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                logs.takeLast(6).forEach {
+                    Text(it.take(180), fontSize = 10.sp, color = Color.White, maxLines = 2)
+                }
             }
         }
         IconButton(onClick = onClose,
@@ -191,7 +205,8 @@ internal fun MiniAppScreen(launch: MiniAppLaunch, vm: AmoreViewModel, onClose: (
 @Composable
 @SuppressLint("JavascriptInterface")
 private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, vm: AmoreViewModel,
-                       onClose: () -> Unit, modifier: Modifier = Modifier) {
+                       onClose: () -> Unit, modifier: Modifier = Modifier,
+                       onStatus: (String) -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val store = remember(context) { MiniAppStore(context) }
@@ -206,9 +221,23 @@ private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, v
                 .addPathHandler(MINIAPP_PATH, WebViewAssetLoader.InternalStoragePathHandler(ctx, prepared.directory))
                 .build()
             val client = object : WebViewClient() {
+                override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                    MiniAppBridge.debug("start " + (url ?: ""))
+                }
+                override fun onReceivedError(view: WebView, request: WebResourceRequest?, error: android.webkit.WebResourceError) {
+                    MiniAppBridge.debug("err " + error.errorCode + " " + (request?.url?.toString() ?: "") + " " + error.description)
+                }
+                override fun onPageFinished(view: WebView, url: String?) {
+                    MiniAppBridge.debug("finish " + (url ?: ""))
+                    view.evaluateJavascript("(function(){return JSON.stringify({bridge:!!window.PolarisRoom,len:document.body?document.body.innerHTML.length:0,bg:getComputedStyle(document.body||document.documentElement).backgroundColor,title:document.title});})()") { json ->
+                        MiniAppBridge.debug("probe " + json)
+                    }
+                }
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     if (request.url.host != MINIAPP_HOST) return null
-                    return loader.shouldInterceptRequest(request.url)
+                    val resp = loader.shouldInterceptRequest(request.url)
+                    MiniAppBridge.debug("get " + request.url.path + " -> " + (resp?.statusCode ?: "null"))
+                    return resp
                 }
 
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -244,6 +273,7 @@ private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, v
             view.webViewClient = client
             view.addJavascriptInterface(bridge, MiniAppBridge.HOST_NAME)
             bridge.attach(view)
+            bridge.attachDebug { message -> onStatus(message) }
             view.loadUrl(MINIAPP_ORIGIN + MINIAPP_PATH + prepared.htmlFile.name)
             view
         },
@@ -377,6 +407,13 @@ internal class MiniAppBridge(
 
     @Volatile private var webView: WebView? = null
     @Volatile private var closed = false
+    @Volatile private var debugSink: ((String) -> Unit)? = null
+    fun clearDebug() { debugSink = null }
+    fun debug(message: String) {
+        debugSink?.invoke(message)
+        try { android.util.Log.d("AmoreMiniApp", message) } catch (_: Exception) {}
+    }
+    fun attachDebug(sink: (String) -> Unit) { debugSink = sink }
     private val history = mutableListOf<ChatMessage>()
 
     fun attach(view: WebView) { webView = view }
