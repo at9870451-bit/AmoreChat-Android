@@ -84,7 +84,7 @@ object MiniAppExtractor {
             fenceIndex++
             index = cursor + 1
         }
-        for (range in ranges.asReversed()) lines.removeAll(range)
+        for (range in ranges.asReversed()) lines.subList(range.first, range.last + 1).clear()
         return lines.joinToString("\n").trim()
     }
 
