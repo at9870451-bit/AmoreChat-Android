@@ -183,8 +183,8 @@ internal fun MiniAppScreen(launch: MiniAppLaunch, vm: AmoreViewModel, onClose: (
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
                 .background(Color(0xCC000000)).padding(6.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                logs.takeLast(6).forEach {
-                    Text(it.take(180), fontSize = 10.sp, color = Color.White, maxLines = 2)
+                logs.takeLast(10).forEach {
+                    Text(it.take(320), fontSize = 10.sp, color = Color.White, maxLines = 4)
                 }
             }
         }
@@ -226,8 +226,8 @@ private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, v
                 }
                 override fun onPageFinished(view: WebView, url: String?) {
                     bridge.debug("finish " + (url ?: ""))
-                    view.evaluateJavascript("(function(){return JSON.stringify({bridge:!!window.PolarisRoom,len:document.body?document.body.innerHTML.length:0,bg:getComputedStyle(document.body||document.documentElement).backgroundColor,title:document.title});})()") { json ->
-                        bridge.debug("probe " + json)
+                    view.evaluateJavascript("(function(){var b=document.body||document.documentElement;var ns=b.querySelectorAll('*'),vis=0;for(var i=0;i<ns.length;i++){var e=ns[i],r=e.getBoundingClientRect(),s=getComputedStyle(e);if(r.width>1&&r.height>1&&s.visibility!=='hidden'&&s.display!=='none'&&parseFloat(s.opacity||'1')>0.01)vis++;}var c=b.firstElementChild,bs=getComputedStyle(b);return 'bridge='+!!window.PolarisRoom+' len='+b.innerHTML.length+' vis='+vis+' text='+((b.innerText||b.textContent||'').trim().slice(0,100).replace(/\\s+/g,'_'))+' vw='+window.innerWidth+' vh='+window.innerHeight+' bg='+bs.backgroundColor+' op='+bs.opacity+' disp='+bs.display+' first='+(c?c.tagName+'.'+c.className:'none')+' title='+document.title+' errs='+String((window.__amore_errs||[]).join(' | ')).slice(0,220);})()") { result ->
+                        bridge.debug("probe " + result.trim('"').replace("\\n", " "))
                     }
                 }
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -304,7 +304,9 @@ internal class MiniAppBridge(
         const val HOST_NAME = "AmoreMiniApp"
         val ERROR_SCRIPT: String = """
 (function () {
+  if (!window.__amore_errs) window.__amore_errs = [];
   function show(msg) {
+    window.__amore_errs.push(String(msg));
     if (document.getElementById('__amore_err')) return;
     var d = document.createElement('div');
     d.id = '__amore_err';
