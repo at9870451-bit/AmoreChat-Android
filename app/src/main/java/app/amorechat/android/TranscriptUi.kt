@@ -142,11 +142,12 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
             items(visible, key = { it.key }, contentType = { it.kind }) { row ->
                 val message = row.message
                 val active = state.generating && message.id == last?.id
+                val launcher = LocalMiniAppLauncher.current
                 MessageRow(vm, state, row, active, expansion[message.id] ?: (!state.preferences.foldReasoning || active),
                     onReasoning = {
                         expanded[message.id] = !(expansion[message.id] ?: (!state.preferences.foldReasoning || active))
                     },
-                    onOpenMiniApp = { LocalMiniAppLauncher.current(it) })
+                    onOpenMiniApp = { launcher(it) })
             }
             if (end < rows.size) item(key = "next-window") {
                 TextButton(onClick = {

@@ -75,9 +75,6 @@ private const val MINIAPP_HOST = "appassets.androidplatform.net"
 private const val MINIAPP_ORIGIN = "https://appassets.androidplatform.net"
 private const val MINIAPP_PATH = "/miniapp/"
 
-private fun blockedResource(): WebResourceResponse =
-    WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
-
 /**
  * Entry card shown under an assistant message that delivered a mini-app
  * (an HTML fence plus an optional JSON manifest). Tapping it opens the
