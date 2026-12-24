@@ -80,11 +80,13 @@ object MiniAppExtractor {
             val fence = trimmed.takeWhile { it == marker }
             var cursor = index + 1
             while (cursor < lines.size && !closesFence(lines[cursor], fence)) cursor++
-            if (hidden.contains(fenceIndex)) ranges += index..minOf(cursor + 1, lines.size - 1)
+            if (hidden.contains(fenceIndex)) {
+                ranges += index until minOf(cursor + 1, lines.size)
+            }
             fenceIndex++
-            index = cursor + 1
+            index = minOf(cursor + 1, lines.size)
         }
-        for (range in ranges.asReversed()) lines.subList(range.first, range.last + 1).clear()
+        for (range in ranges.asReversed()) lines.subList(range.first, range.last).clear()
         return lines.joinToString("\n").trim()
     }
 
