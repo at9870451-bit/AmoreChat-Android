@@ -166,9 +166,6 @@ internal fun MiniAppScreen(launch: MiniAppLaunch, vm: AmoreViewModel, onClose: (
         } catch (_: Exception) { failure = "无法写入本机小手机文件。" }
     }
     val logs = remember(launch.id) { mutableStateListOf<String>() }
-    DisposableEffect(launch.id) {
-        onDispose { MiniAppBridge.clearDebug() }
-    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         val ready = prepared
         if (ready != null) {
