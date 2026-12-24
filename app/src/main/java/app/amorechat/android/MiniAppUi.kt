@@ -57,6 +57,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.webkit.WebViewAssetLoader
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -154,6 +156,15 @@ private fun MiniAppJsonDialog(title: String, text: String, onDismiss: () -> Unit
  */
 @Composable
 internal fun MiniAppScreen(launch: MiniAppLaunch, vm: AmoreViewModel, onClose: () -> Unit) {
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
     val context = LocalContext.current
     val store = remember(context) { MiniAppStore(context) }
     var prepared by remember(launch.id) { mutableStateOf<MiniAppStore.Prepared?>(null) }
@@ -196,6 +207,7 @@ internal fun MiniAppScreen(launch: MiniAppLaunch, vm: AmoreViewModel, onClose: (
             Icon(Icons.Outlined.ChevronLeft, contentDescription = tr("返回聊天页面"),
                 modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface)
         }
+    }
     }
 }
 
@@ -265,7 +277,13 @@ private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, v
                 setGeolocationEnabled(false)
                 mediaPlaybackRequiresUserGesture = false
                 cacheMode = WebSettings.LOAD_DEFAULT
+                useWideViewPort = false
+                loadWithOverviewMode = false
+                setSupportZoom(false)
+                builtInZoomControls = false
+                textZoom = 100
             }
+            view.setInitialScale(100)
             view.webChromeClient = WebChromeClient()
             view.webViewClient = client
             view.addJavascriptInterface(bridge, MiniAppBridge.HOST_NAME)
