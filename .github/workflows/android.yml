@@ -10,7 +10,7 @@ on:
         required: false
         default: false
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: android-${{ github.ref }}-${{ inputs.appearance_emulator && 'appearance' || 'release' }}
   cancel-in-progress: true
@@ -48,8 +48,21 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > manifest-summary.txt
           sha256sum "$APK" > SHA256SUMS
           git rev-parse HEAD > SOURCE-COMMIT.txt
+      - name: Publish signed APK to GitHub Releases
+        if: ${{ success() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          TAG="android-build-${GITHUB_SHA::12}"
+          gh release create "$TAG" "$APK" SHA256SUMS signature.txt manifest-summary.txt SOURCE-COMMIT.txt \
+            --repo "$GITHUB_REPOSITORY" --title "AmoreChat Android ${GITHUB_SHA::12}" \
+            --notes "Signed APK built from $GITHUB_SHA" || \
+          gh release upload "$TAG" "$APK" SHA256SUMS signature.txt manifest-summary.txt SOURCE-COMMIT.txt \
+            --repo "$GITHUB_REPOSITORY" --clobber
       - uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true
         with:
           name: AmoreChat-Android
           path: |
