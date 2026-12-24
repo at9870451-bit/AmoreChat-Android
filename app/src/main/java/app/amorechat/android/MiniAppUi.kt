@@ -184,7 +184,7 @@ internal fun MiniAppScreen(launch: MiniAppLaunch, vm: AmoreViewModel, onClose: (
         }
         if (logs.isNotEmpty()) {
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                .background(AndroidColor.parseColor("#CC000000")).padding(6.dp),
+                .background(Color(0xCC000000)).padding(6.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 logs.takeLast(6).forEach {
                     Text(it.take(180), fontSize = 10.sp, color = Color.White, maxLines = 2)
@@ -407,6 +407,7 @@ internal class MiniAppBridge(
 
     @Volatile private var webView: WebView? = null
     @Volatile private var closed = false
+    private val history = mutableListOf<ChatMessage>()
     @Volatile private var debugSink: ((String) -> Unit)? = null
     fun clearDebug() { debugSink = null }
     fun debug(message: String) {
@@ -414,7 +415,6 @@ internal class MiniAppBridge(
         try { android.util.Log.d("AmoreMiniApp", message) } catch (_: Exception) {}
     }
     fun attachDebug(sink: (String) -> Unit) { debugSink = sink }
-    private val history = mutableListOf<ChatMessage>()
 
     fun attach(view: WebView) { webView = view }
 
