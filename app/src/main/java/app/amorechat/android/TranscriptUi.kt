@@ -216,11 +216,12 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
                 if (user) UserMessageMenu(vm, state, message) { open ->
                     UserMessageBubble(content, renderTheme().userBubble, open = open)
                 } else Column {
-                    AssistantMessageBubble(content, renderTheme().assistantBubble)
-                    // The assistant delivered a 小手机 page: an HTML fence plus a JSON manifest.
                     val draft = remember(message.id, message.content, message.status) {
                         if (message.status == "done") MiniAppExtractor.extract(message.content) else null
                     }
+                    val shownContent = if (draft != null) MiniAppExtractor.visibleChatText(message.content) else content
+                    if (shownContent.isNotEmpty()) AssistantMessageBubble(shownContent, renderTheme().assistantBubble)
+                    // The assistant delivered a 小手机 page: an HTML fence plus a JSON manifest.
                     if (draft != null && row.end >= message.content.length) {
                         MiniAppCard(draft, onOpen = { onOpenMiniApp(MiniAppLaunch(message.id + "-" + draft.fingerprint, draft)) },
                             modifier = Modifier.padding(top = 8.dp))

@@ -6,6 +6,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class MiniAppTest {
     private val sample = """
@@ -57,5 +58,25 @@ class MiniAppTest {
         assertTrue(first.fingerprint != changed.fingerprint)
         val manifestChanged = MiniAppExtractor.extract(sample.replace("\"items\":[]", "\"items\":[1]"))!!
         assertTrue(first.fingerprint != manifestChanged.fingerprint)
+    }
+
+    @Test fun visibleChatTextHidesGeneratedCodeFences() {
+        assertNotNull(MiniAppExtractor.extract(sample))
+        val visible = MiniAppExtractor.visibleChatText(sample)
+        assertTrue(visible.contains("这台小手机给你。"))
+        assertTrue(!visible.contains("<!DOCTYPE html>"))
+        assertTrue(!visible.contains("\"items\""))
+        assertTrue(!visible.contains("```"))
+        val plain = "```kotlin\nprintln(1)\n```"
+        assertEquals(plain, MiniAppExtractor.visibleChatText(plain))
+        assertEquals("普通回复", MiniAppExtractor.visibleChatText("普通回复"))
+    }
+
+    @Test fun personaRequiresWeChatDarkUiAndRealModelChat() {
+        val persona = File("app/src/main/res/raw/persona.txt").readText(Charsets.UTF_8)
+        assertTrue(persona.contains("小手机"))
+        assertTrue(persona.contains("window.PolarisRoom"))
+        assertTrue(persona.contains("微信"))
+        assertTrue(persona.contains("严禁写死回复"))
     }
 }

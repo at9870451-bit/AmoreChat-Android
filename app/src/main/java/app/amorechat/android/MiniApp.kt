@@ -56,6 +56,38 @@ object MiniAppExtractor {
         )
     }
 
+    /** Removes the generated HTML + JSON manifest fences from a mini-app reply
+     * before rendering it in the main chat. The raw reply stays intact in
+     * history, copy and sharing; only the app code is hidden behind the card. */
+    fun visibleChatText(source: String): String {
+        val fences = fencedBlocks(source)
+        val htmlIndex = fences.indexOfLast { looksLikeHTML(it) || isHTMLFence(it) }
+        if (htmlIndex < 0) return source
+        val jsonIndex = fences.indexOfLast(::isJSONFence)
+        val hidden = hashSetOf(htmlIndex)
+        if (jsonIndex >= 0) hidden += jsonIndex
+        val lines = source.split("\n").toMutableList()
+        val ranges = mutableListOf<IntRange>()
+        var index = 0
+        var fenceIndex = 0
+        while (index < lines.size) {
+            val trimmed = lines[index].trim { it == ' ' || it == '\t' || it == '\r' }
+            if (!trimmed.startsWith("```") && !trimmed.startsWith("~~~")) {
+                index++
+                continue
+            }
+            val marker = trimmed[0]
+            val fence = trimmed.takeWhile { it == marker }
+            var cursor = index + 1
+            while (cursor < lines.size && !closesFence(lines[cursor], fence)) cursor++
+            if (hidden.contains(fenceIndex)) ranges += index..minOf(cursor + 1, lines.size - 1)
+            fenceIndex++
+            index = cursor + 1
+        }
+        for (range in ranges.asReversed()) lines.removeAll(range)
+        return lines.joinToString("\n").trim()
+    }
+
     /** Fenced blocks (``` or ~~~): a closing fence is the same marker run with nothing but whitespace after it. */
     fun fencedBlocks(source: String): List<Fence> {
         val result = mutableListOf<Fence>()

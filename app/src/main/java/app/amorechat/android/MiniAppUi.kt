@@ -34,6 +34,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -182,12 +183,12 @@ internal fun MiniAppScreen(launch: MiniAppLaunch, vm: AmoreViewModel, onClose: (
                 }
             }
             IconButton(onClick = onClose,
-                modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding()
-                    .padding(top = 6.dp, end = 12.dp).size(44.dp).clip(CircleShape)
+                modifier = Modifier.align(Alignment.TopStart).statusBarsPadding()
+                    .padding(top = 4.dp, start = 8.dp).size(28.dp).clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.86f))
                     .border(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), CircleShape)) {
-                Icon(Icons.Outlined.ChevronRight, contentDescription = tr("返回聊天页面"),
-                    modifier = Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurface)
+                Icon(Icons.Outlined.ChevronLeft, contentDescription = tr("返回聊天页面"),
+                    modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface)
             }
         }
     }
