@@ -74,7 +74,7 @@ class MiniAppTest {
 
     @Test fun personaRequiresWeChatDarkUiAndRealModelChat() {
         val persona = File(System.getProperty("user.dir"), "app/src/main/res/raw/persona.txt")
-        assertTrue(persona.isFile) { "missing ${persona.absolutePath}" }
+        assertTrue("missing ${persona.absolutePath}", persona.isFile)
         val text = persona.readText(Charsets.UTF_8)
         assertTrue(text.contains("小手机"))
         assertTrue(text.contains("window.PolarisRoom"))
