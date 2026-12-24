@@ -8,7 +8,6 @@ import android.os.Looper
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -42,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,16 +62,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.webkit.WebViewAssetLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.ByteArrayInputStream
+
+val LocalMiniAppLauncher = compositionLocalOf<(MiniAppLaunch) -> Unit>(defaultFactory = { {} })
 
 private const val MINIAPP_HOST = "appassets.androidplatform.net"
 private const val MINIAPP_ORIGIN = "https://appassets.androidplatform.net"
@@ -164,29 +162,26 @@ internal fun MiniAppScreen(launch: MiniAppLaunch, vm: AmoreViewModel, onClose: (
         try { prepared = withContext(Dispatchers.IO) { store.prepare(launch.draft, launch.id, MiniAppBridge.INJECT_SCRIPT) } }
         catch (_: Exception) { failure = "无法写入本机小手机文件。" }
     }
-    Dialog(onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            val ready = prepared
-            if (ready != null) {
-                MiniAppWeb(ready, launch, vm, onClose, Modifier.fillMaxSize())
-            } else if (failure != null) {
-                Column(Modifier.align(Alignment.Center).padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Outlined.Apps, null, Modifier.size(30.dp), tint = Color.White.copy(alpha = 0.7f))
-                    Text(failure ?: "", fontSize = 14.sp, color = Color.White.copy(alpha = 0.72f),
-                        textAlign = TextAlign.Center)
-                }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        val ready = prepared
+        if (ready != null) {
+            MiniAppWeb(ready, launch, vm, onClose, Modifier.fillMaxSize())
+        } else if (failure != null) {
+            Column(Modifier.align(Alignment.Center).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Outlined.Apps, null, Modifier.size(30.dp), tint = Color.White.copy(alpha = 0.7f))
+                Text(failure ?: "", fontSize = 14.sp, color = Color.White.copy(alpha = 0.72f),
+                    textAlign = TextAlign.Center)
             }
-            IconButton(onClick = onClose,
-                modifier = Modifier.align(Alignment.TopStart).statusBarsPadding()
-                    .padding(top = 4.dp, start = 8.dp).size(28.dp).clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.86f))
-                    .border(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), CircleShape)) {
-                Icon(Icons.Outlined.ChevronLeft, contentDescription = tr("返回聊天页面"),
-                    modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface)
-            }
+        }
+        IconButton(onClick = onClose,
+            modifier = Modifier.align(Alignment.TopStart).statusBarsPadding()
+                .padding(top = 4.dp, start = 8.dp).size(28.dp).clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.86f))
+                .border(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), CircleShape)) {
+            Icon(Icons.Outlined.ChevronLeft, contentDescription = tr("返回聊天页面"),
+                modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface)
         }
     }
 }
@@ -205,28 +200,26 @@ private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, v
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            val loader = WebViewAssetLoader.Builder()
-                .addPathHandler(MINIAPP_PATH, WebViewAssetLoader.InternalStoragePathHandler(ctx, prepared.directory))
-                .build()
+            val errorScript = """
+(function () {
+  function show(msg) {
+    if (document.getElementById('__amore_err')) return;
+    var d = document.createElement('div');
+    d.id = '__amore_err';
+    d.style.cssText = 'position:fixed;left:0;top:0;right:0;z-index:2147483647;padding:10px 12px;background:#b3261e;color:#fff;font:12px/1.5 monospace;white-space:pre-wrap;';
+    d.textContent = '小手机加载异常：' + msg;
+    (document.body || document.documentElement).appendChild(d);
+  }
+  window.addEventListener('error', function (e) { show((e.message || 'script error') + ' @ ' + (e.filename || '') + ':' + (e.lineno || 0)); });
+  window.addEventListener('unhandledrejection', function (e) { show('Promise: ' + (e.reason && e.reason.message ? e.reason.message : e.reason)); });
+  setTimeout(function () {
+    if (!window.PolarisRoom) show('PolarisRoom 未注入');
+    else if (!document.body || document.body.innerHTML.trim().length < 10) show('页面无内容');
+  }, 800);
+})();
+""".trimIndent()
+            val html = MiniAppStore.injectBridgeScript(prepared.htmlFile.readText(Charsets.UTF_8), errorScript)
             val client = object : WebViewClient() {
-                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                    val url = request.url
-                    if (url.host != MINIAPP_HOST) return blockedResource()
-                    val path = url.path.orEmpty()
-                    // Some generated pages use index.html, others index.htm; both resolve
-                    // to the same local file written by MiniAppStore.prepare().
-                    val direct = if (path == MINIAPP_PATH + "index.html" || path == MINIAPP_PATH + "index.htm" || path == MINIAPP_PATH) {
-                        prepared.htmlFile.readBytes()
-                    } else {
-                        loader.shouldInterceptRequest(url)?.data?.use { it.readBytes() }
-                    }
-                    val bytes = direct ?: return blockedResource()
-                    val mime = if (path.endsWith(".json", ignoreCase = true)) "application/json"
-                        else if (path.endsWith(".css", ignoreCase = true)) "text/css"
-                        else if (path.endsWith(".js", ignoreCase = true)) "application/javascript"
-                        else "text/html"
-                    return WebResourceResponse(mime, "utf-8", 200, "OK", emptyMap(), ByteArrayInputStream(bytes))
-                }
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val url = request.url
                     if (url.host == MINIAPP_HOST) return false
@@ -260,7 +253,7 @@ private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, v
             view.webViewClient = client
             view.addJavascriptInterface(bridge, MiniAppBridge.HOST_NAME)
             bridge.attach(view)
-            view.loadUrl(MINIAPP_ORIGIN + MINIAPP_PATH + prepared.htmlFile.name)
+            view.loadDataWithBaseURL(MINIAPP_ORIGIN + MINIAPP_PATH, html, "text/html", "utf-8", null)
             view
         },
         update = {},

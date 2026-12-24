@@ -108,6 +108,8 @@ fun AmoreApp(vm: AmoreViewModel) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize()) {
             OperitStatusBarPaint(ThemeManager.config)
+            var openedMiniApp by remember { mutableStateOf<MiniAppLaunch?>(null) }
+            CompositionLocalProvider(LocalMiniAppLauncher provides { openedMiniApp = it }) {
             Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 when {
                     contextPage == "persona" -> PersonaScreen(vm) { contextPage = "" }
@@ -218,6 +220,8 @@ fun AmoreApp(vm: AmoreViewModel) {
                         })
                 }
             }
+            }
+            openedMiniApp?.let { launch -> MiniAppScreen(launch, vm) { openedMiniApp = null } }
             }
         }
         }

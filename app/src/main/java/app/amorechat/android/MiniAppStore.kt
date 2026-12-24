@@ -99,7 +99,8 @@ internal class MiniAppStore(context: Context) {
          * version and `onPageStarted` evaluateJavascript can race inline scripts. */
         fun injectBridgeScript(html: String, bridgeScript: String): String {
             val marker = "<!--amore-miniapp-bridge-injected-->"
-            if (html.contains(marker, ignoreCase = true)) return html
+            val isErrorScript = bridgeScript.contains("window.addEventListener")
+            if (!isErrorScript && html.contains(marker, ignoreCase = true)) return html
             val tag = "$marker\n<script>\n$bridgeScript\n</script>"
             val lower = html.lowercase()
             // Inject right after <head ...> so the bridge exists before any inline page script.

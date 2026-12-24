@@ -69,7 +69,6 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
     val messages = state.current?.messages.orEmpty()
     val session = state.currentSessionId
     val expanded = remember(session) { mutableStateMapOf<String, Boolean>() }
-    var openedMiniApp by remember(session) { mutableStateOf<MiniAppLaunch?>(null) }
     val expansion = expanded.toMap()
     val o=renderTheme().operit
     OperitObserveGeneration(state)
@@ -147,7 +146,7 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
                     onReasoning = {
                         expanded[message.id] = !(expansion[message.id] ?: (!state.preferences.foldReasoning || active))
                     },
-                    onOpenMiniApp = { openedMiniApp = it })
+                    onOpenMiniApp = { LocalMiniAppLauncher.current(it) })
             }
             if (end < rows.size) item(key = "next-window") {
                 TextButton(onClick = {
@@ -169,7 +168,6 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
                 }
             }
         }
-        openedMiniApp?.let { launch -> MiniAppScreen(launch, vm) { openedMiniApp = null } }
     }
 }
 
