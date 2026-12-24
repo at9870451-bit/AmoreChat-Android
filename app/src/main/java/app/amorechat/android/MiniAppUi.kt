@@ -1,5 +1,6 @@
 package app.amorechat.android
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
@@ -193,6 +194,7 @@ internal fun MiniAppScreen(launch: MiniAppLaunch, vm: AmoreViewModel, onClose: (
 }
 
 @Composable
+@SuppressLint("JavascriptInterface")
 private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, vm: AmoreViewModel,
                        onClose: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
