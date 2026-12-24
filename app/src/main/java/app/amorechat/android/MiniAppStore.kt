@@ -22,13 +22,19 @@ internal class MiniAppStore(context: Context) {
     class Prepared(val directory: File, val htmlFile: File)
 
     /** Writes index.html and manifest.json only when their content changed, so
-     * reopening an app never resets its saved state. */
+     * reopening an app never resets its saved state. Android WebView's file://
+     * loader sniffs HTML via the extension: index.htm for <!DOCTYPE html>,
+     * index.html for plain HTML fragments (some models omit the doctype). */
     fun prepare(draft: MiniAppDraft, id: String): Prepared {
         val directory = directory(id)
         if (!directory.exists()) directory.mkdirs()
-        val htmlFile = File(directory, "index.html")
-        val htmlBytes = draft.html.toByteArray(Charsets.UTF_8)
+        val html = draft.html
+        val fileName = if (html.contains("<!doctype html", ignoreCase = true)) "index.htm" else "index.html"
+        val htmlFile = File(directory, fileName)
+        val htmlBytes = html.toByteArray(Charsets.UTF_8)
         if (!htmlFile.isFile || !htmlFile.readBytes().contentEquals(htmlBytes)) htmlFile.writeBytes(htmlBytes)
+        val legacy = File(directory, if (fileName == "index.htm") "index.html" else "index.htm")
+        if (legacy.isFile) legacy.delete()
         val manifestText = draft.manifestText
         if (manifestText != null) {
             val manifestFile = File(directory, "manifest.json")

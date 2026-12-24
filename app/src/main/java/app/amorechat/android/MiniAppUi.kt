@@ -78,7 +78,6 @@ import java.io.ByteArrayInputStream
 private const val MINIAPP_HOST = "appassets.androidplatform.net"
 private const val MINIAPP_ORIGIN = "https://appassets.androidplatform.net"
 private const val MINIAPP_PATH = "/miniapp/"
-private const val MINIAPP_URL = MINIAPP_ORIGIN + MINIAPP_PATH + "index.html"
 
 private fun blockedResource(): WebResourceResponse =
     WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
@@ -216,7 +215,20 @@ private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, v
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val url = request.url
                     if (url.host != MINIAPP_HOST) return blockedResource()
-                    return loader.shouldInterceptRequest(url) ?: blockedResource()
+                    val path = url.path.orEmpty()
+                    // Some generated pages use index.html, others index.htm; both resolve
+                    // to the same local file written by MiniAppStore.prepare().
+                    val direct = if (path == MINIAPP_PATH + "index.html" || path == MINIAPP_PATH + "index.htm" || path == MINIAPP_PATH) {
+                        prepared.htmlFile.readBytes()
+                    } else {
+                        loader.shouldInterceptRequest(url)?.data?.use { it.readBytes() }
+                    }
+                    val bytes = direct ?: return blockedResource()
+                    val mime = if (path.endsWith(".json", ignoreCase = true)) "application/json"
+                        else if (path.endsWith(".css", ignoreCase = true)) "text/css"
+                        else if (path.endsWith(".js", ignoreCase = true)) "application/javascript"
+                        else "text/html"
+                    return WebResourceResponse(mime, "utf-8", 200, "OK", emptyMap(), ByteArrayInputStream(bytes))
                 }
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val url = request.url
@@ -261,7 +273,7 @@ private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, v
             view.webViewClient = client
             view.addJavascriptInterface(bridge, MiniAppBridge.HOST_NAME)
             bridge.attach(view)
-            view.loadUrl(MINIAPP_URL)
+            view.loadUrl(MINIAPP_ORIGIN + MINIAPP_PATH + prepared.htmlFile.name)
             view
         },
         update = {},

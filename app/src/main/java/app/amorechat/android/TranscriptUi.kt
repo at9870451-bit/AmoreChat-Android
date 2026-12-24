@@ -219,16 +219,19 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
                     val draft = remember(message.id, message.content, message.status) {
                         if (message.status == "done") MiniAppExtractor.extract(message.content) else null
                     }
-                    val shownContent = if (draft != null) MiniAppExtractor.visibleChatText(message.content) else content
+                    val shownContent = if (draft != null) {
+                        if (row.firstBlock) MiniAppExtractor.visibleChatText(message.content) else ""
+                    } else content
                     if (shownContent.isNotEmpty()) AssistantMessageBubble(shownContent, renderTheme().assistantBubble)
                     // The assistant delivered a 小手机 page: an HTML fence plus a JSON manifest.
-                    if (draft != null && row.end >= message.content.length) {
+                    if (draft != null) {
                         MiniAppCard(draft, onOpen = { onOpenMiniApp(MiniAppLaunch(message.id + "-" + draft.fingerprint, draft)) },
                             modifier = Modifier.padding(top = 8.dp))
                     }
                 }
             }
             RowKind.Actions -> Column(horizontalAlignment=if(user)Alignment.End else Alignment.Start) {
+                if (!user && row.end >= message.content.length) WebSourcesChip(message.sources)
                 OperitMessageMetadata(message,state)
                 if (user) UserMessageActions(vm, state, message) else MessageActions(vm, state, message, active)
             }
@@ -355,14 +358,6 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
                     Text(message.failure.ifBlank { tr("回复已中断，已有内容已保留。") },
                         color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
                     if (last) TextButton(onClick = { vm.continueReply(message.id) }, enabled = !state.generating && state.selectedModel != null) { Text(tr("继续回复")) }
-                }
-            }
-        }
-        if (message.sources.isNotEmpty()) {
-            MutedNote(tr("参考来源 · 仅点击时在浏览器打开"))
-            message.sources.forEachIndexed { index, source ->
-                TextButton(onClick = { openHttps(context, source.url) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("${index + 1}. ${source.title.ifBlank { source.url }}")
                 }
             }
         }

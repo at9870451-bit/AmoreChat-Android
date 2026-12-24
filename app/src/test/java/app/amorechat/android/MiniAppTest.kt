@@ -81,4 +81,20 @@ class MiniAppTest {
         assertTrue(text.contains("微信"))
         assertTrue(text.contains("严禁写死回复"))
     }
+
+    @Test fun sanitizedWebSourcesMatchIosRules() {
+        val sources = listOf(
+            WebSource("Example", "https://example.com/a"),
+            WebSource("Example", "https://example.com/a"),
+            WebSource("", "http://news.cn/item"),
+            WebSource("Bad", "javascript:alert(1)"),
+            WebSource("Bad", "https://user:pw@example.com/")
+        )
+        val safe = sanitizedWebSources(sources)
+        assertEquals(2, safe.size)
+        assertEquals("Example", safe[0].title)
+        assertEquals("example.com", safe[0].host)
+        assertEquals("news.cn", safe[1].host)
+        assertEquals(null, safe[1].title)
+    }
 }
