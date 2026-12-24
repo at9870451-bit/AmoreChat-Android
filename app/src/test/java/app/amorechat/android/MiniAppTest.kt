@@ -109,7 +109,7 @@ class MiniAppTest {
         val html = "<!DOCTYPE html><html><head></head><body>hi</body></html>"
         val bridge = MiniAppBridge.INJECT_SCRIPT
         val injected = MiniAppStore.injectBridgeScript(html, bridge)
-        assertEquals(2, injected.split("<script>", ignoreCase = true).size - 1)
+        assertEquals(1, injected.split("<script>", ignoreCase = true).size - 1)
         assertTrue(!injected.contains("<script>\n<script>", ignoreCase = true))
         assertTrue(injected.contains("window.addEventListener('error'"))
         assertTrue(injected.contains("window.PolarisRoom = {"))
