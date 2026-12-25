@@ -283,7 +283,7 @@ private fun MiniAppWebView(prepared: MiniAppStore.Prepared, launch: MiniAppLaunc
             // container settles on first frame. Re-assert the CSS viewport
             // once laid out so 100vh / fixed elements resolve correctly.
             view.postDelayed({
-                if (!closed && view.isAttachedToWindow) {
+                if (view.isAttachedToWindow) {
                     view.evaluateJavascript("window.dispatchEvent(new Event('resize'));", null)
                 }
             }, 150L)
