@@ -221,7 +221,10 @@ fun AmoreApp(vm: AmoreViewModel) {
                 }
             }
             }
-            openedMiniApp?.let { launch -> MiniAppScreen(launch, vm) { openedMiniApp = null } }
+            openedMiniApp?.let { launch ->
+                MiniAppActivity.open(LocalContext.current, launch)
+                openedMiniApp = null
+            }
             }
         }
         }

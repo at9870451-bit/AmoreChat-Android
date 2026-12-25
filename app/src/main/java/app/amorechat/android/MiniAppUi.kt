@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,8 +56,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.webkit.WebViewAssetLoader
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -149,38 +146,39 @@ private fun MiniAppJsonDialog(title: String, text: String, onDismiss: () -> Unit
     )
 }
 
-/**
- * Full-screen host for a mini-app generated in chat. The page fills the
- * screen, and the top-right `>` button always returns to the chat page,
- * whatever page the HTML itself is showing.
- */
 @Composable
-internal fun MiniAppScreen(launch: MiniAppLaunch, vm: AmoreViewModel, onClose: () -> Unit) {
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(
-            dismissOnBackPress = true,
-            dismissOnClickOutside = false,
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = true
-        )
-    ) {
+@SuppressLint("JavascriptInterface")
+internal fun MiniAppWeb(
+    draft: MiniAppDraft,
+    appId: String,
+    vm: AmoreViewModel,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    onStatus: (String) -> Unit = {},
+) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val store = remember(context) { MiniAppStore(context) }
-    var prepared by remember(launch.id) { mutableStateOf<MiniAppStore.Prepared?>(null) }
-    var failure by remember(launch.id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(launch.id) {
+    var prepared by remember(appId) { mutableStateOf<MiniAppStore.Prepared?>(null) }
+    var failure by remember(appId) { mutableStateOf<String?>(null) }
+    val launch = remember(draft, appId) { MiniAppLaunch(appId, draft) }
+    val bridge = remember(appId) {
+        MiniAppBridge(scope, store, appId, draft, { history -> vm.miniAppReply(history) }, onClose)
+    }
+    LaunchedEffect(appId) {
         try {
             prepared = withContext(Dispatchers.IO) {
-                store.prepare(launch.draft, launch.id, MiniAppBridge.ERROR_SCRIPT + "\n" + MiniAppBridge.SCRIPT)
+                store.prepare(draft, appId, MiniAppBridge.ERROR_SCRIPT + "\n" + MiniAppBridge.SCRIPT)
             }
-        } catch (_: Exception) { failure = "无法写入本机小手机文件。" }
+        } catch (_: Exception) {
+            failure = "无法写入本机小手机文件。"
+        }
     }
-    val logs = remember(launch.id) { mutableStateListOf<String>() }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    val logs = remember(appId) { mutableStateListOf<String>() }
+    Box(modifier.background(Color.Black)) {
         val ready = prepared
         if (ready != null) {
-            MiniAppWeb(ready, launch, vm, onClose, Modifier.fillMaxSize(), onStatus = { logs.add(it) })
+            MiniAppWebView(ready, launch, vm, bridge, onClose, Modifier.fillMaxSize(), onStatus = { logs.add(it) })
         } else if (failure != null) {
             Column(Modifier.align(Alignment.Center).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -199,29 +197,15 @@ internal fun MiniAppScreen(launch: MiniAppLaunch, vm: AmoreViewModel, onClose: (
                 }
             }
         }
-        IconButton(onClick = onClose,
-            modifier = Modifier.align(Alignment.TopStart).statusBarsPadding()
-                .padding(top = 4.dp, start = 8.dp).size(28.dp).clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.86f))
-                .border(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), CircleShape)) {
-            Icon(Icons.Outlined.ChevronLeft, contentDescription = tr("返回聊天页面"),
-                modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface)
-        }
-    }
     }
 }
 
 @Composable
 @SuppressLint("JavascriptInterface")
-private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, vm: AmoreViewModel,
-                       onClose: () -> Unit, modifier: Modifier = Modifier,
-                       onStatus: (String) -> Unit = {}) {
+private fun MiniAppWebView(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, vm: AmoreViewModel,
+                           bridge: MiniAppBridge, onClose: () -> Unit, modifier: Modifier = Modifier,
+                           onStatus: (String) -> Unit = {}) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val store = remember(context) { MiniAppStore(context) }
-    val bridge = remember(launch.id) {
-        MiniAppBridge(scope, store, launch.id, launch.draft, { history -> vm.miniAppReply(history) }, onClose)
-    }
     DisposableEffect(launch.id) { onDispose { bridge.close() } }
     AndroidView(
         modifier = modifier,
@@ -283,17 +267,26 @@ private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, v
                 builtInZoomControls = false
                 textZoom = 100
             }
-            // Do NOT call setInitialScale(100): with a non-default initial scale
-            // some WebView versions treat 100% as 1 CSS px per physical px,
-            // making window.innerWidth equal to the raw screen width (1290)
-            // instead of ~430dp and pushing the whole page off-screen.
-            // Scale 0 (default) honors display density and the page's viewport meta.
+            // Honor the page's <meta name="viewport"> and let Android WebView
+            // derive CSS px from display density (as WKWebView does on iOS).
+            // Never setInitialScale(100) or enable overview mode: on some
+            // WebViews that makes 1 CSS px = 1 physical px, so innerWidth
+            // becomes the raw screen width (1290) and the page is scaled off
+            // the screen. OpenMinis uses the same WebViewAssetLoader path.
             view.webChromeClient = WebChromeClient()
             view.webViewClient = client
             view.addJavascriptInterface(bridge, MiniAppBridge.HOST_NAME)
             bridge.attach(view)
             bridge.attachDebug { message -> onStatus(message) }
             view.loadUrl(MINIAPP_ORIGIN + MINIAPP_PATH + prepared.htmlFile.name)
+            // Android WebView does not always dispatch a resize when its
+            // container settles on first frame. Re-assert the CSS viewport
+            // once laid out so 100vh / fixed elements resolve correctly.
+            view.postDelayed({
+                if (!closed && view.isAttachedToWindow) {
+                    view.evaluateJavascript("window.dispatchEvent(new Event('resize'));", null)
+                }
+            }, 150L)
             view
         },
         update = {},

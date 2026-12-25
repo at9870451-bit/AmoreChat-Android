@@ -150,8 +150,12 @@ internal class MiniAppStore(context: Context) {
             if (!lower.contains("<meta charset=")) {
                 html = insertInHead(html, "<meta charset=\"utf-8\">")
             }
-            if (!lower.contains("name=\"viewport\"") && !lower.contains("name='viewport'")) {
-                html = insertInHead(html, "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">")
+            val viewportTag = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">"
+            val viewportMeta = Regex("(?is)<meta\\b[^>]*name\\s*=\\s*['\"]viewport['\"][^>]*>")
+            html = if (viewportMeta.containsMatchIn(html)) {
+                html.replace(viewportMeta, viewportTag)
+            } else {
+                insertInHead(html, viewportTag)
             }
             html = html.replace(Regex("(?is)<style([^>]*)>(.*?)</style>")) { match ->
                 "<style${match.groupValues[1]}>" + cssFallbacks(match.groupValues[2]) + "</style>"
