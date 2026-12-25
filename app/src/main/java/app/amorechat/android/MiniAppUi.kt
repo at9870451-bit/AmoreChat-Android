@@ -162,7 +162,7 @@ internal fun MiniAppScreen(launch: MiniAppLaunch, vm: AmoreViewModel, onClose: (
             dismissOnBackPress = true,
             dismissOnClickOutside = false,
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
+            decorFitsSystemWindows = true
         )
     ) {
     val context = LocalContext.current
@@ -238,7 +238,7 @@ private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, v
                 }
                 override fun onPageFinished(view: WebView, url: String?) {
                     bridge.debug("finish " + (url ?: ""))
-                    view.evaluateJavascript("(function(){var b=document.body||document.documentElement;var ns=b.querySelectorAll('*'),vis=0;for(var i=0;i<ns.length;i++){var e=ns[i],r=e.getBoundingClientRect(),s=getComputedStyle(e);if(r.width>1&&r.height>1&&s.visibility!=='hidden'&&s.display!=='none'&&parseFloat(s.opacity||'1')>0.01)vis++;}var c=b.firstElementChild,bs=getComputedStyle(b);return 'bridge='+!!window.PolarisRoom+' len='+b.innerHTML.length+' vis='+vis+' text='+((b.innerText||b.textContent||'').trim().slice(0,100).replace(/\\s+/g,'_'))+' vw='+window.innerWidth+' vh='+window.innerHeight+' bg='+bs.backgroundColor+' op='+bs.opacity+' disp='+bs.display+' first='+(c?c.tagName+'.'+c.className:'none')+' title='+document.title+' errs='+String((window.__amore_errs||[]).join(' | ')).slice(0,220);})()") { result ->
+                    view.evaluateJavascript("(function(){var b=document.body||document.documentElement;var ns=b.querySelectorAll('*'),vis=0;for(var i=0;i<ns.length;i++){var e=ns[i],r=e.getBoundingClientRect(),s=getComputedStyle(e);if(r.width>1&&r.height>1&&s.visibility!=='hidden'&&s.display!=='none'&&parseFloat(s.opacity||'1')>0.01)vis++;}var c=b.firstElementChild,bs=getComputedStyle(b);return 'bridge='+!!window.PolarisRoom+' len='+b.innerHTML.length+' vis='+vis+' text='+((b.innerText||b.textContent||'').trim().slice(0,100).replace(/\\s+/g,'_'))+' vw='+window.innerWidth+' vh='+window.innerHeight+' dpr='+window.devicePixelRatio+' scale='+(window.visualViewport?window.visualViewport.scale:1)+' cw='+document.documentElement.clientWidth+' bg='+bs.backgroundColor+' op='+bs.opacity+' disp='+bs.display+' first='+(c?c.tagName+'.'+c.className:'none')+' title='+document.title+' errs='+String((window.__amore_errs||[]).join(' | ')).slice(0,220);})()") { result ->
                         bridge.debug("probe " + result.trim('"').replace("\\n", " "))
                     }
                 }
@@ -277,13 +277,17 @@ private fun MiniAppWeb(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, v
                 setGeolocationEnabled(false)
                 mediaPlaybackRequiresUserGesture = false
                 cacheMode = WebSettings.LOAD_DEFAULT
-                useWideViewPort = false
+                useWideViewPort = true
                 loadWithOverviewMode = false
                 setSupportZoom(false)
                 builtInZoomControls = false
                 textZoom = 100
             }
-            view.setInitialScale(100)
+            // Do NOT call setInitialScale(100): with a non-default initial scale
+            // some WebView versions treat 100% as 1 CSS px per physical px,
+            // making window.innerWidth equal to the raw screen width (1290)
+            // instead of ~430dp and pushing the whole page off-screen.
+            // Scale 0 (default) honors display density and the page's viewport meta.
             view.webChromeClient = WebChromeClient()
             view.webViewClient = client
             view.addJavascriptInterface(bridge, MiniAppBridge.HOST_NAME)
