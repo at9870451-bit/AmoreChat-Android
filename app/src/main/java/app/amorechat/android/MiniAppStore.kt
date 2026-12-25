@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Environment
 import android.util.Base64
 import java.io.File
+import java.util.Locale
 
 /**
  * Local storage for generated mini-apps. Each app lives in
@@ -30,7 +31,7 @@ internal class MiniAppStore(context: Context) {
     fun prepare(draft: MiniAppDraft, id: String, bridgeScript: String): Prepared {
         val directory = directory(id)
         if (!directory.exists()) directory.mkdirs()
-        val html = injectBridgeScript(draft.html, bridgeScript)
+        val html = injectBridgeScript(androidCompatibleHtml(draft.html), bridgeScript)
         val fileName = if (draft.html.contains("<!doctype html", ignoreCase = true)) "index.htm" else "index.html"
         val htmlFile = File(directory, fileName)
         val htmlBytes = html.toByteArray(Charsets.UTF_8)
@@ -109,7 +110,7 @@ internal class MiniAppStore(context: Context) {
                 if (close >= 0) clean = clean.substring(0, close)
             }
             val tag = "$marker\n<script>\n${clean.trim()}\n</script>"
-            val lower = html.lowercase()
+            val lower = html.lowercase(Locale.ROOT)
             // Inject right after <head ...> so the bridge exists before any inline page script.
             val headOpen = lower.indexOf("<head")
             if (headOpen >= 0) {
@@ -127,6 +128,110 @@ internal class MiniAppStore(context: Context) {
                 if (openEnd >= 0) return html.substring(0, openEnd + 1) + "\n" + tag + html.substring(openEnd + 1)
             }
             return tag + "\n" + html
+        }
+
+        /**
+         * Normalizes assistant-generated HTML for Android's system WebView,
+         * which on many devices is older than the CSS/JS features models emit.
+         *
+         * The most common cause of an apparently blank mini-app is that the
+         * root layout relies on 100dvh / inset:0 / min() and the WebView drops
+         * the entire declaration, collapsing the container to zero height while
+         * the body background still paints. We add plain-CSS fallbacks for
+         * every such declaration plus a load-time layout repair, without
+         * changing the page's design on modern WebViews.
+         */
+        fun androidCompatibleHtml(raw: String): String {
+            var html = raw.replace("\uFEFF", "")
+            if (!html.lowercase(Locale.ROOT).startsWith("<!doctype html")) {
+                html = "<!DOCTYPE html>\n" + html
+            }
+            val lower = html.lowercase(Locale.ROOT)
+            if (!lower.contains("<meta charset=")) {
+                html = insertInHead(html, "<meta charset=\"utf-8\">")
+            }
+            if (!lower.contains("name=\"viewport\"") && !lower.contains("name='viewport'")) {
+                html = insertInHead(html, "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">")
+            }
+            html = html.replace(Regex("(?is)<style([^>]*)>(.*?)</style>")) { match ->
+                "<style${match.groupValues[1]}>" + cssFallbacks(match.groupValues[2]) + "</style>"
+            }
+            // A last-resort repair if the page still collapsed: runs before the
+            // bridge probe and never overrides a correctly laid-out page.
+            val repair = """
+<style>html,body{width:100%;height:100%;margin:0;min-height:100%;}</style>
+<script>
+(function(){
+  function fix(){
+    var b=document.body||document.documentElement;if(!b)return;
+    var r=b.firstElementChild;
+    if(r&&r.getBoundingClientRect().height<8){
+      var nodes=b.querySelectorAll('*');
+      for(var i=0;i<nodes.length;i++){
+        var e=nodes[i],s=e.style,cs=window.getComputedStyle(e);
+        if(cs.position==='absolute'&&(!e.offsetHeight||!e.offsetWidth)){
+          if(!s.top&&!s.bottom)s.top='0';
+          if(!s.left&&!s.right)s.left='0';
+          if(!s.right&&!s.width)s.right='0';
+          if(!s.bottom&&!s.height)s.bottom='0';
+        }
+        if(cs.height==='0px'&&/100dvh|100svh|100lvh/.test(e.className||''))s.height='100vh';
+      }
+      if(!s.height)s.height='100vh';
+    }
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',fix);
+  else fix();
+})();
+</script>
+""".trimIndent()
+            val closeBody = html.lowercase(Locale.ROOT).lastIndexOf("</body")
+            return if (closeBody >= 0) {
+                html.substring(0, closeBody) + "\n" + repair + "\n" + html.substring(closeBody)
+            } else {
+                html + "\n" + repair
+            }
+        }
+
+        /** Add vh / top-right-bottom-left fallbacks immediately before newer CSS declarations. */
+        internal fun cssFallbacks(css: String): String {
+            val decl = Regex("([a-z-]+)\\s*:\\s*([^;{}]+)(\\s*[!]important)?\\s*;", RegexOption.IGNORE_CASE)
+            return decl.replace(css) { m ->
+                val prop = m.groupValues[1]
+                val value = m.groupValues[2].trim()
+                val important = m.groupValues[3]
+                val extra = mutableListOf<String>()
+                if (Regex("(?i)\\b\\d+(?:\\.\\d+)?(?:dvh|svh|lvh)\\b").containsMatchIn(value)) {
+                    val fallback = value.replace(Regex("(?i)(\\d+(?:\\.\\d+)?)(dvh|svh|lvh)"), "$1vh")
+                    if (!fallback.equals(value, ignoreCase = true)) extra += "$prop:$fallback$important;"
+                }
+                if (prop.equals("inset", ignoreCase = true)) {
+                    val parts = value.split(Regex("\\s+")).filter { it.isNotEmpty() }
+                    if (parts.size in 1..4) {
+                        val top = parts[0]
+                        val right = if (parts.size >= 2) parts[1] else top
+                        val bottom = if (parts.size >= 3) parts[2] else top
+                        val left = if (parts.size >= 4) parts[3] else right
+                        extra += "top:$top$important;right:$right$important;bottom:$bottom$important;left:$left$important;"
+                    }
+                }
+                (extra.joinToString(" ") + "$prop:$value$important;")
+            }
+        }
+
+        private fun insertInHead(html: String, tag: String): String {
+            val lower = html.lowercase(Locale.ROOT)
+            val headOpen = lower.indexOf("<head")
+            if (headOpen >= 0) {
+                val openEnd = html.indexOf('>', headOpen + 5)
+                if (openEnd >= 0) return html.substring(0, openEnd + 1) + "\n" + tag + html.substring(openEnd + 1)
+            }
+            val htmlOpen = lower.indexOf("<html")
+            if (htmlOpen >= 0) {
+                val openEnd = html.indexOf('>', htmlOpen + 5)
+                if (openEnd >= 0) return html.substring(0, openEnd + 1) + "\n<head>" + tag + "</head>" + html.substring(openEnd + 1)
+            }
+            return "<head>" + tag + "</head>\n" + html
         }
 
         fun safeComponent(raw: String): String {

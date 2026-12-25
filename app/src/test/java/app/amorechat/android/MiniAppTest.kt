@@ -116,8 +116,26 @@ class MiniAppTest {
         assertEquals(injected, MiniAppStore.injectBridgeScript(injected, bridge))
     }
 
-    @Test fun personaRequiresWeChatDarkUiAndRealModelChat() {
-        val persona = File(System.getProperty("user.dir"), "src/main/res/raw/persona.txt")
+    @Test fun androidCompatibleHtmlAddsVhInsetAndViewportFallbacks() {
+        val raw = """
+            <html><head><style>
+            body{height:100dvh;inset:0 0 0 0;}
+            .phone{position:absolute;inset:0;max-height:100dvh;width:min(390px,100vw);}
+            </style></head><body><div class="phone">hi</div></body></html>
+        """.trimIndent()
+        val out = MiniAppStore.androidCompatibleHtml(raw)
+        assertTrue(out.startsWith("<!DOCTYPE html>"))
+        assertTrue(out.contains("<meta charset=\"utf-8\">"))
+        assertTrue(out.contains("name=\"viewport\""))
+        assertTrue(out.contains("height:100vh;height:100dvh;"))
+        assertTrue(out.contains("top:0;right:0;bottom:0;left:0;inset:0 0 0 0;"))
+        assertTrue(out.contains("max-height:100vh;max-height:100dvh;"))
+        assertTrue(out.contains("width:100%"))
+        assertTrue(out.contains("1vh"))
+        assertTrue(out.contains("DOMContentLoaded"))
+    }
+
+    @Test fun personaRequiresWeChatDarkUiAndRealModelChat() {        val persona = File(System.getProperty("user.dir"), "src/main/res/raw/persona.txt")
         assertTrue("missing ${persona.absolutePath}", persona.isFile)
         val text = persona.readText(Charsets.UTF_8)
         assertTrue(text.contains("小手机"))
