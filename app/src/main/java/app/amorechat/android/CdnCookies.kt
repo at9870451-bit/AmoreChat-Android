@@ -15,7 +15,7 @@ object CdnCookies {
         val current = webView.url ?: return false
         if (current != origin) return false
         val ua = webView.settings.userAgentString.orEmpty()
-        val cookies = CookieManager.getInstance().getCookie("${origin.url}/").orEmpty()
+        val cookies = CookieManager.getInstance().getCookie("$origin/").orEmpty()
         val filtered = filter(cookies, ua)
         proofs = if (filtered == null) proofs - origin else proofs + (origin to filtered)
         return filtered != null
