@@ -28,10 +28,10 @@ internal class MiniAppStore(context: Context) {
      * index.html for plain HTML fragments (some models omit the doctype).
      * The `window.PolarisRoom` bridge script is inlined into the HTML head so
      * generated pages can call it without depending on WebView version hooks. */
-    fun prepare(draft: MiniAppDraft, id: String, bridgeScript: String): Prepared {
+    fun prepare(draft: MiniAppDraft, id: String, bridgeScript: String, cssWidthPx: Int = 0, cssHeightPx: Int = 0): Prepared {
         val directory = directory(id)
         if (!directory.exists()) directory.mkdirs()
-        val html = injectBridgeScript(androidCompatibleHtml(draft.html), bridgeScript)
+        val html = injectBridgeScript(androidCompatibleHtml(draft.html, cssWidthPx, cssHeightPx), bridgeScript)
         val fileName = if (draft.html.contains("<!doctype html", ignoreCase = true)) "index.htm" else "index.html"
         val htmlFile = File(directory, fileName)
         val htmlBytes = html.toByteArray(Charsets.UTF_8)
@@ -141,7 +141,7 @@ internal class MiniAppStore(context: Context) {
          * every such declaration plus a load-time layout repair, without
          * changing the page's design on modern WebViews.
          */
-        fun androidCompatibleHtml(raw: String): String {
+        fun androidCompatibleHtml(raw: String, cssWidthPx: Int = 0, cssHeightPx: Int = 0): String {
             var html = raw.replace("\uFEFF", "")
             if (!html.lowercase(Locale.ROOT).startsWith("<!doctype html")) {
                 html = "<!DOCTYPE html>\n" + html
@@ -150,12 +150,24 @@ internal class MiniAppStore(context: Context) {
             if (!lower.contains("<meta charset=")) {
                 html = insertInHead(html, "<meta charset=\"utf-8\">")
             }
-            val viewportTag = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">"
+            // Explicit CSS-pixel size from Android's display density. Some OEM
+            // WebViews report raw physical pixels (1290x2796) as innerWidth,
+            // pushing a 390px-designed page off-screen. Anchoring width/height
+            // to dp makes CSS pixels match iOS WKWebView points.
+            val viewportContent = if (cssWidthPx > 0 && cssHeightPx > 0) {
+                "width=$cssWidthPx, height=$cssHeightPx, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+            } else {
+                "width=device-width, initial-scale=1, viewport-fit=cover"
+            }
+            val viewportTag = "<meta name=\"viewport\" content=\"$viewportContent\">"
             val viewportMeta = Regex("(?is)<meta\\b[^>]*name\\s*=\\s*['\"]viewport['\"][^>]*>")
             html = if (viewportMeta.containsMatchIn(html)) {
                 html.replace(viewportMeta, viewportTag)
             } else {
                 insertInHead(html, viewportTag)
+            }
+            if (cssWidthPx > 0 && cssHeightPx > 0) {
+                html = insertInHead(html, "<style>html,body{width:${cssWidthPx}px!important;height:${cssHeightPx}px!important;max-width:${cssWidthPx}px;overflow:hidden;}</style>")
             }
             html = html.replace(Regex("(?is)<style([^>]*)>(.*?)</style>")) { match ->
                 "<style${match.groupValues[1]}>" + cssFallbacks(match.groupValues[2]) + "</style>"

@@ -143,6 +143,14 @@ class MiniAppTest {
         assertEquals(1, Regex("(?i)<meta\\b[^>]*name=['\"]viewport['\"]", RegexOption.IGNORE_CASE).findAll(out).count())
         assertTrue(out.contains("content=\"width=device-width, initial-scale=1, viewport-fit=cover\""))
         assertTrue(!out.contains("width=1290"))
+        val sized = MiniAppStore.androidCompatibleHtml(
+            "<html><head><meta name='viewport' content='width=1290, initial-scale=1.0'>" +
+                "<style>body{height:100dvh;}</style></head><body>ok</body></html>",
+            cssWidthPx = 412, cssHeightPx = 915,
+        )
+        assertTrue(sized.contains("content=\"width=412, height=915, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover\""))
+        assertTrue(sized.contains("width:412px!important"))
+        assertTrue(!sized.contains("width=1290"))
     }
 
     @Test fun androidCompatibleHtmlFallsBackFractionalDynamicViewportUnits() {

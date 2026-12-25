@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -165,10 +166,17 @@ internal fun MiniAppWeb(
     val bridge = remember(appId) {
         MiniAppBridge(scope, store, appId, draft, { history -> vm.miniAppReply(history) }, onClose)
     }
+    val metrics = context.resources.displayMetrics
+    val cssWidthPx = maxOf(320, (metrics.widthPixels / metrics.density).roundToInt())
+    val cssHeightPx = maxOf(480, (metrics.heightPixels / metrics.density).roundToInt())
     LaunchedEffect(appId) {
         try {
             prepared = withContext(Dispatchers.IO) {
-                store.prepare(draft, appId, MiniAppBridge.ERROR_SCRIPT + "\n" + MiniAppBridge.SCRIPT)
+                store.prepare(
+                    draft, appId,
+                    MiniAppBridge.ERROR_SCRIPT + "\n" + MiniAppBridge.SCRIPT,
+                    cssWidthPx, cssHeightPx,
+                )
             }
         } catch (_: Exception) {
             failure = "无法写入本机小手机文件。"
