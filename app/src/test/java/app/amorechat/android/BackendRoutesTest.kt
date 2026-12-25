@@ -74,7 +74,7 @@ class BackendRoutesTest {
                 else -> reply(request, 200, "<html>challenge</html>")
             }
         }.build()
-        val routes = BackendRoutes(probe) { now }
+        val routes = BackendRoutes(probe, clock = { now })
         assertEquals(BACKUP_BACKEND_ORIGIN, routes.select())
         primaryReady = true
         now += 16_000
