@@ -271,9 +271,9 @@ internal class MiniAppStore(context: Context) {
             if (value.isEmpty()) return raw
             val suffix = if (important) " !important" else ""
             val extra = mutableListOf<String>()
-            if (Regex("\\b\\d+(?:\\.\\d+)?(?:dvh|svh|lvh)\\b", RegexOption.IGNORE_CASE).containsMatchIn(value)) {
+            if (Regex("\\d+(?:\\.\\d+)?(?:dvh|svh|lvh)\\b", RegexOption.IGNORE_CASE).containsMatchIn(value)) {
                 val fallback = value.replace(
-                    Regex("(\\d+(?:\\.\\d+)?)(dvh|svh|lvh)", RegexOption.IGNORE_CASE), "$1vh"
+                    Regex("(\\d+(?:\\.\\d+)?)(dvh|svh|lvh)\\b", RegexOption.IGNORE_CASE), "$1vh"
                 )
                 if (!fallback.equals(value, ignoreCase = true)) extra += "$prop: $fallback$suffix;"
             }
