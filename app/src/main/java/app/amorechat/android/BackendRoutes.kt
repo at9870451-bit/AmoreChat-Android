@@ -17,6 +17,8 @@ internal const val BACKEND_ENDPOINTS_PATH = "/api/v1/public/endpoints"
 internal const val ENDPOINT_CACHE_KEY = "dynamic_endpoints_v1"
 private const val SERVER_MODEL_PATH = "/api/v1/ai"
 
+private val ALLOWED_ENDPOINT_HOSTS = setOf("ww.uc0.cn", "www.daykai.asia", "api.daykai.asia")
+
 /** Validate an HTTPS origin delivered by the server's hot-update endpoint. */
 internal fun validEndpointOrigin(raw: String): String? {
     val trimmed = raw.trim().trimEnd('/')
@@ -24,6 +26,7 @@ internal fun validEndpointOrigin(raw: String): String? {
     val uri = try { URI(trimmed) } catch (_: Exception) { return null }
     if (uri.scheme != "https" || uri.rawUserInfo != null || uri.port !in listOf(-1, 443) ||
         uri.host.isNullOrEmpty() || uri.rawPath.isNotEmpty() || uri.rawQuery != null || uri.fragment != null) return null
+    if (uri.host.lowercase() !in ALLOWED_ENDPOINT_HOSTS) return null
     return trimmed.lowercase()
 }
 

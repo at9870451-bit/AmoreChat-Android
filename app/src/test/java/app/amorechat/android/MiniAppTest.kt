@@ -131,8 +131,15 @@ class MiniAppTest {
         assertTrue(out.contains("top: 0; right: 0; bottom: 0; left: 0; inset:0 0 0 0;"))
         assertTrue(out.contains("max-height: 100vh; max-height:100dvh;"))
         assertTrue(out.contains("width:100%"))
-        assertTrue(out.contains("1vh"))
+        assertTrue(out.contains("height: 100vh;"))
         assertTrue(out.contains("DOMContentLoaded"))
+    }
+
+    @Test fun androidCompatibleHtmlFallsBackFractionalDynamicViewportUnits() {
+        val out = MiniAppStore.androidCompatibleHtml(
+            "<html><head><style>.x{height:1dvh;</style></head><body>ok</body></html>"
+        )
+        assertTrue(out.contains("height: 1vh;"))
     }
 
     @Test fun androidCompatibleHtmlLeavesDataUrisAndCalcIntact() {
