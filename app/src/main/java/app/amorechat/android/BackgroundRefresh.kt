@@ -112,8 +112,8 @@ class AnonymousPublicConfigWorker(context: Context, params: WorkerParameters) : 
         try {
             withTimeout(26_000L) {
                 withContext(Dispatchers.IO) {
+                    BackendRoutes.shared.refreshEndpoints()
                     val origin = BackendRoutes.shared.select()
-                        BackendRoutes.shared.refreshEndpoints()
                     val request = Request.Builder().url(origin + BackgroundRefreshPolicy.PATH)
                         .get().header("Accept", "application/json").header("Cache-Control", "no-store").build()
                     useCall(client.newCall(request)) { response ->
