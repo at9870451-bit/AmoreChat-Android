@@ -163,22 +163,23 @@ internal class MiniAppStore(context: Context) {
 <script>
 (function(){
   function fix(){
-    var b=document.body||document.documentElement;if(!b)return;
-    var r=b.firstElementChild;
-    if(r&&r.getBoundingClientRect().height<8){
-      var nodes=b.querySelectorAll('*');
-      for(var i=0;i<nodes.length;i++){
-        var e=nodes[i],s=e.style,cs=window.getComputedStyle(e);
-        if(cs.position==='absolute'&&(!e.offsetHeight||!e.offsetWidth)){
-          if(!s.top&&!s.bottom)s.top='0';
-          if(!s.left&&!s.right)s.left='0';
-          if(!s.right&&!s.width)s.right='0';
-          if(!s.bottom&&!s.height)s.bottom='0';
-        }
-        if(cs.height==='0px'&&/100dvh|100svh|100lvh/.test(e.className||''))s.height='100vh';
+    var b=document.body;if(!b)return;
+    var r=b.firstElementChild;if(!r)return;
+    if(r.getBoundingClientRect().height>=8)return;
+    document.documentElement.style.height='100%';
+    b.style.height='100%';
+    b.style.width='100%';
+    var nodes=b.querySelectorAll('*');
+    for(var i=0;i<nodes.length;i++){
+      var e=nodes[i],cs=window.getComputedStyle(e),st=e.style;
+      if(cs.position==='absolute'||cs.position==='fixed'){
+        if(cs.top==='auto'&&cs.bottom==='auto')st.top='0';
+        if(cs.left==='auto'&&cs.right==='auto')st.left='0';
+        if(e.offsetWidth===0&&cs.right==='auto')st.right='0';
+        if(e.offsetHeight===0&&cs.bottom==='auto')st.bottom='0';
       }
-      if(!s.height)s.height='100vh';
     }
+    if(r.getBoundingClientRect().height<8){r.style.height='100vh';r.style.minHeight='100vh';}
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',fix);
   else fix();
@@ -195,28 +196,100 @@ internal class MiniAppStore(context: Context) {
 
         /** Add vh / top-right-bottom-left fallbacks immediately before newer CSS declarations. */
         internal fun cssFallbacks(css: String): String {
-            val decl = Regex("([a-z-]+)\\s*:\\s*([^;{}]+)(\\s*[!]important)?\\s*;", RegexOption.IGNORE_CASE)
-            return decl.replace(css) { m ->
-                val prop = m.groupValues[1]
-                val value = m.groupValues[2].trim()
-                val important = m.groupValues[3]
-                val extra = mutableListOf<String>()
-                if (Regex("(?i)\\b\\d+(?:\\.\\d+)?(?:dvh|svh|lvh)\\b").containsMatchIn(value)) {
-                    val fallback = value.replace(Regex("(?i)(\\d+(?:\\.\\d+)?)(dvh|svh|lvh)"), "$1vh")
-                    if (!fallback.equals(value, ignoreCase = true)) extra += "$prop:$fallback$important;"
+            val out = StringBuilder(css.length + 256)
+            val buf = StringBuilder()
+            var quote = '\u0000'
+            var inComment = false
+            var parens = 0
+            var i = 0
+            while (i < css.length) {
+                val c = css[i]
+                if (inComment) {
+                    buf.append(c)
+                    if (c == '/' && i > 0 && css[i - 1] == '*') inComment = false
+                    i++
+                    continue
                 }
-                if (prop.equals("inset", ignoreCase = true)) {
-                    val parts = value.split(Regex("\\s+")).filter { it.isNotEmpty() }
-                    if (parts.size in 1..4) {
-                        val top = parts[0]
-                        val right = if (parts.size >= 2) parts[1] else top
-                        val bottom = if (parts.size >= 3) parts[2] else top
-                        val left = if (parts.size >= 4) parts[3] else right
-                        extra += "top:$top$important;right:$right$important;bottom:$bottom$important;left:$left$important;"
+                if (quote != '\u0000') {
+                    buf.append(c)
+                    if (c == '\\' && i + 1 < css.length) {
+                        buf.append(css[i + 1])
+                        i += 2
+                        continue
                     }
+                    if (c == quote) quote = '\u0000'
+                    i++
+                    continue
                 }
-                (extra.joinToString(" ") + "$prop:$value$important;")
+                if (c == '/' && i + 1 < css.length && css[i + 1] == '*') {
+                    buf.append("/*")
+                    inComment = true
+                    i += 2
+                    continue
+                }
+                if (c == '"' || c == '\'') {
+                    quote = c
+                    buf.append(c)
+                    i++
+                    continue
+                }
+                if (c == '(') {
+                    parens++
+                    buf.append(c)
+                    i++
+                    continue
+                }
+                if (c == ')') {
+                    if (parens > 0) parens--
+                    buf.append(c)
+                    i++
+                    continue
+                }
+                if (parens == 0 && (c == ';' || c == '}' || c == '{')) {
+                    val raw = buf.toString()
+                    if (c != '{') out.append(declarationFallbacks(raw)) else out.append(raw)
+                    out.append(c)
+                    buf.setLength(0)
+                    i++
+                    continue
+                }
+                buf.append(c)
+                i++
             }
+            out.append(buf)
+            return out.toString()
+        }
+
+        private fun declarationFallbacks(raw: String): String {
+            val colon = raw.indexOf(':')
+            if (colon <= 0) return raw
+            val prop = raw.substring(0, colon).trim().lowercase(Locale.ROOT)
+            if (!Regex("^(--)?[a-z][a-z0-9-]*$").matches(prop)) return raw
+            var value = raw.substring(colon + 1).trim()
+            val important = value.endsWith("!important", ignoreCase = true)
+            if (important) value = value.substring(0, value.length - 10).trim()
+            if (value.isEmpty()) return raw
+            val suffix = if (important) " !important" else ""
+            val extra = mutableListOf<String>()
+            if (Regex("\\b\\d+(?:\\.\\d+)?(?:dvh|svh|lvh)\\b", RegexOption.IGNORE_CASE).containsMatchIn(value)) {
+                val fallback = value.replace(
+                    Regex("(\\d+(?:\\.\\d+)?)(dvh|svh|lvh)", RegexOption.IGNORE_CASE), "$1vh"
+                )
+                if (!fallback.equals(value, ignoreCase = true)) extra += "$prop: $fallback$suffix;"
+            }
+            // inset:0 → top/right/bottom/left. Only when the value is plain
+            // lengths/keywords; calc() or var() is left untouched.
+            if (prop == "inset") {
+                val parts = value.split(Regex("\\s+")).filter { it.isNotEmpty() }
+                if (parts.size in 1..4 && parts.none { it.contains('(') || it.contains(')') }) {
+                    val top = parts[0]
+                    val right = if (parts.size >= 2) parts[1] else top
+                    val bottom = if (parts.size >= 3) parts[2] else top
+                    val left = if (parts.size >= 4) parts[3] else right
+                    extra += "top: $top$suffix; right: $right$suffix; bottom: $bottom$suffix; left: $left$suffix;"
+                }
+            }
+            return if (extra.isEmpty()) raw else extra.joinToString(" ") + " " + raw
         }
 
         private fun insertInHead(html: String, tag: String): String {

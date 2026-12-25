@@ -127,12 +127,23 @@ class MiniAppTest {
         assertTrue(out.startsWith("<!DOCTYPE html>"))
         assertTrue(out.contains("<meta charset=\"utf-8\">"))
         assertTrue(out.contains("name=\"viewport\""))
-        assertTrue(out.contains("height:100vh;height:100dvh;"))
-        assertTrue(out.contains("top:0;right:0;bottom:0;left:0;inset:0 0 0 0;"))
-        assertTrue(out.contains("max-height:100vh;max-height:100dvh;"))
+        assertTrue(out.contains("height: 100vh; height:100dvh;"))
+        assertTrue(out.contains("top: 0; right: 0; bottom: 0; left: 0; inset:0 0 0 0;"))
+        assertTrue(out.contains("max-height: 100vh; max-height:100dvh;"))
         assertTrue(out.contains("width:100%"))
         assertTrue(out.contains("1vh"))
         assertTrue(out.contains("DOMContentLoaded"))
+    }
+
+    @Test fun androidCompatibleHtmlLeavesDataUrisAndCalcIntact() {
+        val raw = """<html><head><style>
+            .a{background:url("data:image/svg+xml;base64,AA==");inset:calc(1px + 2px);}
+            .b{content:"x;y";width:100dvw;}
+        </style></head><body>ok</body></html>"""
+        val out = MiniAppStore.androidCompatibleHtml(raw)
+        assertTrue(out.contains("data:image/svg+xml;base64,AA=="))
+        assertTrue(out.contains("inset:calc(1px + 2px)"))
+        assertTrue(out.contains("content:\"x;y\""))
     }
 
     @Test fun personaRequiresWeChatDarkUiAndRealModelChat() {        val persona = File(System.getProperty("user.dir"), "src/main/res/raw/persona.txt")
