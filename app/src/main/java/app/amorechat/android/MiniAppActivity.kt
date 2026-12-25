@@ -59,7 +59,8 @@ internal class MiniAppActivity : ComponentActivity() {
             if (active == null) {
                 finish()
             } else {
-                AmoreTheme(vm.state.value.preferences) {
+                val preferences = vm.state.collectAsState().value.preferences
+                AmoreTheme(preferences) {
                     Box(Modifier.fillMaxSize().background(Color.Black)) {
                         MiniAppWeb(
                             draft = active.draft,
