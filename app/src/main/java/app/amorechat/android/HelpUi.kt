@@ -119,7 +119,8 @@ internal fun PrivacyUi() {
 /** Exact same-origin public image paths only, never the authenticated API/CDN client. */
 internal fun allowsPublicHelpImage(value: String): Boolean = runCatching {
     val u = java.net.URI(value)
-    validEndpointOrigin(value) != null && u.rawQuery == null && u.rawFragment == null &&
+    val origin = u.scheme + "://" + u.authority
+    validEndpointOrigin(origin) != null && u.rawQuery == null && u.rawFragment == null &&
         u.rawPath.matches(Regex("/api/v1/public/(help-image|ad-image)/[0-9a-f-]{36}\\.(png|jpg)"))
 }.getOrDefault(false)
 
