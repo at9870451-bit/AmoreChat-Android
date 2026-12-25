@@ -45,7 +45,6 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -155,7 +154,6 @@ internal fun MiniAppWeb(
     vm: AmoreViewModel,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    onStatus: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -182,11 +180,10 @@ internal fun MiniAppWeb(
             failure = "无法写入本机小手机文件。"
         }
     }
-    val logs = remember(appId) { mutableStateListOf<String>() }
     Box(modifier.background(Color.Black)) {
         val ready = prepared
         if (ready != null) {
-            MiniAppWebView(ready, launch, vm, bridge, onClose, Modifier.fillMaxSize(), onStatus = { logs.add(it) })
+            MiniAppWebView(ready, launch, vm, bridge, onClose, Modifier.fillMaxSize())
         } else if (failure != null) {
             Column(Modifier.align(Alignment.Center).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -196,23 +193,13 @@ internal fun MiniAppWeb(
                     textAlign = TextAlign.Center)
             }
         }
-        if (logs.isNotEmpty()) {
-            Column(Modifier.align(Alignment.TopStart).fillMaxWidth()
-                .background(Color(0xCC000000)).padding(start = 48.dp, top = 30.dp, end = 6.dp, bottom = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                logs.takeLast(6).forEach {
-                    Text(it.take(400), fontSize = 10.sp, color = Color.White, maxLines = 4)
-                }
-            }
-        }
     }
 }
 
 @Composable
 @SuppressLint("JavascriptInterface")
 private fun MiniAppWebView(prepared: MiniAppStore.Prepared, launch: MiniAppLaunch, vm: AmoreViewModel,
-                           bridge: MiniAppBridge, onClose: () -> Unit, modifier: Modifier = Modifier,
-                           onStatus: (String) -> Unit = {}) {
+                           bridge: MiniAppBridge, onClose: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     DisposableEffect(launch.id) { onDispose { bridge.close() } }
     AndroidView(
@@ -222,22 +209,9 @@ private fun MiniAppWebView(prepared: MiniAppStore.Prepared, launch: MiniAppLaunc
                 .addPathHandler(MINIAPP_PATH, WebViewAssetLoader.InternalStoragePathHandler(ctx, prepared.directory))
                 .build()
             val client = object : WebViewClient() {
-                override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-                    bridge.debug("start " + (url ?: ""))
-                }
-                override fun onReceivedError(view: WebView, request: WebResourceRequest?, error: android.webkit.WebResourceError) {
-                    bridge.debug("err " + error.errorCode + " " + (request?.url?.toString() ?: "") + " " + error.description)
-                }
-                override fun onPageFinished(view: WebView, url: String?) {
-                    bridge.debug("finish " + (url ?: ""))
-                    view.evaluateJavascript("(function(){var b=document.body||document.documentElement;var ns=b.querySelectorAll('*'),vis=0,shown=[];for(var i=0;i<ns.length;i++){var e=ns[i],r=e.getBoundingClientRect(),s=getComputedStyle(e);if(r.width>1&&r.height>1&&s.visibility!=='hidden'&&s.display!=='none'&&parseFloat(s.opacity||'1')>0.01){vis++;if(shown.length<4)shown.push(e.tagName+'.'+e.className+'@'+Math.round(r.left)+','+Math.round(r.top)+','+Math.round(r.width)+'x'+Math.round(r.height));}}var c=b.firstElementChild,bs=getComputedStyle(b);var vp=document.querySelector('meta[name=viewport]');return 'bridge='+!!window.PolarisRoom+' len='+b.innerHTML.length+' vis='+vis+' nodes='+shown.join(';')+' text='+((b.innerText||b.textContent||'').trim().slice(0,80).replace(/\\s+/g,'_'))+' vw='+window.innerWidth+' vh='+window.innerHeight+' dpr='+window.devicePixelRatio+' scale='+(window.visualViewport?window.visualViewport.scale:1)+' cw='+document.documentElement.clientWidth+' meta='+(vp?vp.content:'NONE')+' bg='+bs.backgroundColor+' op='+bs.opacity+' disp='+bs.display+' title='+document.title+' errs='+String((window.__amore_errs||[]).join(' | ')).slice(0,220);})()") { result ->
-                        bridge.debug("probe " + result.trim('"').replace("\\n", " "))
-                    }
-                }
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     if (request.url.host != MINIAPP_HOST) return null
                     val resp = loader.shouldInterceptRequest(request.url)
-                    bridge.debug("get " + request.url.path + " -> " + (resp?.statusCode ?: "null"))
                     return resp
                 }
 
@@ -275,17 +249,10 @@ private fun MiniAppWebView(prepared: MiniAppStore.Prepared, launch: MiniAppLaunc
                 builtInZoomControls = false
                 textZoom = 100
             }
-            // Honor the page's <meta name="viewport"> and let Android WebView
-            // derive CSS px from display density (as WKWebView does on iOS).
-            // Never setInitialScale(100) or enable overview mode: on some
-            // WebViews that makes 1 CSS px = 1 physical px, so innerWidth
-            // becomes the raw screen width (1290) and the page is scaled off
-            // the screen. OpenMinis uses the same WebViewAssetLoader path.
             view.webChromeClient = WebChromeClient()
             view.webViewClient = client
             view.addJavascriptInterface(bridge, MiniAppBridge.HOST_NAME)
             bridge.attach(view)
-            bridge.attachDebug { message -> onStatus(message) }
             view.loadUrl(MINIAPP_ORIGIN + MINIAPP_PATH + prepared.htmlFile.name)
             // Android WebView does not always dispatch a resize when its
             // container settles on first frame. Re-assert the CSS viewport
@@ -338,7 +305,10 @@ internal class MiniAppBridge(
     (document.body || document.documentElement).appendChild(d);
   }
   window.addEventListener('error', function (e) { show((e.message || 'script error') + ' @ ' + (e.filename || '') + ':' + (e.lineno || 0)); });
-  window.addEventListener('unhandledrejection', function (e) { show('Promise: ' + (e.reason && e.reason.message ? e.reason.message : e.reason)); });
+  window.addEventListener('unhandledrejection', function (e) {
+    var msg = (e.reason && e.reason.message ? e.reason.message : e.reason);
+    if (String(msg).indexOf('PolarisRoom') >= 0 || /chat|AI|回复|模型|请求失败|未登录|网络|timeout/i.test(String(msg))) show('Promise: ' + msg);
+  });
   setTimeout(function () {
     if (!window.PolarisRoom) show('PolarisRoom 未注入');
     else if (!document.body || document.body.innerHTML.trim().length < 10) show('页面无内容');
@@ -490,6 +460,7 @@ internal class MiniAppBridge(
         if (id.isEmpty()) return error("无效的请求")
         val prompt = body.optString("message").trim()
         if (prompt.isEmpty()) return JSONObject().put("text", "").toString()
+        val main = Handler(Looper.getMainLooper())
         synchronized(history) { history.add(ChatMessage(role = "user", content = prompt)) }
         val outgoing = synchronized(history) { history.toList() }
         scope.launch {
@@ -497,14 +468,14 @@ internal class MiniAppBridge(
                 val answer = reply(outgoing).trim()
                 if (closed) return@launch
                 synchronized(history) { history.add(ChatMessage(role = "assistant", content = answer)) }
-                deliver(id, JSONObject().put("text", answer))
+                main.post { deliver(id, JSONObject().put("text", answer)) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 synchronized(history) {
                     if (history.lastOrNull()?.role == "user") history.removeAt(history.lastIndex)
                 }
-                if (!closed) deliverError(id, failure.message ?: "请求失败")
+                if (!closed) main.post { deliverError(id, failure.message ?: "请求失败") }
             }
         }
         return "{}"
