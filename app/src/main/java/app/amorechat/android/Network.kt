@@ -105,10 +105,10 @@ private fun RequestBody.oneShot(): RequestBody = object : RequestBody() {
     override fun isOneShot() = true
 }
 
-private fun serverBuilder(origin: BackendOrigin, path: String, token: String? = null): Request.Builder {
+private fun serverBuilder(origin: String, path: String, token: String? = null): Request.Builder {
     if (!(path.startsWith("/api/v1/") || path.startsWith("/api/v2/")) || path.contains("..") ||
         path.any { it.isWhitespace() || it.isISOControl() || it in "?#%\\" }) throw localFailure("validation")
-    val builder = Request.Builder().url(origin.url + path).header("Accept", "application/json")
+    val builder = Request.Builder().url(origin + path).header("Accept", "application/json")
         .header("Cache-Control", "no-store").header("User-Agent", "AmoreChat-Android/$APP_VERSION")
     if (token != null) bearer(builder, token)
     CdnCookies.snapshot(origin)?.let { builder.header("Cookie", it.cookie).header("User-Agent", it.userAgent) }
@@ -116,7 +116,7 @@ private fun serverBuilder(origin: BackendOrigin, path: String, token: String? = 
 }
 
 internal fun serverRequest(path: String, token: String? = null, json: JSONObject? = null,
-                           origin: BackendOrigin = BackendOrigin.PRIMARY): Request {
+                           origin: String = DEFAULT_ENDPOINT_ORIGINS.first()): Request {
     val builder = serverBuilder(origin, path, token)
     if (json != null) builder.post(json.toString().toRequestBody(JSON_TYPE).oneShot())
     return builder.build()
@@ -173,7 +173,7 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
         requestWithOrigin(path, token, body, empty).first
 
     private suspend fun requestWithOrigin(path: String, token: String? = null, body: JSONObject? = null,
-                                          empty: Boolean = false): Pair<JSONObject, BackendOrigin> = networkBoundary {
+                                          empty: Boolean = false): Pair<JSONObject, String> = networkBoundary {
         val origin = routes.select()
         useCall(server.newCall(serverRequest(path, token, body, origin))) { responseJson(it, true, empty) } to origin
     }
@@ -227,14 +227,14 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
         val (o, origin) = requestWithOrigin("/api/v1/public/config")
         val image=o.optString("adImageUrl").takeIf { it.matches(Regex("/api/v1/public/(ad-image|help-image)/[0-9a-f-]{36}\\.(png|jpg)")) }.orEmpty()
         return PublicConfig(requiredLong(o, "signupTokenBonus"), requiredLong(o, "inviteTokenBonus"),o.optBoolean("adEnabled",false),
-            o.optString("adTitle").take(120),safeSourceUrl(o.optString("adLink")).orEmpty(),if(image.isEmpty())"" else origin.url + image)
+            o.optString("adTitle").take(120),safeSourceUrl(o.optString("adLink")).orEmpty(),if(image.isEmpty())"" else origin + image)
     }
     override suspend fun help(): HelpPage {
         val (o, origin) = requestWithOrigin("/api/v1/public/help")
         val a = o.optJSONArray("images") ?: JSONArray()
         val images = (0 until minOf(a.length(), 8)).mapNotNull { i ->
             val p = a.opt(i) as? String ?: return@mapNotNull null
-            if (p.matches(Regex("/api/v1/public/(help-image|ad-image)/[0-9a-f-]{36}\\.(png|jpg)"))) origin.url + p else null
+            if (p.matches(Regex("/api/v1/public/(help-image|ad-image)/[0-9a-f-]{36}\\.(png|jpg)"))) origin + p else null
         }
         val qq = o.optString("qqLink").let { s -> safeSourceUrl(s)?.takeIf { URI(it).host.lowercase().let { h -> h == "qq.com" || h.endsWith(".qq.com") } }.orEmpty() }
         return HelpPage(o.optString("title").take(120), o.optString("body").take(20_000), images, o.optString("qqGroup").take(32), qq)

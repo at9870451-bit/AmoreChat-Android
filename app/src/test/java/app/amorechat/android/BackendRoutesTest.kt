@@ -26,10 +26,10 @@ class BackendRoutesTest {
             reply(request, 200, """{"status":"ok"}""")
         }.build()
         val routes = BackendRoutes(probe)
-        assertEquals(BackendOrigin.PRIMARY, routes.select())
-        assertEquals(BackendOrigin.PRIMARY, routes.select())
+        assertEquals(BACKEND_ORIGIN, routes.select())
+        assertEquals(BACKEND_ORIGIN, routes.select())
         val health = requests.single()
-        assertEquals(BackendOrigin.PRIMARY.healthUrl, health.url.toString())
+        assertEquals("$BACKEND_ORIGIN$BACKEND_HEALTH_PATH", health.url.toString())
         assertEquals("GET", health.method)
         assertNull(health.body)
         assertNull(health.header("Authorization"))
@@ -42,7 +42,7 @@ class BackendRoutesTest {
         val probe = isolatedClient().newBuilder().addInterceptor { chain ->
             val request = chain.request()
             probes += request
-            if (request.url.host == BackendOrigin.PRIMARY.host) throw SSLPeerUnverifiedException("Fixture mismatch")
+            if (request.url.host == BACKEND_ORIGIN.removePrefix("https://")) throw SSLPeerUnverifiedException("Fixture mismatch")
             reply(request, 200, """{"status":"ok"}""")
         }.build()
         val server = isolatedClient().newBuilder().addInterceptor { chain ->
@@ -55,7 +55,7 @@ class BackendRoutesTest {
             api.createMembershipOrder("SYNTHETIC_TOKEN", 1, "test")
             fail("Expected failure")
         } catch (_: AppFailure) { }
-        assertEquals(listOf(BackendOrigin.PRIMARY.healthUrl, BackendOrigin.BACKUP.healthUrl), probes.map { it.url.toString() })
+        assertEquals(listOf("$BACKEND_ORIGIN$BACKEND_HEALTH_PATH", "$BACKUP_BACKEND_ORIGIN$BACKEND_HEALTH_PATH"), probes.map { it.url.toString() })
         assertTrue(probes.all { it.method == "GET" && it.header("Cookie") == null && it.header("Authorization") == null })
         val actual = sent.single()
         assertEquals("$BACKUP_BACKEND_ORIGIN/api/v1/membership/orders", actual.url.toString())
@@ -70,15 +70,15 @@ class BackendRoutesTest {
         val probe = isolatedClient().newBuilder().addInterceptor { chain ->
             val request = chain.request()
             when {
-                request.url.host == BackendOrigin.BACKUP.host || primaryReady -> reply(request, 200, """{"status":"ok"}""")
+                request.url.host == BACKUP_BACKEND_ORIGIN.removePrefix("https://") || primaryReady -> reply(request, 200, """{"status":"ok"}""")
                 else -> reply(request, 200, "<html>challenge</html>")
             }
         }.build()
         val routes = BackendRoutes(probe) { now }
-        assertEquals(BackendOrigin.BACKUP, routes.select())
+        assertEquals(BACKUP_BACKEND_ORIGIN, routes.select())
         primaryReady = true
         now += 16_000
-        assertEquals(BackendOrigin.PRIMARY, routes.select())
+        assertEquals(BACKEND_ORIGIN, routes.select())
     }
 
     @Test fun apiOriginIsUsedWhenPrimaryAndBackupAreBlocked() = runBlocking {
@@ -86,15 +86,35 @@ class BackendRoutesTest {
         val probe = isolatedClient().newBuilder().addInterceptor { chain ->
             val request = chain.request()
             probed += request.url.host
-            if (request.url.host == BackendOrigin.API.host) reply(request, 200, """{"status":"ok"}""")
+            if (request.url.host == API_BACKEND_ORIGIN.removePrefix("https://")) reply(request, 200, """{"status":"ok"}""")
             else reply(request, 403, "<html>blocked</html>")
         }.build()
         val routes = BackendRoutes(probe)
-        assertEquals(BackendOrigin.API, routes.select())
-        assertEquals("api.daykai.asia", BackendOrigin.API.host)
-        assertEquals(BackendOrigin.entries.map { it.host }, probed)
-        assertEquals(BackendOrigin.API, BackendOrigin.ofUrl("https://api.daykai.asia"))
+        assertEquals(API_BACKEND_ORIGIN, routes.select())
+        assertEquals("api.daykai.asia", API_BACKEND_ORIGIN.removePrefix("https://"))
+        assertEquals(DEFAULT_ENDPOINT_ORIGINS.map { it.removePrefix("https://") }, probed)
         assertEquals(SERVER_MODEL_BASE, canonicalServerModelBase("$API_BACKEND_ORIGIN/api/v1/ai/"))
+    }
+
+    @Test fun hotUpdateReplacesOriginsAndRejectsUnsafeUrls() = runBlocking {
+        val responses = mutableMapOf(
+            "$BACKEND_ORIGIN$BACKEND_ENDPOINTS_PATH" to """{"version":2,"enabled":true,"urls":["https://www.daykai.asia","http://evil.example","https://user:pw@evil.example","https://a.com:8443","https://ww.uc0.cn"]}""",
+            "$BACKEND_ORIGIN$BACKEND_HEALTH_PATH" to """{"status":"ok"}""",
+            "https://www.daykai.asia$BACKEND_HEALTH_PATH" to """{"status":"ok"}"""
+        )
+        val probe = isolatedClient().newBuilder().addInterceptor { chain ->
+            val request = chain.request()
+            reply(request, 200, responses[request.url.toString()] ?: """{"status":"ok"}""")
+        }.build()
+        val routes = BackendRoutes(probe)
+        routes.refreshEndpoints()
+        assertEquals("https://www.daykai.asia", routes.select())
+        assertEquals(listOf("https://www.daykai.asia", "https://ww.uc0.cn"),
+            listOf(validEndpointOrigin("https://www.daykai.asia"), validEndpointOrigin("https://ww.uc0.cn")))
+        assertNull(validEndpointOrigin("http://evil.example"))
+        assertNull(validEndpointOrigin("https://user:pw@evil.example"))
+        assertNull(validEndpointOrigin("https://a.com:8443"))
+        assertNull(validEndpointOrigin("https://www.daykai.asia/path"))
     }
 
     @Test fun retryAfterAndRedirectsDoNotRepeatPost() {

@@ -18,7 +18,7 @@ import java.io.ByteArrayInputStream
 /** Created only inside the user's explicitly opened dialog. No auth data or JS bridge. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun CdnVerificationDialog(origin: BackendOrigin, onDismiss: () -> Unit) {
+internal fun CdnVerificationDialog(origin: String, onDismiss: () -> Unit) {
     var webView by remember { mutableStateOf<WebView?>(null) }
     var status by remember { mutableStateOf(tr("如出现验证，请亲自完成；页面不会自动提交账号信息。")) }
     DisposableEffect(Unit) {
@@ -33,7 +33,7 @@ internal fun CdnVerificationDialog(origin: BackendOrigin, onDismiss: () -> Unit)
                 PageHeader(tr("手动网络验证"), onDismiss) {
                     ActionIcon(Icons.Outlined.Close, tr("关闭验证"), onClick = onDismiss)
                 }
-                Text("${origin.host} · ${tr("请勿输入账号、密码或 API Key")}", style = MaterialTheme.typography.bodySmall,
+                Text("${origin.removePrefix("https://")} · ${tr("请勿输入账号、密码或 API Key")}", style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 AndroidView(modifier = Modifier.fillMaxWidth().weight(1f), factory = { context ->
                     WebView(context).apply {
@@ -64,11 +64,11 @@ internal fun CdnVerificationDialog(origin: BackendOrigin, onDismiss: () -> Unit)
                         }
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                                BackendOrigin.ofUrl(request.url.toString()) != origin
+                                request.url.toString() != origin
                             @Deprecated("API 26+ uses WebResourceRequest")
-                            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = BackendOrigin.ofUrl(url) != origin
+                            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = validEndpointOrigin(url) != origin
                             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                                if (BackendOrigin.ofUrl(request.url.toString()) == origin) null else WebResourceResponse(
+                                if (request.url.toString() == origin) null else WebResourceResponse(
                                     "text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                                 handler.cancel()
@@ -82,7 +82,7 @@ internal fun CdnVerificationDialog(origin: BackendOrigin, onDismiss: () -> Unit)
                                 if (request.isForMainFrame) status = tr("页面加载失败；请关闭验证，检查网络后手动重试。")
                             }
                         }
-                        loadUrl(origin.healthUrl)
+                        loadUrl(origin + BACKEND_HEALTH_PATH)
                     }
                 })
                 Text(status, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp))

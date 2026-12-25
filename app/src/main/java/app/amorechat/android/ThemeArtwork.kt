@@ -53,7 +53,7 @@ private val imageClient by lazy { isolatedClient().newBuilder().callTimeout(20, 
 private fun trustedThemeImage(reference: String): Boolean = try {
     val uri = Uri.parse(reference)
     if (uri.scheme != "https" || uri.userInfo != null || uri.fragment != null) false
-    else BackendOrigin.ofUrl(reference) != null &&
+    else validEndpointOrigin(reference.substringBeforeLast('/')) != null &&
         uri.path.orEmpty().lowercase().let { path -> listOf(".png", ".jpg", ".jpeg", ".webp").any(path::endsWith) }
 } catch (_: Exception) { false }
 
@@ -137,7 +137,7 @@ internal fun ThemeImage(url: String?, modifier: Modifier, fit: String? = null,
                 val file = File(cache, "$hash.img")
                 val hit = file.takeIf(File::isFile)?.let { decodeRaster(it, 1536) }
                 if (hit != null) { file.setLastModified(System.currentTimeMillis()); return@withContext hit.asImageBitmap() }
-                val remote = if (reference.startsWith('/')) BackendRoutes.shared.select().url + reference else reference
+                val remote = if (reference.startsWith('/')) BackendRoutes.shared.select() + reference else reference
                 val request = Request.Builder().url(remote).header("Accept", "image/png,image/jpeg,image/webp").build()
                 val temp = File.createTempFile("theme-", ".tmp", cache)
                 try {

@@ -22,7 +22,7 @@ internal object BackgroundRefreshPolicy {
     const val MAX_RESPONSE_BYTES = 64 * 1024
     const val PATH = "/api/v1/public/config"
     fun usable(origin: String, fetchedAt: Long, now: Long): Boolean =
-        BackendOrigin.entries.any { it.url == origin } &&
+        validEndpointOrigin(origin) != null &&
             fetchedAt > 0 && now > 0 && fetchedAt <= now + 300_000 && fetchedAt >= now - MAX_AGE_MS
 }
 
@@ -73,9 +73,9 @@ object BackgroundRefresh {
             adLink=safeSourceUrl(root.optString("adLink")).orEmpty(),adImageUrl=image)
     }
 
-    internal fun store(context: Context, value: PublicConfig, origin: BackendOrigin) = synchronized(lock) {
+    internal fun store(context: Context, value: PublicConfig, origin: String) = synchronized(lock) {
         // Whitelist public fields. Never persist raw responses, headers, cookies or account state.
-        val json = JSONObject().put("origin", origin.url).put("fetchedAt", System.currentTimeMillis())
+        val json = JSONObject().put("origin", origin).put("fetchedAt", System.currentTimeMillis())
             .put("config", JSONObject().put("signupTokenBonus", value.signupBonus).put("inviteTokenBonus", value.inviteBonus)
                 .put("adEnabled",value.adEnabled).put("adTitle",value.adTitle).put("adLink",value.adLink).put("adImageUrl",value.adImageUrl))
         val file = cache(context)
@@ -113,7 +113,8 @@ class AnonymousPublicConfigWorker(context: Context, params: WorkerParameters) : 
             withTimeout(26_000L) {
                 withContext(Dispatchers.IO) {
                     val origin = BackendRoutes.shared.select()
-                    val request = Request.Builder().url(origin.url + BackgroundRefreshPolicy.PATH)
+                        BackendRoutes.shared.refreshEndpoints()
+                    val request = Request.Builder().url(origin + BackgroundRefreshPolicy.PATH)
                         .get().header("Accept", "application/json").header("Cache-Control", "no-store").build()
                     useCall(client.newCall(request)) { response ->
                         require(response.code == 200 && response.request.url == request.url)
@@ -122,7 +123,7 @@ class AnonymousPublicConfigWorker(context: Context, params: WorkerParameters) : 
                         require(body.contentLength() <= BackgroundRefreshPolicy.MAX_RESPONSE_BYTES)
                         val json = JSONObject(BackgroundRefresh.readBounded(body.byteStream(), BackgroundRefreshPolicy.MAX_RESPONSE_BYTES).toString(Charsets.UTF_8))
                         val path = json.optString("adImageUrl")
-                        if (path.startsWith('/')) json.put("adImageUrl", origin.url + path)
+                        if (path.startsWith('/')) json.put("adImageUrl", origin + path)
                         val value = BackgroundRefresh.parsePublicConfig(json)
                         if (BackgroundRefresh.enabled(applicationContext) && !isStopped) BackgroundRefresh.store(applicationContext, value, origin)
                     }

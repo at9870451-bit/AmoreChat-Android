@@ -8,12 +8,12 @@ object CdnCookies {
     internal class Proof(val cookie: String, val userAgent: String) {
         override fun toString(): String = "CdnProof[redacted]"
     }
-    @Volatile private var proofs: Map<BackendOrigin, Proof> = emptyMap()
+    @Volatile private var proofs: Map<String, Proof> = emptyMap()
 
     // Must run on the WebView/UI thread, after the user finishes verification. No WebView is created here.
-    internal fun captureAfterManualVerification(webView: WebView, origin: BackendOrigin): Boolean {
+    internal fun captureAfterManualVerification(webView: WebView, origin: String): Boolean {
         val current = webView.url ?: return false
-        if (BackendOrigin.ofUrl(current) != origin) return false
+        if (current != origin) return false
         val ua = webView.settings.userAgentString.orEmpty()
         val cookies = CookieManager.getInstance().getCookie("${origin.url}/").orEmpty()
         val filtered = filter(cookies, ua)
@@ -23,7 +23,7 @@ object CdnCookies {
 
     /** Does not read or erase unrelated WebView/account cookies. No proof survives process death. */
     fun clear() { proofs = emptyMap() }
-    internal fun snapshot(origin: BackendOrigin): Proof? = proofs[origin]
+    internal fun snapshot(origin: String): Proof? = proofs[origin]
 
     internal fun filter(raw: String, userAgent: String): Proof? {
         if (raw.length > 32_768 || userAgent.isBlank() || userAgent.length > 1024 ||

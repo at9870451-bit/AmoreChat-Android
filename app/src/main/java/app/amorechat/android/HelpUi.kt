@@ -21,7 +21,7 @@ internal fun HelpUi(vm: AmoreViewModel, state: AppState) {
     var contact by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
     var cdnConsent by remember { mutableStateOf(false) }
-    var verificationOrigin by remember { mutableStateOf<BackendOrigin?>(null) }
+    var verificationOrigin by remember { mutableStateOf<String?>(null) }
     var previewImage by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     // This page is reached by a user action; opening the chat does not fetch help.
@@ -77,8 +77,8 @@ internal fun HelpUi(vm: AmoreViewModel, state: AppState) {
     if (cdnConsent) AlertDialog(onDismissRequest = { cdnConsent = false }, title = { Text(tr("打开官方网络验证？")) },
         text = { Column {
             Text(tr("验证仅限所选 HTTPS 域名。请勿输入账号、密码或 API Key。"))
-            BackendOrigin.entries.forEach { origin ->
-                TextButton(onClick = { cdnConsent = false; verificationOrigin = origin }) { Text(origin.host) }
+            DEFAULT_ENDPOINT_ORIGINS.forEach { origin ->
+                TextButton(onClick = { cdnConsent = false; verificationOrigin = origin }) { Text(origin.removePrefix("https://")) }
             }
         } }, confirmButton = { TextButton(onClick = { cdnConsent = false }) { Text(tr("取消")) } })
     verificationOrigin?.let { CdnVerificationDialog(it) { verificationOrigin = null } }
@@ -119,7 +119,7 @@ internal fun PrivacyUi() {
 /** Exact same-origin public image paths only, never the authenticated API/CDN client. */
 internal fun allowsPublicHelpImage(value: String): Boolean = runCatching {
     val u = java.net.URI(value)
-    BackendOrigin.ofUrl(value) != null && u.rawQuery == null && u.rawFragment == null &&
+    validEndpointOrigin(value) != null && u.rawQuery == null && u.rawFragment == null &&
         u.rawPath.matches(Regex("/api/v1/public/(help-image|ad-image)/[0-9a-f-]{36}\\.(png|jpg)"))
 }.getOrDefault(false)
 
