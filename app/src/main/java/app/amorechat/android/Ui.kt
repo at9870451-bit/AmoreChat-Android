@@ -131,13 +131,14 @@ fun AmoreApp(vm: AmoreViewModel) {
                             label = "drawer",
                         )
                         val drawerPx = with(density) { width.toPx() }
+                        val drawerPink = amorePinkActive()
                         // True from the first opening frame until the closing
                         // animation fully settles; flips only twice per toggle.
                         val drawerVisible by remember {
                             derivedStateOf { drawerProgress.value > 0.001f }
                         }
                         Box(Modifier.width(width).fillMaxHeight()
-                            .background(if (amorePinkActive()) Color.Transparent else MaterialTheme.colorScheme.background)
+                            .background(if (drawerPink) Color.Transparent else MaterialTheme.colorScheme.background)
                             // Pink chat layer is transparent (root gradient shows
                             // through), so the always-composed drawer must not
                             // bleed through it: hide the drawer layer entirely
@@ -145,9 +146,9 @@ fun AmoreApp(vm: AmoreViewModel) {
                             // while animating so the card reveals it progressively
                             // instead of drawer text overlapping the chat.
                             .graphicsLayer {
-                                alpha = if (amorePinkActive() && drawerProgress.value <= 0.001f) 0f else 1f
+                                alpha = if (drawerPink && drawerProgress.value <= 0.001f) 0f else 1f
                             }
-                            .zIndex(if (!amorePinkActive() && drawerOpen) 2f else 0f)) {
+                            .zIndex(if (!drawerPink && drawerOpen) 2f else 0f)) {
                             // Drawer paints its own opaque pink gradient+dots;
                             // it must not rely on the root background showing
                             // through, or chat content overlaps its text.
