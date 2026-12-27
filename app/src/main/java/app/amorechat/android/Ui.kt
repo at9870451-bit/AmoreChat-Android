@@ -131,9 +131,27 @@ fun AmoreApp(vm: AmoreViewModel) {
                             label = "drawer",
                         )
                         val drawerPx = with(density) { width.toPx() }
+                        // True from the first opening frame until the closing
+                        // animation fully settles; flips only twice per toggle.
+                        val drawerVisible by remember {
+                            derivedStateOf { drawerProgress.value > 0.001f }
+                        }
                         Box(Modifier.width(width).fillMaxHeight()
                             .background(if (amorePinkActive()) Color.Transparent else MaterialTheme.colorScheme.background)
-                            .zIndex(if (drawerOpen) 2f else 0f)) {
+                            // Pink chat layer is transparent (root gradient shows
+                            // through), so the always-composed drawer must not
+                            // bleed through it: hide the drawer layer entirely
+                            // once fully closed, and keep it under the chat card
+                            // while animating so the card reveals it progressively
+                            // instead of drawer text overlapping the chat.
+                            .graphicsLayer {
+                                alpha = if (amorePinkActive() && drawerProgress.value <= 0.001f) 0f else 1f
+                            }
+                            .zIndex(if (!amorePinkActive() && drawerOpen) 2f else 0f)) {
+                            // Drawer paints its own opaque pink gradient+dots;
+                            // it must not rely on the root background showing
+                            // through, or chat content overlaps its text.
+                            if (amorePinkActive()) AmorePinkBackground(Modifier.matchParentSize())
                             val drawer = ThemeManager.config.navigation.child("drawer")
                             ThemeBackground(ThemeManager.config.page("sidebar"), Modifier.matchParentSize(),
                                 drawer.color("bg", MaterialTheme.colorScheme.background))
@@ -180,6 +198,14 @@ fun AmoreApp(vm: AmoreViewModel) {
                             // Both local glass controls sample this layer without recursion.
                             // Pink header is a solid white capsule: skip backdrop capture entirely.
                             Box(Modifier.fillMaxSize().then(if (amorePinkActive()) Modifier else Modifier.operitCapture(headerBackdrop))) {
+                            // While the drawer is open or animating, the shifted
+                            // chat preview card must be opaque: paint the pink
+                            // gradient+dots inside the card so drawer text
+                            // cannot show through it. Fully closed, this layer
+                            // is absent and the root full-screen gradient (incl.
+                            // system-bar strips) shows through as before.
+                            if (amorePinkActive() && drawerVisible)
+                                AmorePinkBackground(Modifier.matchParentSize())
                             ThemeBackground(cfg.page("chat"), Modifier.matchParentSize(), MaterialTheme.colorScheme.background,
                                 cfg.assets.text("background"))
                             ThemeAmbient(Modifier.matchParentSize())
@@ -205,7 +231,14 @@ fun AmoreApp(vm: AmoreViewModel) {
                             ChatHeader(state,backdrop=headerBackdrop,onHistory={drawerOpen=true},onNew=vm::newSession,
                                 onMarket={market=true}, onPersona={contextPage="persona"}, onWorldBook={contextPage="worldbook"},
                                 onMute={vm.preferences { it.copy(muted=!it.muted) }})
-                            if(drawerOpen)Box(Modifier.fillMaxSize().clickable { drawerOpen=false })
+                            // Pink scrim over the exposed chat preview: the
+                            // preview reads as a dimmed card, not readable
+                            // text competing with the drawer.
+                            if(drawerOpen)Box(Modifier.fillMaxSize()
+                                .then(if (amorePinkActive())
+                                    Modifier.background(Color(0xFFFFDCE9).copy(alpha = 0.38f))
+                                    else Modifier)
+                                .clickable { drawerOpen=false })
                             }
                         }
                     }
