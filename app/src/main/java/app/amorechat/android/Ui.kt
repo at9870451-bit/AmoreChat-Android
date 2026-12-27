@@ -111,6 +111,9 @@ fun AmoreApp(vm: AmoreViewModel) {
         CompositionLocalProvider(LocalOperitBackdrop provides backdrop) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize()) {
+            // 蜜桃云朵 edge-to-edge：粉渐变+波点画满全屏（含状态栏/导航栏区域），
+            // 内容仍在 safeDrawingPadding 内，不再出现上下白色横条断层。
+            if (amorePinkActive()) AmorePinkBackground(Modifier.fillMaxSize())
             OperitStatusBarPaint(ThemeManager.config)
             var openedMiniApp by remember { mutableStateOf<MiniAppLaunch?>(null) }
             CompositionLocalProvider(LocalMiniAppLauncher provides { openedMiniApp = it }) {
@@ -128,7 +131,9 @@ fun AmoreApp(vm: AmoreViewModel) {
                             label = "drawer",
                         )
                         val drawerPx = with(density) { width.toPx() }
-                        Box(Modifier.width(width).fillMaxHeight().background(MaterialTheme.colorScheme.background).zIndex(if (drawerOpen) 2f else 0f)) {
+                        Box(Modifier.width(width).fillMaxHeight()
+                            .background(if (amorePinkActive()) Color.Transparent else MaterialTheme.colorScheme.background)
+                            .zIndex(if (drawerOpen) 2f else 0f)) {
                             val drawer = ThemeManager.config.navigation.child("drawer")
                             ThemeBackground(ThemeManager.config.page("sidebar"), Modifier.matchParentSize(),
                                 drawer.color("bg", MaterialTheme.colorScheme.background))
@@ -141,8 +146,13 @@ fun AmoreApp(vm: AmoreViewModel) {
                         var drag by remember { mutableFloatStateOf(0f) }
                         var allowed by remember { mutableStateOf(false) }
                         val darkCanvas = MaterialTheme.colorScheme.background.luminance() < 0.5f
-                        val previewColor = if (darkCanvas) Color(0xFF1E1E1E) else Color(0xFFF5F5F5)
-                        val previewLine = if (darkCanvas) Color(0xFF424242) else Color(0xFFD9D9D9)
+                        val previewColor = when {
+                            amorePinkActive() -> Color.Transparent
+                            darkCanvas -> Color(0xFF1E1E1E)
+                            else -> Color(0xFFF5F5F5)
+                        }
+                        val previewLine = if (amorePinkActive()) AmorePink.dash
+                            else if (darkCanvas) Color(0xFF424242) else Color(0xFFD9D9D9)
                         Surface(color=if(drawerOpen) previewColor else MaterialTheme.colorScheme.background,
                             shape=RoundedCornerShape(if(drawerOpen)38.dp else 0.dp),
                             modifier=Modifier.fillMaxSize()
@@ -282,11 +292,14 @@ private fun ChatHeader(state: AppState, backdrop: OperitBackdrop,
                         enabled = !state.loading && !state.generating, onClick = { newMenu = true }) {
                         NewConversationGlyph(iconStyle.color("tint", color), Modifier.size((size + 2f).dp))
                     }
-                    DropdownMenu(newMenu, { newMenu = false }) {
-                        DropdownMenuItem(text = { Text(tr("新建对话")) }, onClick = { newMenu = false; onNew() })
-                        DropdownMenuItem(text = { Text(tr("人设")) }, onClick = { newMenu = false; onPersona() })
-                        DropdownMenuItem(text = { Text(tr("世界书")) }, onClick = { newMenu = false; onWorldBook() })
-                        DropdownMenuItem(text = { Text(tr("人设与世界书市场")) }, onClick = { newMenu = false; onMarket() })
+                    AmoreDropdownMenu(newMenu, { newMenu = false }) {
+                        AmorePinkMenuItem(tr("新建对话"), Icons.Outlined.AddComment, 0) { newMenu = false; onNew() }
+                        AmorePinkMenuDivider()
+                        AmorePinkMenuItem(tr("人设"), Icons.Outlined.Face, 1) { newMenu = false; onPersona() }
+                        AmorePinkMenuDivider()
+                        AmorePinkMenuItem(tr("世界书"), Icons.Outlined.MenuBook, 2) { newMenu = false; onWorldBook() }
+                        AmorePinkMenuDivider()
+                        AmorePinkMenuItem(tr("人设与世界书市场"), Icons.Outlined.Storefront, 3) { newMenu = false; onMarket() }
                     }
                 }
             }
@@ -329,9 +342,11 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
     Column(Modifier.fillMaxSize()) {
         // iOS search is a capsule button that pushes a full-screen search view,
         // not an always-focused text field inside the drawer.
-        Box(Modifier.fillMaxWidth().padding(start = 18.dp, end = 22.dp, top = 10.dp)
-            .height(46.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceVariant)
-            .border(0.55.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), RoundedCornerShape(50))
+        Box(Modifier.fillMaxWidth().padding(start = 18.dp, end = 22.dp, top = 4.dp)
+            .height(44.dp).clip(RoundedCornerShape(50))
+            .background(if (drawerPink) AmorePink.card.copy(alpha = 0.85f) else MaterialTheme.colorScheme.surfaceVariant)
+            .then(if (drawerPink) Modifier.amorePinkDashed(22.dp)
+                  else Modifier.border(0.55.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), RoundedCornerShape(50)))
             .clickable { searchOpen = true }.padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Outlined.Search, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -339,15 +354,15 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(start = 10.dp, end = 18.dp, top = 8.dp, bottom = 10.dp)) {
+            contentPadding = PaddingValues(start = 10.dp, end = 18.dp, top = 2.dp, bottom = 6.dp)) {
             if (sessions.isEmpty()) item(key = "empty") {
                 Text(tr("暂无历史对话"), Modifier.padding(start = 6.dp, top = 20.dp), fontSize = 16.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             groups.forEach { (group, members) ->
                 item(key = "group-$group") {
-                    Row(Modifier.fillMaxWidth().heightIn(min = if (group == firstGroup) 40.dp else 30.dp)
-                        .padding(top = if (group == firstGroup) 0.dp else 14.dp),
+                    Row(Modifier.fillMaxWidth().heightIn(min = if (group == firstGroup) 34.dp else 28.dp)
+                        .padding(top = if (group == firstGroup) 0.dp else 10.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(tr(group), Modifier.weight(1f).padding(start = 8.dp), fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -365,7 +380,7 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                     // Deliberately no SwipeToDismissBox/Surface wrapper: an unselected
                     // conversation must not paint any background layer at all. Delete
                     // remains available from the row's overflow menu.
-                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .then(if (active) Modifier.clip(RoundedCornerShape(16.dp)).background(selectedColor) else Modifier)
                             .combinedClickable(enabled = !state.generating, onClick = {
                                 vm.selectSession(session.id)
@@ -381,20 +396,25 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                                     Icon(Icons.Outlined.MoreHoriz, tr("管理对话"), Modifier.size(20.dp),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                DropdownMenu(menu, { menu = false }) {
-                                    DropdownMenuItem(text = { Text(if (session.pinned) "取消置顶" else "置顶") },
-                                        onClick = { menu = false; vm.pinSession(session.id) })
-                                    DropdownMenuItem(text = { Text(tr("重命名")) },
-                                        onClick = { menu = false; rename = session; name = session.title })
-                                    DropdownMenuItem(text = { Text(tr("删除")) },
-                                        onClick = { menu = false; deleting = session })
+                                AmoreDropdownMenu(menu, { menu = false }) {
+                                    AmorePinkMenuItem(if (session.pinned) "取消置顶" else "置顶",
+                                        Icons.Outlined.PushPin, 0) { menu = false; vm.pinSession(session.id) }
+                                    AmorePinkMenuDivider()
+                                    AmorePinkMenuItem(tr("重命名"), Icons.Outlined.Edit, 1) {
+                                        menu = false; rename = session; name = session.title
+                                    }
+                                    AmorePinkMenuDivider()
+                                    AmorePinkMenuItem(tr("删除"), Icons.Outlined.DeleteOutline, 2, danger = true) {
+                                        menu = false; deleting = session
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        Row(Modifier.fillMaxWidth().heightIn(min = 66.dp).padding(start = 16.dp, end = 18.dp),
+        if (drawerPink) AmorePinkDashedLine(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+        Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(start = 16.dp, end = 18.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.weight(1f).heightIn(min = 44.dp).clickable {
                 runCatching { avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
@@ -446,8 +466,11 @@ private fun HistorySearchDialog(vm: AmoreViewModel, state: AppState, onClose: ()
             }.sortedByDescending { it.second.createdAt }
         }
     }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+          Box(Modifier.fillMaxSize()) {
+            if (amorePinkActive()) AmorePinkBackground(Modifier.fillMaxSize())
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -492,6 +515,7 @@ private fun HistorySearchDialog(vm: AmoreViewModel, state: AppState, onClose: ()
                     }
                 }
             }
+          }
         }
     }
 }

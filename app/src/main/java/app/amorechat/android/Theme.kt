@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 
@@ -115,6 +116,15 @@ fun AmoreTheme(preferences: Preferences, content: @Composable () -> Unit) {
             bodySmall=base.bodySmall.copy(fontFamily=family),titleLarge=base.titleLarge.copy(fontFamily=family),
             titleMedium=base.titleMedium.copy(fontFamily=family),titleSmall=base.titleSmall.copy(fontFamily=family),
             labelLarge=base.labelLarge.copy(fontFamily=family),labelMedium=base.labelMedium.copy(fontFamily=family),labelSmall=base.labelSmall.copy(fontFamily=family)) }
-        MaterialTheme(colorScheme = scheme, typography=typography, content = content)
+        // 蜜桃云朵弹窗/菜单圆角：DropdownMenu 用 extraSmall、AlertDialog 用
+        // large，粉主题时统一大圆角，不再是纯白直角矩形。
+        val shapes=if(AmorePink.isActive(theme)) androidx.compose.material3.Shapes(
+            extraSmall=androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+            small=androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+            medium=androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+            large=androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+            extraLarge=androidx.compose.foundation.shape.RoundedCornerShape(32.dp),
+        ) else androidx.compose.material3.Shapes()
+        MaterialTheme(colorScheme = scheme, typography=typography, shapes=shapes, content = content)
     }
 }

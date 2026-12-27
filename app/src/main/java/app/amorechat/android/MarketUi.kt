@@ -24,6 +24,13 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -53,25 +60,66 @@ internal fun MarketScreen(vm: AmoreViewModel, state: AppState, onClose: () -> Un
         loading = false
     }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+    val pink = amorePinkActive()
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        if (pink) AmorePinkBackground(Modifier.fillMaxSize())
+    Column(Modifier.fillMaxSize()
         .statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(Icons.Outlined.ArrowBack, tr("关闭市场")) }
-            Text(tr("人设与世界书市场"), Modifier.weight(1f), fontSize = 18.sp)
+            IconButton(onClick = onClose) { Icon(Icons.Outlined.ArrowBack, tr("关闭市场"),
+                tint = if (pink) AmorePink.accentText else Color.Unspecified) }
+            Text(tr("人设与世界书市场"), Modifier.weight(1f), fontSize = 18.sp,
+                fontWeight = if (pink) FontWeight.Bold else null,
+                color = if (pink) AmorePink.text else Color.Unspecified)
             IconButton(onClick = {
                 focus.clearFocus(); keyboard?.hide()
                 picker.launch("*/*")
-            }) { Icon(Icons.Outlined.UploadFile, tr("上传人设或世界书")) }
+            }) { Icon(Icons.Outlined.UploadFile, tr("上传人设或世界书"),
+                tint = if (pink) AmorePink.accentText else Color.Unspecified) }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("" to "全部", "PERSONA" to "人设", "WORLDBOOK" to "世界书", "OTHER" to "其他").forEach { (value, label) ->
-                FilterChip(selected = kind == value, onClick = { kind = value }, label = { Text(label) })
+                if (pink) {
+                    val selected = kind == value
+                    Box(Modifier.clip(CircleShape)
+                        .background(if (selected) AmorePink.primary else AmorePink.card.copy(alpha = 0.96f))
+                        .then(if (selected) Modifier else Modifier.amorePinkDashed(50.dp))
+                        .clickable { kind = value }
+                        .padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text(label, fontSize = 15.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else null,
+                            color = if (selected) Color.White else AmorePink.accentText)
+                    }
+                } else {
+                    FilterChip(selected = kind == value, onClick = { kind = value }, label = { Text(label) })
+                }
             }
         }
-        OutlinedTextField(query, { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(12.dp),
-            placeholder = { Text(tr("搜索标题、说明或文件名")) }, leadingIcon = { Icon(Icons.Outlined.Search, null) })
+        OutlinedTextField(query, { query = it }, singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+                .then(if (pink) Modifier.amorePinkDashed(50.dp) else Modifier),
+            shape = if (pink) CircleShape else OutlinedTextFieldDefaults.shape,
+            colors = if (pink) OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.White.copy(alpha = 0.96f),
+                unfocusedContainerColor = Color.White.copy(alpha = 0.96f),
+                focusedBorderColor = Color.Transparent,
+                unfocusedBorderColor = Color.Transparent,
+                focusedTextColor = AmorePink.text,
+                unfocusedTextColor = AmorePink.text,
+                cursorColor = AmorePink.primary,
+            ) else OutlinedTextFieldDefaults.colors(),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); keyboard?.hide() }),
+            placeholder = { Text(tr("搜索标题、说明或文件名"),
+                color = if (pink) AmorePink.muted else Color.Unspecified) },
+            leadingIcon = { Icon(Icons.Outlined.Search, null,
+                tint = if (pink) AmorePink.accentText else Color.Unspecified) },
+            trailingIcon = if (pink && query.isNotEmpty()) {
+                { IconButton(onClick = { query = "" }) {
+                    Icon(Icons.Outlined.Close, tr("清除搜索"), tint = AmorePink.muted) } }
+            } else null)
         if (error.isNotBlank()) Text(error, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
         if (loading) Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -80,6 +128,46 @@ internal fun MarketScreen(vm: AmoreViewModel, state: AppState, onClose: () -> Un
         } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(items, key = { it.id }) { item ->
+                if (pink) {
+                    Row(Modifier.fillMaxWidth().amorePinkCard(24.dp)
+                        .clip(RoundedCornerShape(24.dp)).clickable { detail = item }
+                        .padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AmorePinkIconCircle(
+                            when (item.kind) {
+                                MarketKind.PERSONA -> Icons.Outlined.Face
+                                MarketKind.WORLDBOOK -> Icons.Outlined.MenuBook
+                                MarketKind.OTHER -> Icons.Outlined.Folder
+                            },
+                            when (item.kind) {
+                                MarketKind.PERSONA -> 0
+                                MarketKind.WORLDBOOK -> 1
+                                MarketKind.OTHER -> 2
+                            })
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(verticalAlignment = Alignment.Top) {
+                                Text(item.title, Modifier.weight(1f), fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold, color = AmorePink.text,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.width(8.dp))
+                                Text(formatBytes(item.sizeBytes), fontSize = 12.sp, color = AmorePink.muted)
+                            }
+                            if (item.description.isNotBlank()) Text(item.description, fontSize = 13.sp,
+                                color = AmorePink.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.clip(CircleShape)
+                                    .background(AmorePink.primary.copy(alpha = 0.14f))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)) {
+                                    Text(item.kind.label, fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold, color = AmorePink.accentText)
+                                }
+                                Text("${item.owner} · ${item.createdAt.take(10)}", fontSize = 12.sp,
+                                    color = AmorePink.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                } else {
                 Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth().clickable { detail = item }) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -95,8 +183,10 @@ internal fun MarketScreen(vm: AmoreViewModel, state: AppState, onClose: () -> Un
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                }
             }
         }
+    }
     }
     uploadUri?.let { uri ->
         MarketUploadDialog(uri, limit, onDismiss = { uploadUri = null }, upload = { parsed, title, description ->
@@ -133,7 +223,18 @@ private fun MarketDetailDialog(vm: AmoreViewModel, state: AppState, item: Market
         }
     }
 
-    AlertDialog(onDismissRequest = { if (!busy) onDismiss() }, confirmButton = {},
+    val pink = amorePinkActive()
+    val pink = amorePinkActive()
+    AlertDialog(onDismissRequest = { if (!busy) onDismiss() },
+        shape = RoundedCornerShape(if (pink) 24.dp else 28.dp),
+        containerColor = if (pink) AmorePink.card else MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = if (pink) AmorePink.text else Color.Unspecified,
+        textContentColor = if (pink) AmorePink.text else Color.Unspecified,
+        confirmButton = {},
+        shape = RoundedCornerShape(if (pink) 24.dp else 28.dp),
+        containerColor = if (pink) AmorePink.card else MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = if (pink) AmorePink.text else Color.Unspecified,
+        textContentColor = if (pink) AmorePink.text else Color.Unspecified,
         title = { Text(item.title, maxLines = 2) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -165,7 +266,9 @@ private fun MarketDetailDialog(vm: AmoreViewModel, state: AppState, item: Market
         dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text(tr("关闭")) } })
 
     if (history) Dialog(onDismissRequest = { history = false }) {
-        Surface(shape = RoundedCornerShape(20.dp)) {
+        Surface(shape = RoundedCornerShape(20.dp),
+            color = if (pink) AmorePink.card else MaterialTheme.colorScheme.surface,
+            modifier = if (pink) Modifier.amorePinkDashed(20.dp) else Modifier) {
             Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).padding(12.dp)) {
                 Text(tr("选择要注入的会话"), fontSize = 17.sp, modifier = Modifier.padding(8.dp))
                 LazyColumn(Modifier.weight(1f, false)) {
@@ -208,7 +311,13 @@ private fun MarketUploadDialog(uri: android.net.Uri, limit: Long, onDismiss: () 
             }
         }.onSuccess { if (!it.isNullOrBlank()) title = it.take(120) }
     }
-    AlertDialog(onDismissRequest = { if (!busy) onDismiss() }, confirmButton = {
+    val pink = amorePinkActive()
+    AlertDialog(onDismissRequest = { if (!busy) onDismiss() },
+        shape = RoundedCornerShape(if (pink) 24.dp else 28.dp),
+        containerColor = if (pink) AmorePink.card else MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = if (pink) AmorePink.text else Color.Unspecified,
+        textContentColor = if (pink) AmorePink.text else Color.Unspecified,
+        confirmButton = {
         TextButton(onClick = {
             if (title.trim().isBlank()) return@TextButton
             busy = true; error = ""
@@ -222,7 +331,14 @@ private fun MarketUploadDialog(uri: android.net.Uri, limit: Long, onDismiss: () 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("${tr("类型")} / ${tr("上限")} ${formatBytes(limit)}", fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MarketKind.entries.forEach { value -> FilterChip(kind == value, { kind = value }, label = { Text(value.label) }) }
+                    MarketKind.entries.forEach { value ->
+                        FilterChip(kind == value, { kind = value }, label = { Text(value.label) },
+                            colors = if (pink) FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AmorePink.primary,
+                                selectedLabelColor = Color.White,
+                                containerColor = AmorePink.card,
+                                labelColor = AmorePink.accentText) else FilterChipDefaults.filterChipColors())
+                    }
                 }
                 OutlinedTextField(title, { if (it.length <= 120) title = it }, label = { Text(tr("标题")) }, singleLine = true)
                 OutlinedTextField(description, { if (it.length <= 1000) description = it }, label = { Text(tr("说明（可选）")) }, maxLines = 4)

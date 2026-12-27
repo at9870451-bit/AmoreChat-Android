@@ -174,7 +174,7 @@ private fun ModelEditor(vm: AmoreViewModel, original: ModelProfile?, onClose: ()
                         Text(provider, Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Start)
                         Icon(Icons.Outlined.ExpandMore, null)
                     }
-                    DropdownMenu(providerMenu, { providerMenu = false }, modifier = Modifier.fillMaxWidth(0.9f)) {
+                    AmoreDropdownMenu(providerMenu, { providerMenu = false }, modifier = Modifier.fillMaxWidth(0.9f)) {
                         listOf("DeepSeek" to "https://api.deepseek.com/v1", "OpenAI" to "https://api.openai.com/v1",
                             "OpenRouter" to "https://openrouter.ai/api/v1", "自定义" to "").forEach { (label, url) ->
                             DropdownMenuItem(text = { Text(label) }, onClick = {
@@ -255,7 +255,7 @@ private fun ModelEditor(vm: AmoreViewModel, original: ModelProfile?, onClose: ()
                             Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Start)
                         Icon(Icons.Outlined.ExpandMore, null)
                     }
-                    DropdownMenu(protocols, { protocols = false }) {
+                    AmoreDropdownMenu(protocols, { protocols = false }) {
                         listOf("auto" to "自动识别", "none" to "未配置", "thinking" to "thinking 参数",
                             "reasoning_effort" to "reasoning_effort", "openrouter" to "OpenRouter 推理",
                             "enable_thinking" to "enable_thinking", "anthropic" to "Anthropic thinking").forEach { (value, label) ->

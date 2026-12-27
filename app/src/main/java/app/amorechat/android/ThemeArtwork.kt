@@ -170,9 +170,12 @@ internal fun ThemeImage(url: String?, modifier: Modifier, fit: String? = null,
 @Composable
 internal fun ThemeBackground(style: ThemeStyle, modifier: Modifier, fallback: Color, imageFallback: String? = null,
                              config: ThemeConfig = renderTheme()) {
-    // 蜜桃云朵: gradient + white polka dots (cached in AmorePinkBackground).
+    // 蜜桃云朵: the applied pink gradient+dots are painted full-screen at the
+    // app root (edge-to-edge, under the system bars). Repainting it here inside
+    // the safe-drawing area would restart the gradient and seam against the
+    // status/navigation bar strips, so only studio draft previews paint locally.
     if (AmorePink.isActive(config)) {
-        AmorePinkBackground(modifier)
+        if (config !== ThemeManager.config) AmorePinkBackground(modifier)
         return
     }
     val alpha = style.alpha ?: 1f

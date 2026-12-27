@@ -29,21 +29,28 @@ internal val LocalOperitConfig=compositionLocalOf<ThemeConfig?>{null}
     val view=LocalView.current;val o=config.operit
     val activity=view.context as? Activity ?: return
     val foreground=MaterialTheme.colorScheme.onSurface
-    // 粉色主题固定浅色：系统深色时 enableEdgeToEdge 会给白色图标，这里改回深色图标。
-    val pinkLight=AmorePink.isActive(config)&&!o.enabled
-    DisposableEffect(activity,pinkLight) {
-        if(!pinkLight)return@DisposableEffect onDispose { }
-        val controls=WindowCompat.getInsetsController(activity.window,view)
-        val oldStatus=controls.isAppearanceLightStatusBars
-        val oldNavigation=controls.isAppearanceLightNavigationBars
-        controls.isAppearanceLightStatusBars=true
-        controls.isAppearanceLightNavigationBars=true
-        onDispose {
-            controls.isAppearanceLightStatusBars=oldStatus
-            controls.isAppearanceLightNavigationBars=oldNavigation
+    val pink=AmorePink.isActive(config)
+    DisposableEffect(activity,o,pink) {
+        if(pink) {
+            // 蜜桃云朵 edge-to-edge：状态栏/导航栏全透明，根部粉渐变透出来，
+            // 系统图标用深色（light bars）。切走主题时恢复原值。
+            val window=activity.window
+            val controls=WindowCompat.getInsetsController(window,view)
+            val oldStatus=window.statusBarColor;val oldNav=window.navigationBarColor
+            val oldLightStatus=controls.isAppearanceLightStatusBars
+            val oldLightNav=controls.isAppearanceLightNavigationBars
+            window.statusBarColor=android.graphics.Color.TRANSPARENT
+            window.navigationBarColor=android.graphics.Color.TRANSPARENT
+            controls.isAppearanceLightStatusBars=true
+            controls.isAppearanceLightNavigationBars=true
+            controls.show(WindowInsetsCompat.Type.statusBars())
+            controls.show(WindowInsetsCompat.Type.navigationBars())
+            return@DisposableEffect onDispose {
+                window.statusBarColor=oldStatus;window.navigationBarColor=oldNav
+                controls.isAppearanceLightStatusBars=oldLightStatus
+                controls.isAppearanceLightNavigationBars=oldLightNav
+            }
         }
-    }
-    DisposableEffect(activity,o) {
         if(!o.enabled)return@DisposableEffect onDispose { }
         val window=activity.window;val old=window.statusBarColor
         val controls=WindowCompat.getInsetsController(window,view)

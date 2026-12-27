@@ -266,7 +266,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
         AmoreSticker(R.drawable.amore_strawberry_input, 36.dp,
             Modifier.align(Alignment.TopEnd).offset(x = -(outer + 2.dp), y = (-24).dp))
         AmoreSticker(R.drawable.amore_cat_input, 38.dp,
-            Modifier.align(Alignment.BottomStart).offset(x = outer - 10.dp, y = 4.dp))
+            Modifier.align(Alignment.BottomStart).offset(x = outer - 6.dp, y = (-14).dp))
     }
     }
     if (searchConsent) ConfirmAction(tr("开启智能搜索？"), tr("搜索会随消息发送给当前模型接口，可能额外计费。服务商需实际支持搜索；可随时关闭。"), tr("开启"),

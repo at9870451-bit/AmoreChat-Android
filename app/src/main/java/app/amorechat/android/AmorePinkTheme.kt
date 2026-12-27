@@ -6,13 +6,22 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -41,6 +50,7 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -182,22 +192,22 @@ internal fun AmorePinkIconCircle(icon: ImageVector, index: Int) {
 
 /** Sticker aspect ratios (w/h) so the placeholder box never shifts layout. */
 private val stickerAspect = mapOf(
-    R.drawable.amore_bow_big to 564f / 540f,
+    R.drawable.amore_bow_big to 636f / 540f,
     R.drawable.amore_bow_blue to 246f / 216f,
-    R.drawable.amore_bow_input to 627f / 459f,
-    R.drawable.amore_bow_pink to 348f / 261f,
-    R.drawable.amore_butterfly_pink to 312f / 258f,
+    R.drawable.amore_bow_input to 657f / 498f,
+    R.drawable.amore_bow_pink to 342f / 258f,
+    R.drawable.amore_butterfly_pink to 315f / 276f,
     R.drawable.amore_cat_face to 444f / 414f,
     R.drawable.amore_cat_input to 444f / 414f,
-    R.drawable.amore_cat_left to 291f / 372f,
-    R.drawable.amore_cloud_pink to 306f / 210f,
-    R.drawable.amore_girl_cloud to 1851f / 1398f,
+    R.drawable.amore_cat_left to 345f / 435f,
+    R.drawable.amore_cloud_pink to 387f / 288f,
+    R.drawable.amore_girl_cloud to 1920f / 1260f,
     R.drawable.amore_girl_settings to 1008f / 795f,
-    R.drawable.amore_heart_blue to 219f / 195f,
-    R.drawable.amore_paw to 231f / 216f,
-    R.drawable.amore_paw_chat to 270f / 258f,
+    R.drawable.amore_heart_blue to 219f / 192f,
+    R.drawable.amore_paw to 336f / 288f,
+    R.drawable.amore_paw_chat to 336f / 288f,
     R.drawable.amore_strawberry to 372f / 420f,
-    R.drawable.amore_strawberry_input to 285f / 318f,
+    R.drawable.amore_strawberry_input to 273f / 306f,
 )
 
 /**
@@ -239,5 +249,85 @@ internal fun AmoreSticker(@DrawableRes res: Int, width: Dp, modifier: Modifier =
         image?.let {
             Image(it, null, Modifier.matchParentSize(), contentScale = ContentScale.Fit)
         }
+    }
+}
+
+/**
+ * 下拉菜单粉色化：#FFF9FB 卡、圆角 20、粉虚线边。非粉主题原样透传
+ * Material3 DropdownMenu，不改变其它主题的菜单外观。
+ */
+@Composable
+internal fun AmoreDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (amorePinkActive()) {
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = onDismissRequest,
+            modifier = modifier.widthIn(min = 216.dp).amorePinkDashed(20.dp),
+            shape = RoundedCornerShape(20.dp),
+            containerColor = AmorePink.card,
+            tonalElevation = 0.dp,
+            shadowElevation = 10.dp,
+            content = content,
+        )
+    } else {
+        DropdownMenu(expanded, onDismissRequest, modifier, content = content)
+    }
+}
+
+/** 粉菜单行：小图标圆（粉/紫/蓝交替）+ 深粉字，行高收紧到约 44dp。 */
+@Composable
+internal fun AmorePinkMenuItem(
+    text: String,
+    icon: ImageVector,
+    index: Int,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+    onClick: () -> Unit,
+) {
+    if (amorePinkActive()) {
+        DropdownMenuItem(
+            text = {
+                Text(
+                    text, fontSize = 15.sp,
+                    color = when {
+                        !enabled -> AmorePink.muted.copy(alpha = 0.55f)
+                        danger -> MaterialTheme.colorScheme.error
+                        else -> AmorePink.text
+                    },
+                )
+            },
+            onClick = onClick,
+            enabled = enabled,
+            leadingIcon = {
+                Box(
+                    Modifier.size(30.dp).clip(CircleShape)
+                        .background(AmorePink.iconCycle[kotlin.math.abs(index) % AmorePink.iconCycle.size])
+                        .semantics { hideFromAccessibility() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(icon, null, Modifier.size(16.dp), tint = Color.White)
+                }
+            },
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp),
+        )
+    } else {
+        DropdownMenuItem(
+            text = { Text(text, color = if (danger) MaterialTheme.colorScheme.error else Color.Unspecified) },
+            onClick = onClick,
+            enabled = enabled,
+        )
+    }
+}
+
+/** 粉菜单行间分隔虚线；非粉主题不画（保持原菜单无分隔）。 */
+@Composable
+internal fun AmorePinkMenuDivider() {
+    if (amorePinkActive()) {
+        AmorePinkDashedLine(Modifier.fillMaxWidth().padding(horizontal = 14.dp))
     }
 }

@@ -34,7 +34,7 @@ internal fun OperitSummarySettingsUi(vm: AmoreViewModel, state: AppState) {
         else {
             Box {
                 OutlinedButton(onClick = { menu = true }) { Text("设置所属模型：${model.name}") }
-                DropdownMenu(menu, { menu = false }) {
+                AmoreDropdownMenu(menu, { menu = false }) {
                     state.allModels.forEach { m -> DropdownMenuItem(text = { Text(m.name) }, onClick = { editing = m.id; menu = false }) }
                 }
             }
@@ -63,7 +63,7 @@ internal fun OperitSummarySettingsUi(vm: AmoreViewModel, state: AppState) {
             OutlinedButton(onClick = { summaryMenu = true }) {
                 Text("独立摘要模型：" + if (chosen.isBlank()) "跟随当前对话模型" else state.allModels.firstOrNull { it.id == chosen }?.name.orEmpty().ifBlank { "模型已移除，请重选" })
             }
-            DropdownMenu(summaryMenu, { summaryMenu = false }) {
+            AmoreDropdownMenu(summaryMenu, { summaryMenu = false }) {
                 DropdownMenuItem(text = { Text("跟随当前对话模型") }, onClick = { vm.selectSummaryModel(""); summaryMenu = false })
                 state.allModels.forEach { m -> DropdownMenuItem(text = { Text(m.name) }, onClick = { vm.selectSummaryModel(m.id); summaryMenu = false }) }
             }

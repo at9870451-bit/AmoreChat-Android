@@ -134,22 +134,25 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
                 // 聊天空状态：云朵女孩 + 贴纸环绕（对照 iOS 320x248 固定容器，
                 // 贴纸 offset 全部收进容器内，不靠溢出摆放）。
                 Box(Modifier.size(width = 320.dp, height = 248.dp)) {
+                    // 贴纸互不重叠、全部收进 320x248 容器：猫爪移到大蝴蝶结
+                    // 下方左侧，猫脸补回右上（不再被右上菜单一带遮住），
+                    // 蓝蝴蝶结/蝴蝶在右侧上下分开。
                     AmoreSticker(R.drawable.amore_girl_cloud, 232.dp,
-                        Modifier.align(Alignment.Center).offset(y = 20.dp))
-                    AmoreSticker(R.drawable.amore_bow_big, 76.dp,
-                        Modifier.align(Alignment.Center).offset(x = (-108).dp, y = (-78).dp))
-                    AmoreSticker(R.drawable.amore_cat_face, 54.dp,
-                        Modifier.align(Alignment.Center).offset(x = 112.dp, y = (-72).dp))
-                    AmoreSticker(R.drawable.amore_strawberry, 42.dp,
-                        Modifier.align(Alignment.Center).offset(x = (-124).dp, y = 14.dp))
-                    AmoreSticker(R.drawable.amore_heart_blue, 28.dp,
-                        Modifier.align(Alignment.Center).offset(x = 66.dp, y = (-98).dp))
-                    AmoreSticker(R.drawable.amore_butterfly_pink, 36.dp,
-                        Modifier.align(Alignment.Center).offset(x = 126.dp, y = 30.dp))
-                    AmoreSticker(R.drawable.amore_bow_blue, 36.dp,
-                        Modifier.align(Alignment.Center).offset(x = 120.dp, y = (-26).dp))
-                    AmoreSticker(R.drawable.amore_paw_chat, 30.dp,
-                        Modifier.align(Alignment.Center).offset(x = (-120).dp, y = (-58).dp))
+                        Modifier.align(Alignment.Center).offset(y = 24.dp))
+                    AmoreSticker(R.drawable.amore_bow_big, 72.dp,
+                        Modifier.align(Alignment.Center).offset(x = (-104).dp, y = (-84).dp))
+                    AmoreSticker(R.drawable.amore_paw_chat, 28.dp,
+                        Modifier.align(Alignment.Center).offset(x = (-138).dp, y = (-34).dp))
+                    AmoreSticker(R.drawable.amore_strawberry, 40.dp,
+                        Modifier.align(Alignment.Center).offset(x = (-126).dp, y = 26.dp))
+                    AmoreSticker(R.drawable.amore_cat_face, 52.dp,
+                        Modifier.align(Alignment.Center).offset(x = 104.dp, y = (-84).dp))
+                    AmoreSticker(R.drawable.amore_heart_blue, 26.dp,
+                        Modifier.align(Alignment.Center).offset(x = 56.dp, y = (-106).dp))
+                    AmoreSticker(R.drawable.amore_bow_blue, 34.dp,
+                        Modifier.align(Alignment.Center).offset(x = 132.dp, y = (-28).dp))
+                    AmoreSticker(R.drawable.amore_butterfly_pink, 34.dp,
+                        Modifier.align(Alignment.Center).offset(x = 128.dp, y = 36.dp))
                 }
             } else WhaleMark(38.dp)
             Text(tr("你好，有什么我能帮你的吗？"), fontSize = 20.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
@@ -326,17 +329,21 @@ private fun UserMessageMenu(vm: AmoreViewModel, state: AppState, message: ChatMe
     var deleting by remember { mutableStateOf(false) }
     Box {
         anchor { menu = true }
-        DropdownMenu(menu, { menu = false }) {
-            DropdownMenuItem(text = { Text(tr("复制全文")) }, enabled = message.content.isNotEmpty(),
-                onClick = { menu = false; copyText(context, message.content) })
-            DropdownMenuItem(text = { Text(tr("选择文本")) }, enabled = message.content.isNotEmpty(),
-                onClick = { menu = false; selection = true })
-            DropdownMenuItem(text = { Text(tr("编辑内容")) }, enabled = !state.generating,
-                onClick = { menu = false; editing = true })
-            DropdownMenuItem(text = { Text(tr("重新执行")) }, enabled = !state.generating && state.selectedModel != null,
-                onClick = { menu = false; vm.reexecute(message.id) })
-            DropdownMenuItem(text = { Text(tr("删除此条及后续"), color = MaterialTheme.colorScheme.error) },
-                enabled = !state.generating, onClick = { menu = false; deleting = true })
+        AmoreDropdownMenu(menu, { menu = false }) {
+            AmorePinkMenuItem(tr("复制全文"), Icons.Outlined.ContentCopy, 0,
+                enabled = message.content.isNotEmpty()) { menu = false; copyText(context, message.content) }
+            AmorePinkMenuDivider()
+            AmorePinkMenuItem(tr("选择文本"), Icons.Outlined.TextFields, 1,
+                enabled = message.content.isNotEmpty()) { menu = false; selection = true }
+            AmorePinkMenuDivider()
+            AmorePinkMenuItem(tr("编辑内容"), Icons.Outlined.Edit, 2,
+                enabled = !state.generating) { menu = false; editing = true }
+            AmorePinkMenuDivider()
+            AmorePinkMenuItem(tr("重新执行"), Icons.Outlined.Refresh, 3,
+                enabled = !state.generating && state.selectedModel != null) { menu = false; vm.reexecute(message.id) }
+            AmorePinkMenuDivider()
+            AmorePinkMenuItem(tr("删除此条及后续"), Icons.Outlined.DeleteOutline, 4,
+                enabled = !state.generating, danger = true) { menu = false; deleting = true }
         }
     }
     if (selection) FullTextSelection(message.content) { selection = false }
@@ -401,18 +408,21 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
             Box {
                 CompactAction(Icons.Outlined.ContentCopy, tr("复制或选择消息文本"), dim,
                     enabled = !active || message.content.isNotEmpty()) { copyMenu = true }
-                DropdownMenu(copyMenu, { copyMenu = false }) {
-                    DropdownMenuItem(text={Text(tr("复制全文"))}, enabled=message.content.isNotEmpty(),
-                        onClick={copyMenu=false;copyText(context,message.content)})
-                    DropdownMenuItem(text={Text(tr("选择文本"))}, enabled=message.content.isNotEmpty(),
-                        onClick={copyMenu=false;selection=true})
-                    if (last) DropdownMenuItem(text = { Text(tr("重新生成")) }, enabled = canRegenerate,
-                        onClick = { copyMenu = false; regenerate() })
-                    if(last && message.status in setOf("failed","error","interrupted")) DropdownMenuItem(
-                        text={Text(tr("继续回复"))}, enabled=!state.generating && state.selectedModel != null,
-                        onClick={copyMenu=false;vm.continueReply(message.id)})
-                    DropdownMenuItem(text={Text(tr("删除此条及后续"),color=MaterialTheme.colorScheme.error)},
-                        enabled=!state.generating,onClick={copyMenu=false;delete=true})
+                AmoreDropdownMenu(copyMenu, { copyMenu = false }) {
+                    AmorePinkMenuItem(tr("复制全文"), Icons.Outlined.ContentCopy, 0,
+                        enabled=message.content.isNotEmpty()) {copyMenu=false;copyText(context,message.content)}
+                    AmorePinkMenuDivider()
+                    AmorePinkMenuItem(tr("选择文本"), Icons.Outlined.TextFields, 1,
+                        enabled=message.content.isNotEmpty()) {copyMenu=false;selection=true}
+                    if (last) { AmorePinkMenuDivider()
+                        AmorePinkMenuItem(tr("重新生成"), Icons.Outlined.Refresh, 2,
+                            enabled = canRegenerate) { copyMenu = false; regenerate() } }
+                    if(last && message.status in setOf("failed","error","interrupted")) { AmorePinkMenuDivider()
+                        AmorePinkMenuItem(tr("继续回复"), Icons.Outlined.PlayArrow, 3,
+                            enabled=!state.generating && state.selectedModel != null) {copyMenu=false;vm.continueReply(message.id)} }
+                    AmorePinkMenuDivider()
+                    AmorePinkMenuItem(tr("删除此条及后续"), Icons.Outlined.DeleteOutline, 4,
+                        enabled=!state.generating, danger=true) {copyMenu=false;delete=true}
                 }
             }
             if (message.status == "done" && message.content.isNotEmpty()) {

@@ -92,7 +92,7 @@ fun ThemeStudioSheet(vm: AmoreViewModel, onClose: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp)) {
             Box(Modifier.weight(1f)) {
                 TextButton(onClick={choosing=true}) { Text("${library.personas.firstOrNull { it.id==target }?.name ?: "全局本机主题"} ▾") }
-                DropdownMenu(choosing,{choosing=false}) {
+                AmoreDropdownMenu(choosing,{choosing=false}) {
                     (listOf("" to "全局本机主题")+library.personas.map { it.id to it.name }).forEach { (id,name) ->
                         DropdownMenuItem(text={Text(name)},onClick={choosing=false;leave {
                             target=id;notice="";vm.updateContextLibrary(library.copy(selectedPersonaId=id));ThemeManager.selectTarget(id)

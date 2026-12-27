@@ -221,7 +221,7 @@ private fun Choice(label: String, current: String, values: List<Pair<String, Str
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Box {
             OutlinedButton(onClick = { open = true }) { Text(tr(values.firstOrNull { it.first == current }?.second ?: "选择")) }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            AmoreDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 values.forEach { (key, title) -> DropdownMenuItem(text = { Text(tr(title)) }, onClick = { open = false; change(key) }) }
             }
         }

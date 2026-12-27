@@ -26,7 +26,7 @@ internal fun IosSettingsSheet(title: String = "设置", onClose: () -> Unit, onB
     BackHandler(onBack = guardedBack)
     Dialog(onDismissRequest = guardedBack,
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false,
-            dismissOnClickOutside = false)) {
+            dismissOnClickOutside = false, decorFitsSystemWindows = false)) {
         val pink = amorePinkActive()
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
           Box(Modifier.fillMaxSize()) {
