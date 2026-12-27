@@ -151,6 +151,7 @@ internal fun LegacyThemeGallery(vm: AmoreViewModel, onClose: () -> Unit,
                         if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
+                }
                 // ---- 二区：自定义主题（与 iOS 同序：新建 / 编辑导入+云主题 / 当前 / 草稿 / 收藏网格） ----
                 item { ThemeSectionTitle(tr("自定义主题"), tr("自己建的主题")) }
                 item {
@@ -209,7 +210,6 @@ internal fun LegacyThemeGallery(vm: AmoreViewModel, onClose: () -> Unit,
         }
       }
     }
-}
 }
 
 @Composable
