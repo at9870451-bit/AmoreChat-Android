@@ -31,7 +31,7 @@ android {
     testOptions { unitTests.isReturnDefaultValues = true; unitTests.isIncludeAndroidResources = true; animationsDisabled = true }
 }
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
-    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
 }
 configurations.configureEach { exclude(group = "org.jetbrains", module = "annotations-java5") }
 dependencies {
