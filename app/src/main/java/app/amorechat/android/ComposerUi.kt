@@ -62,10 +62,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     var focused by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
     var lines by remember { mutableIntStateOf(1) }
-    val imeDensity = LocalDensity.current
-    val keyboardOpen by remember(imeDensity) {
-        derivedStateOf { WindowInsets.ime.getBottom(imeDensity) > 0 }
-    }
+    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val lifecycle = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current

@@ -226,7 +226,7 @@ internal fun MarkdownBody(content: String, modifier: Modifier = Modifier, theme:
                 }
             }, update = { view ->
                 if (view.currentTextColor != color) view.setTextColor(color)
-                if (view.currentLinkTextColor != link) view.setLinkTextColor(link)
+                view.setLinkTextColor(link)
                 if (view.textSize != textSize)
                     view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSize)
                 if (view.lineSpacingMultiplier != lineHeight) view.setLineSpacing(0f, lineHeight)
