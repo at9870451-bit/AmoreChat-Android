@@ -224,17 +224,12 @@ private fun MarketDetailDialog(vm: AmoreViewModel, state: AppState, item: Market
     }
 
     val pink = amorePinkActive()
-    val pink = amorePinkActive()
     AlertDialog(onDismissRequest = { if (!busy) onDismiss() },
         shape = RoundedCornerShape(if (pink) 24.dp else 28.dp),
         containerColor = if (pink) AmorePink.card else MaterialTheme.colorScheme.surfaceContainerHigh,
         titleContentColor = if (pink) AmorePink.text else Color.Unspecified,
         textContentColor = if (pink) AmorePink.text else Color.Unspecified,
         confirmButton = {},
-        shape = RoundedCornerShape(if (pink) 24.dp else 28.dp),
-        containerColor = if (pink) AmorePink.card else MaterialTheme.colorScheme.surfaceContainerHigh,
-        titleContentColor = if (pink) AmorePink.text else Color.Unspecified,
-        textContentColor = if (pink) AmorePink.text else Color.Unspecified,
         title = { Text(item.title, maxLines = 2) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
