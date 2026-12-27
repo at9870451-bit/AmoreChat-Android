@@ -63,18 +63,17 @@ internal fun PageHeader(title: String, onBack: () -> Unit, trailing: @Composable
 
 @Composable
 internal fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    val pink = amorePinkActive()
-    val yujie = amoreYujieActive()
+    val style = amoreStyle()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (pink || yujie) Icon(Icons.Filled.Favorite, null, Modifier.size(13.dp),
-                tint = if (yujie) AmoreYujie.gold else AmorePink.primary)
+            if (style != null) Icon(Icons.Filled.Favorite, null, Modifier.size(13.dp),
+                tint = if (style.dark) style.accentText else style.primary)
             Text(title, style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         ThemeSurface(ThemeManager.config.cards, Modifier.fillMaxWidth(), MaterialTheme.colorScheme.surfaceContainer, 22f,
-            dashed = pink || yujie) {
+            dashed = style != null) {
             Column(Modifier.fillMaxWidth(), content = content)
         }
     }
@@ -139,11 +138,14 @@ internal fun openHttps(context: Context, url: String) {
         .onFailure { Toast.makeText(context, tr("无法打开链接"), Toast.LENGTH_SHORT).show() }
 }
 
-private val avatarCache = android.util.LruCache<String, ImageBitmap>(4)
+private val avatarCache = object : android.util.LruCache<String, ImageBitmap>(2 * 1024) {
+    override fun sizeOf(key: String, value: ImageBitmap): Int =
+        (value.width.toLong() * value.height * 4 / 1024).toInt().coerceAtLeast(1)
+}
 
 @Composable
 internal fun LocalAvatar(path: String, size: Dp = 34.dp, shape: androidx.compose.ui.graphics.Shape? = null) {
-    val image by produceState<ImageBitmap?>(initialValue = avatarCache.get(path), key1 = path) {
+    val image by produceState<ImageBitmap?>(initialValue = null, key1 = path) {
         value = withContext(Dispatchers.IO) {
             runCatching {
                 if (path.isBlank() || !File(path).isFile) return@runCatching null

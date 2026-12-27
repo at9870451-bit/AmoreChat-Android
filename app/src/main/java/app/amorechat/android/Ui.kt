@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.zIndex
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -54,7 +55,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,7 +89,7 @@ fun AmoreApp(vm: AmoreViewModel) {
             while (true) { delay(60_000); ThemeManager.expire() }
         }
     }
-    // 底部 3 tab：0 会话 / 1 人设世界市场 / 2 设置。聊天层常驻组合，
+    // 底部 3 tab：0 会话 / 1 市场 / 2 设置。聊天层常驻组合，
     // 市场/设置只是覆盖层，切 tab 不销毁会话状态（草稿/滚动/抽屉都在）。
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var models by rememberSaveable { mutableStateOf(false) }
@@ -100,7 +100,7 @@ fun AmoreApp(vm: AmoreViewModel) {
     val focus=LocalFocusManager.current
     val density=LocalDensity.current
     val scope = rememberCoroutineScope()
-    val width = minOf(352.dp, LocalConfiguration.current.screenWidthDp.dp * 0.88f)
+    val width = minOf(320.dp, LocalConfiguration.current.screenWidthDp.dp * 0.84f)
     // 设置 tab 的返回由 SettingsUi/IosSettingsSheet 自己处理（子页→首页→会话）；
     // 模型/人设/世界书覆盖层各有 BackHandler。这里只管市场 tab 与侧栏抽屉。
     BackHandler(enabled = tab == 1 || (tab == 0 && !models && contextPage.isBlank() && drawerOpen)) {
@@ -119,111 +119,63 @@ fun AmoreApp(vm: AmoreViewModel) {
             Box(Modifier.fillMaxSize()) {
             // 蜜桃/御姐 edge-to-edge：渐变画满全屏（含状态栏/导航栏区域，系统栏
             // 透明见 OperitSystemBars），内容仍在 safeDrawingPadding 内。
-            if (amorePinkActive()) AmorePinkBackground(Modifier.fillMaxSize())
-            if (amoreYujieActive()) AmoreYujieBackground(Modifier.fillMaxSize())
+            amoreStyle()?.let { AmoreThemedBackground(it, Modifier.fillMaxSize()) }
             OperitStatusBarPaint(ThemeManager.config)
             var openedMiniApp by remember { mutableStateOf<MiniAppLaunch?>(null) }
-            CompositionLocalProvider(LocalMiniAppLauncher provides { openedMiniApp = it }) {
+            val miniLauncher = remember { { launch: MiniAppLaunch -> openedMiniApp = launch } }
+            val onModels = remember { { models = true } }
+            val onHistory = remember { { drawerOpen = true } }
+            val onMarket = remember { { tab = 1 } }
+            val onPersona = remember { { contextPage = "persona" } }
+            val onWorldBook = remember { { contextPage = "worldbook" } }
+            val onMute = remember(vm) { { vm.preferences { it.copy(muted = !it.muted) } } }
+            val onNew = remember(vm) { { vm.newSession() } }
+            CompositionLocalProvider(LocalMiniAppLauncher provides miniLauncher) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             // imePadding 只加在内容区：键盘升起时输入栏贴键盘上沿，
             // 底部 tab 栏留在原位被键盘盖住，不被顶起。
             Box(Modifier.weight(1f).fillMaxWidth().imePadding()) {
                     // 聊天主页常驻组合：切到市场/设置 tab 时只被覆盖层盖住，
                     // 不销毁组合，会话草稿/滚动位置/抽屉状态全部保留。
+                    val overlayOpen = tab != 0 || models || contextPage.isNotBlank()
                     Box(Modifier.fillMaxSize()
-                        .then(if (tab != 0 || models || contextPage.isNotBlank())
+                        .graphicsLayer { alpha = if (overlayOpen) 0f else 1f }
+                        .then(if (overlayOpen)
                             Modifier.clearAndSetSemantics { } else Modifier)) {
-                        val pinkTheme = amorePinkActive()
-                        val yujieTheme = amoreYujieActive()
-                        val themedTheme = pinkTheme || yujieTheme
+                        val themeStyle = amoreStyle()
+                        val themedTheme = themeStyle != null
+                        // 覆盖式抽屉：聊天页原地不动（输入栏/tab 不被右移切边，
+                        // 也不缩放糊字），抽屉从左侧滑入盖在聊天页上，中间夹
+                        // 一层随进度淡入的遮罩。动画每帧只改 graphicsLayer 的
+                        // translationX/alpha（在 layer 阶段读进度），不触发整页
+                        // 重组/重排；drawerVisible 只在开/关两端各翻一次。
                         val drawerProgress = animateFloatAsState(
                             targetValue = if (drawerOpen) 1f else 0f,
-                            animationSpec = tween(220),
+                            animationSpec = tween(240, easing = FastOutSlowInEasing),
                             label = "drawer",
                         )
                         val drawerPx = with(density) { width.toPx() }
-                        // True from the first opening frame until the closing
-                        // animation fully settles; flips only twice per toggle.
                         val drawerVisible by remember {
                             derivedStateOf { drawerProgress.value > 0.001f }
                         }
-                        Box(Modifier.width(width).fillMaxHeight()
-                            .background(if (themedTheme) Color.Transparent else MaterialTheme.colorScheme.background)
-                            // Pink chat layer is transparent (root gradient shows
-                            // through), so the always-composed drawer must not
-                            // bleed through it: hide the drawer layer entirely
-                            // once fully closed, and keep it under the chat card
-                            // while animating so the card reveals it progressively
-                            // instead of drawer text overlapping the chat.
-                            .graphicsLayer {
-                                alpha = if (themedTheme && drawerProgress.value <= 0.001f) 0f else 1f
-                            }
-                            .zIndex(if (!themedTheme && drawerOpen) 2f else 0f)) {
-                            // Drawer paints its own opaque pink gradient+dots;
-                            // it must not rely on the root background showing
-                            // through, or chat content overlaps its text.
-                            if (pinkTheme) AmorePinkBackground(Modifier.matchParentSize())
-                            if (yujieTheme) AmoreYujieBackground(Modifier.matchParentSize())
-                            val drawer = ThemeManager.config.navigation.child("drawer")
-                            ThemeBackground(ThemeManager.config.page("sidebar"), Modifier.matchParentSize(),
-                                drawer.color("bg", MaterialTheme.colorScheme.background))
-                            CompositionLocalProvider(LocalContentColor provides drawer.color("fg", MaterialTheme.colorScheme.onBackground)) {
-                                if(ThemeManager.config.operit.b("navigation_drawer_water_glass")&&android.os.Build.VERSION.SDK_INT>=33)
-                                    OperitGlassLayer("water",Modifier.matchParentSize(),0f)
-                                HistoryDrawer(vm,state,onSelect={drawerOpen=false},onSettings={tab=2;drawerOpen=false})
-                            }
-                        }
                         var drag by remember { mutableFloatStateOf(0f) }
-                        var allowed by remember { mutableStateOf(false) }
-                        val darkCanvas = MaterialTheme.colorScheme.background.luminance() < 0.5f
-                        // 粉主题：聊天 Surface 必须透明，透出根部全屏粉渐变+波点，
-                        // 否则不透明 background 色把主背景洗淡成近白、只剩状态栏一条粉。
-                        val previewColor = when {
-                            themedTheme -> Color.Transparent
-                            darkCanvas -> Color(0xFF1E1E1E)
-                            else -> Color(0xFFF5F5F5)
-                        }
-                        val previewLine = when {
-                            yujieTheme -> AmoreYujie.dash
-                            pinkTheme -> AmorePink.dash
-                            darkCanvas -> Color(0xFF424242)
-                            else -> Color(0xFFD9D9D9)
-                        }
-                        Surface(color=if(drawerOpen || themedTheme) previewColor else MaterialTheme.colorScheme.background,
-                            shape=RoundedCornerShape(if(drawerOpen)38.dp else 0.dp),
-                            modifier=Modifier.fillMaxSize()
-                                .graphicsLayer {
-                                    // Animate only the rendered layer; do not remeasure the
-                                    // transcript or drawer on every animation frame.
-                                    translationX = drawerPx * drawerProgress.value
-                                }
-                                .padding(top=if(drawerOpen)36.dp else 0.dp, bottom=if(drawerOpen)20.dp else 0.dp)
-                                .then(if(drawerOpen) Modifier.border(0.5.dp, previewLine.copy(alpha=0.42f),
-                                    RoundedCornerShape(38.dp)) else Modifier)
-                                .pointerInput(drawerOpen) {
-                                    detectHorizontalDragGestures(
-                                        onDragStart={ allowed=drawerOpen||it.x<with(density){32.dp.toPx()};drag=0f },
-                                        onDragEnd={if(allowed) { if(drag>with(density){80.dp.toPx()})drawerOpen=true; if(drag< -with(density){72.dp.toPx()})drawerOpen=false }},
-                                        onHorizontalDrag={change,amount->if(allowed){drag+=amount;change.consume()}})
-                                }) {
+                        val scrimColor = themeStyle?.scrim ?: Color.Black
+                        val scrimMaxAlpha = themeStyle?.scrimAlpha ?: 0.38f
+                        // 聊天层：形状/内边距/颜色都不随抽屉开关跳变（旧实现
+                        // 按 drawerOpen 布尔切 padding/圆角/边框，动画首尾帧
+                        // 整页重排跳动）。粉/御姐保持透明透出根部全屏渐变。
+                        Surface(color = if (themedTheme) Color.Transparent
+                                else MaterialTheme.colorScheme.background,
+                            shape = RoundedCornerShape(0.dp),
+                            modifier = Modifier.fillMaxSize().zIndex(0f)) {
                             Box(Modifier.fillMaxSize()) {
                             val cfg = ThemeManager.config
                             val headerBackdrop = rememberOperitBackdrop()
                             val overlayHeader = cfg.operit.b("chat_header_overlay_mode") && cfg.operit.b("chat_header_transparent")
                             // Capture wallpaper and content, excluding the header itself.
                             // Both local glass controls sample this layer without recursion.
-                            // Pink header is a solid white capsule: skip backdrop capture entirely.
+                            // Pink/yujie header is a solid capsule: skip backdrop capture.
                             Box(Modifier.fillMaxSize().then(if (themedTheme) Modifier else Modifier.operitCapture(headerBackdrop))) {
-                            // While the drawer is open or animating, the shifted
-                            // chat preview card must be opaque: paint the pink
-                            // gradient+dots inside the card so drawer text
-                            // cannot show through it. Fully closed, this layer
-                            // is absent and the root full-screen gradient (incl.
-                            // system-bar strips) shows through as before.
-                            if (pinkTheme && drawerVisible)
-                                AmorePinkBackground(Modifier.matchParentSize())
-                            if (yujieTheme && drawerVisible)
-                                AmoreYujieBackground(Modifier.matchParentSize())
                             ThemeBackground(cfg.page("chat"), Modifier.matchParentSize(), MaterialTheme.colorScheme.background,
                                 cfg.assets.text("background"))
                             ThemeAmbient(Modifier.matchParentSize())
@@ -243,22 +195,67 @@ fun AmoreApp(vm: AmoreViewModel) {
                                     }
                                 }
                                 Transcript(vm,state,Modifier.weight(1f))
-                                Composer(vm,state,onModels={models=true})
+                                Composer(vm,state,onModels=onModels)
                             }
                             }
-                            ChatHeader(state,backdrop=headerBackdrop,onHistory={drawerOpen=true},onNew=vm::newSession,
-                                onMarket={tab=1}, onPersona={contextPage="persona"}, onWorldBook={contextPage="worldbook"},
-                                onMute={vm.preferences { it.copy(muted=!it.muted) }})
-                            // Pink scrim over the exposed chat preview: the
-                            // preview reads as a dimmed card, not readable
-                            // text competing with the drawer.
-                            if(drawerOpen)Box(Modifier.fillMaxSize()
-                                .then(when {
-                                    pinkTheme -> Modifier.background(Color(0xFFFFDCE9).copy(alpha = 0.38f))
-                                    yujieTheme -> Modifier.background(Color(0xFF140A1E).copy(alpha = 0.45f))
-                                    else -> Modifier
-                                })
-                                .clickable { drawerOpen=false })
+                            ChatHeader(muted=state.preferences.muted, loading=state.loading,
+                                generating=state.generating, backdrop=headerBackdrop,onHistory=onHistory,
+                                onNew=onNew, onMarket=onMarket, onPersona=onPersona,
+                                onWorldBook=onWorldBook, onMute=onMute)
+                            }
+                        }
+                        // 左缘 16dp 拖拽条：右滑开抽屉。只占最左缘（顶栏菜单钮
+                        // 从 16dp 起，不挡点按），不再在整页聊天上挂横拖检测
+                        // 与列表/输入抢手势。
+                        Box(Modifier.align(Alignment.CenterStart).width(16.dp).fillMaxHeight().zIndex(1f)
+                            .pointerInput(Unit) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { drag = 0f },
+                                    onDragEnd = { if (drag > with(density) { 56.dp.toPx() }) drawerOpen = true },
+                                    onHorizontalDrag = { change, amount -> drag += amount; change.consume() })
+                            })
+                        // 遮罩：只在抽屉打开/动画中组合，alpha 随进度在 layer
+                        // 阶段淡入淡出；点按或左滑关闭，同时挡住聊天层触摸。
+                        if (drawerVisible) Box(Modifier.fillMaxSize().zIndex(2f)
+                            .graphicsLayer { alpha = drawerProgress.value * scrimMaxAlpha }
+                            .background(scrimColor)
+                            .semantics { contentDescription = tr("关闭历史对话") }
+                            .clickable { drawerOpen = false }
+                            .pointerInput(Unit) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { drag = 0f },
+                                    onDragEnd = { if (drag < -with(density) { 56.dp.toPx() }) drawerOpen = false },
+                                    onHorizontalDrag = { change, amount -> drag += amount; change.consume() })
+                            })
+                        // 抽屉层：不透明底（主题渐变+波点/金闪在其上，drawWithCache
+                        // 缓存），关严时 alpha=0 且内容不组合——既不透字到透明
+                        // 聊天层，也不让不可见行拦截触摸，流式/打字时更不会
+                        // 带着整张历史列表一起重组。打开首帧它几乎全在屏外，
+                        // 内容组合的开销落在动画最不显眼的几帧。
+                        Box(Modifier.width(width).fillMaxHeight().zIndex(3f)
+                            .graphicsLayer {
+                                translationX = -drawerPx * (1f - drawerProgress.value)
+                                alpha = if (drawerProgress.value <= 0.001f) 0f else 1f
+                                shadowElevation = 3.dp.toPx()
+                                shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
+                                clip = true
+                            }
+                            .background(themeStyle?.sheetBackground
+                                ?: MaterialTheme.colorScheme.background)
+                            .then(if (drawerVisible) Modifier.pointerInput(Unit) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { drag = 0f },
+                                    onDragEnd = { if (drag < -with(density) { 72.dp.toPx() }) drawerOpen = false },
+                                    onHorizontalDrag = { change, amount -> drag += amount; change.consume() })
+                            } else Modifier)) {
+                            if (themeStyle != null) AmoreThemedBackground(themeStyle, Modifier.matchParentSize())
+                            val drawer = ThemeManager.config.navigation.child("drawer")
+                            ThemeBackground(ThemeManager.config.page("sidebar"), Modifier.matchParentSize(),
+                                drawer.color("bg", MaterialTheme.colorScheme.background))
+                            if (drawerVisible) CompositionLocalProvider(LocalContentColor provides drawer.color("fg", MaterialTheme.colorScheme.onBackground)) {
+                                if(ThemeManager.config.operit.b("navigation_drawer_water_glass")&&android.os.Build.VERSION.SDK_INT>=33)
+                                    OperitGlassLayer("water",Modifier.matchParentSize(),0f)
+                                HistoryDrawer(vm,state,onSelect={drawerOpen=false},onSettings={tab=2;drawerOpen=false})
                             }
                         }
                     }
@@ -268,7 +265,7 @@ fun AmoreApp(vm: AmoreViewModel) {
                         contextPage == "persona" -> OverlayPage { PersonaScreen(vm) { contextPage = "" } }
                         contextPage == "worldbook" -> OverlayPage { WorldBookScreen(vm) { contextPage = "" } }
                         models -> OverlayPage { ModelsUi(vm, state) { models = false } }
-                        tab == 1 -> OverlayPage { MarketScreen(vm, state) { tab = 0 } }
+                        tab == 1 -> OverlayPage { MarketScreen(vm, state, onClose = { tab = 0 }, onOpenSettings = { tab = 2 }) }
                         tab == 2 -> OverlayPage { SettingsUi(vm, state, onClose = { tab = 0 }) }
                     }
                 if (picker) ModelPicker(state, onDismiss = { picker = false }, onSelect = {
@@ -298,10 +295,11 @@ fun AmoreApp(vm: AmoreViewModel) {
                         })
                 }
             }
-            AmoreBottomTabs(tab) { selected ->
+            val onTabSelect = remember { { selected: Int ->
                 tab = selected
                 if (selected != 0) drawerOpen = false
-            }
+            } }
+            AmoreBottomTabs(tab, onTabSelect)
             }
             }
             openedMiniApp?.let { launch ->
@@ -327,69 +325,62 @@ private fun OverlayPage(content: @Composable () -> Unit) {
 }
 
 /**
- * 底部 3 tab 胶囊栏：会话 / 人设世界市场 / 设置。
- * 蜜桃：白粉底粉虚线边，选中主粉底白图标，未选粉图标；
- * 御姐：深色底金虚线边，选中酒红底奶白图标，未选金图标；
- * 其它主题：surface 底实线边，选中 primary 底。
+ * 底部 3 tab 胶囊栏：会话 / 市场 / 设置，只留图标不带文字
+ * （名称走 contentDescription 无障碍朗读）。高 46dp、宽约 60% 屏宽居中、
+ * 图标 22dp，选中胶囊收紧。蜜桃白粉底粉虚线边、选中主粉底白图标；
+ * 御姐深色底金虚线边、选中酒红底奶白图标；其它主题 surface 底。
+ * 入参只有 tab 与稳定回调，聊天流式/打字重组时可跳过本栏重组；
+ * 切 tab 只换覆盖层，聊天层常驻不重建（见 AmoreApp）。
  */
 @Composable
 private fun AmoreBottomTabs(tab: Int, onSelect: (Int) -> Unit) {
-    val pink = amorePinkActive()
-    val yujie = amoreYujieActive()
-    val items = listOf(
-        Triple(Icons.Outlined.ChatBubbleOutline, "会话", "bottom.tab.chat"),
-        Triple(Icons.Outlined.Storefront, "人设世界市场", "bottom.tab.market"),
-        Triple(Icons.Outlined.Settings, "设置", "bottom.tab.settings"),
-    )
-    val barBg = when {
-        yujie -> AmoreYujie.card.copy(alpha = 0.92f)
-        pink -> AmorePink.card.copy(alpha = 0.96f)
-        else -> MaterialTheme.colorScheme.surfaceContainer
+    val style = amoreStyle()
+    val items = remember {
+        listOf(
+            Triple(Icons.Outlined.ChatBubbleOutline, "会话", "bottom.tab.chat"),
+            Triple(Icons.Outlined.Storefront, "市场", "bottom.tab.market"),
+            Triple(Icons.Outlined.Settings, "设置", "bottom.tab.settings"),
+        )
     }
+    val barBg = style?.let { it.card.copy(alpha = it.barAlpha) }
+        ?: MaterialTheme.colorScheme.surfaceContainer
+    Box(Modifier.fillMaxWidth().padding(vertical = 5.dp), contentAlignment = Alignment.Center) {
     Row(
-        Modifier.fillMaxWidth().testTag("bottom.tabs")
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .height(60.dp).clip(RoundedCornerShape(30.dp)).background(barBg)
-            .then(when {
-                yujie -> Modifier.amoreYujieDashed(30.dp)
-                pink -> Modifier.amorePinkDashed(30.dp)
-                else -> Modifier.border(0.65.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(30.dp))
-            })
-            .padding(4.dp),
+        Modifier.fillMaxWidth(0.6f).testTag("bottom.tabs")
+            .height(46.dp).clip(RoundedCornerShape(23.dp)).background(barBg)
+            .then(style?.let { Modifier.amoreThemedDashed(it, 23.dp) }
+                ?: Modifier.border(0.65.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(23.dp)))
+            .padding(horizontal = 4.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         items.forEachIndexed { index, (icon, label, tag) ->
             val selected = tab == index
             val pillBg = when {
                 !selected -> Color.Transparent
-                yujie -> AmoreYujie.primary
-                pink -> AmorePink.primary
+                style != null -> style.primary
                 else -> MaterialTheme.colorScheme.primary
             }
             val fg = when {
-                selected -> if (yujie) AmoreYujie.text else Color.White
-                yujie -> AmoreYujie.gold
-                pink -> AmorePink.accentText
+                selected -> style?.selectedFg ?: Color.White
+                style != null -> style.accentText
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             }
-            Column(
-                Modifier.weight(1f).fillMaxHeight().testTag(tag)
-                    .clip(RoundedCornerShape(26.dp)).background(pillBg)
+            Box(
+                Modifier.weight(1f).fillMaxHeight().padding(horizontal = 3.dp).testTag(tag)
+                    .clip(RoundedCornerShape(20.dp)).background(pillBg)
                     .semantics { this.selected = selected; contentDescription = tr(label) }
                     .clickable(role = Role.Tab) { onSelect(index) },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(icon, null, Modifier.size(22.dp), tint = fg)
-                Text(tr(label), fontSize = 11.sp, maxLines = 1,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = fg)
             }
         }
+    }
     }
 }
 
 @Composable
-private fun ChatHeader(state: AppState, backdrop: OperitBackdrop,
+private fun ChatHeader(muted: Boolean, loading: Boolean, generating: Boolean, backdrop: OperitBackdrop,
                        onHistory: () -> Unit, onNew: () -> Unit,
                        onMarket: () -> Unit, onPersona: () -> Unit, onWorldBook: () -> Unit,
                        onMute: () -> Unit) {
@@ -421,15 +412,15 @@ private fun ChatHeader(state: AppState, backdrop: OperitBackdrop,
         HeaderGlassSurface(backdrop, dark, tint, Modifier.size(width = 88.dp, height = 44.dp)
             .testTag("chat.header.actions.glass")) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                HeaderGlassAction(tr(if (state.preferences.muted) "开启朗读" else "静音朗读"),
+                HeaderGlassAction(tr(if (muted) "开启朗读" else "静音朗读"),
                     "chat.header.reader", onClick = onMute) {
-                    Icon(if (state.preferences.muted) Icons.Outlined.VolumeOff else Icons.Filled.VolumeUp,
+                    Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Filled.VolumeUp,
                         null, Modifier.size(size.dp), tint = iconStyle.color("tint", color))
                 }
                 var newMenu by remember { mutableStateOf(false) }
                 Box {
                     HeaderGlassAction(tr("新建对话或打开市场"), "chat.header.new",
-                        enabled = !state.loading && !state.generating, onClick = { newMenu = true }) {
+                        enabled = !loading && !generating, onClick = { newMenu = true }) {
                         NewConversationGlyph(iconStyle.color("tint", color), Modifier.size((size + 2f).dp))
                     }
                     AmoreDropdownMenu(newMenu, { newMenu = false }) {
@@ -439,7 +430,7 @@ private fun ChatHeader(state: AppState, backdrop: OperitBackdrop,
                         AmorePinkMenuDivider()
                         AmorePinkMenuItem(tr("世界书"), Icons.Outlined.MenuBook, 2) { newMenu = false; onWorldBook() }
                         AmorePinkMenuDivider()
-                        AmorePinkMenuItem(tr("人设与世界书市场"), Icons.Outlined.Storefront, 3) { newMenu = false; onMarket() }
+                        AmorePinkMenuItem(tr("市场"), Icons.Outlined.Storefront, 3) { newMenu = false; onMarket() }
                     }
                 }
             }
@@ -470,32 +461,25 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
     val sessions = remember(state.sessions) {
         state.sessions.sortedWith(compareByDescending<ChatSession> { it.pinned }.thenByDescending { it.updatedAt })
     }
-    val groups = remember(sessions) { sessions.groupBy { sessionGroup(it) } }
+    val groups = remember(sessions) {
+        val today = java.time.LocalDate.now()
+        val zone = java.time.ZoneId.systemDefault()
+        sessions.groupBy { sessionGroup(it, today, zone) }
+    }
     val firstGroup = groups.keys.firstOrNull()
     val drawerDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val drawerPink = amorePinkActive()
-    val drawerYujie = amoreYujieActive()
-    val selectedColor = when {
-        drawerYujie -> Color(0xFF4A1E33)
-        drawerPink -> Color(0xFFFFE0EE)
-        drawerDark -> Color(0xFF272E3F)
-        else -> Color(0xFFE8F2FF)
-    }
+    val drawerStyle = amoreStyle()
+    val selectedColor = drawerStyle?.selectedRow
+        ?: if (drawerDark) Color(0xFF272E3F) else Color(0xFFE8F2FF)
     Column(Modifier.fillMaxSize()) {
         // iOS search is a capsule button that pushes a full-screen search view,
         // not an always-focused text field inside the drawer.
         Box(Modifier.fillMaxWidth().padding(start = 18.dp, end = 22.dp, top = 4.dp)
             .height(44.dp).clip(RoundedCornerShape(50))
-            .background(when {
-                drawerYujie -> AmoreYujie.card.copy(alpha = 0.88f)
-                drawerPink -> AmorePink.card.copy(alpha = 0.85f)
-                else -> MaterialTheme.colorScheme.surfaceVariant
-            })
-            .then(when {
-                drawerYujie -> Modifier.amoreYujieDashed(22.dp)
-                drawerPink -> Modifier.amorePinkDashed(22.dp)
-                else -> Modifier.border(0.55.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), RoundedCornerShape(50))
-            })
+            .background(drawerStyle?.let { it.card.copy(alpha = it.searchCardAlpha) }
+                ?: MaterialTheme.colorScheme.surfaceVariant)
+            .then(drawerStyle?.let { Modifier.amoreThemedDashed(it, 22.dp) }
+                ?: Modifier.border(0.55.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), RoundedCornerShape(50)))
             .clickable { searchOpen = true }.padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Outlined.Search, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -523,47 +507,23 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                         }
                     }
                 }
-                items(members, key = { it.id }) { session ->
-                    var menu by remember { mutableStateOf(false) }
-                    val active = session.id == state.currentSessionId
-                    // Deliberately no SwipeToDismissBox/Surface wrapper: an unselected
-                    // conversation must not paint any background layer at all. Delete
-                    // remains available from the row's overflow menu.
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .then(if (active) Modifier.clip(RoundedCornerShape(16.dp)).background(selectedColor) else Modifier)
-                            .combinedClickable(enabled = !state.generating, onClick = {
-                                vm.selectSession(session.id)
-                                if (!state.generating && vm.state.value.currentSessionId == session.id) onSelect()
-                            }, onLongClick = { menu = true }).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (session.pinned) Icon(Icons.Filled.PushPin, "已置顶", Modifier.size(13.dp),
-                                tint = MaterialTheme.colorScheme.primary)
-                            Text(session.title.ifBlank { tr("新对话") }, Modifier.weight(1f), maxLines = 1,
-                                overflow = TextOverflow.Ellipsis, fontSize = 17.sp,
-                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                            if (active || managing) Box {
-                                IconButton(onClick = { menu = true }, modifier = Modifier.size(44.dp)) {
-                                    Icon(Icons.Outlined.MoreHoriz, tr("管理对话"), Modifier.size(20.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                AmoreDropdownMenu(menu, { menu = false }) {
-                                    AmorePinkMenuItem(if (session.pinned) "取消置顶" else "置顶",
-                                        Icons.Outlined.PushPin, 0) { menu = false; vm.pinSession(session.id) }
-                                    AmorePinkMenuDivider()
-                                    AmorePinkMenuItem(tr("重命名"), Icons.Outlined.Edit, 1) {
-                                        menu = false; rename = session; name = session.title
-                                    }
-                                    AmorePinkMenuDivider()
-                                    AmorePinkMenuItem(tr("删除"), Icons.Outlined.DeleteOutline, 2, danger = true) {
-                                        menu = false; deleting = session
-                                    }
-                                }
-                            }
-                        }
-                    }
+                items(members, key = { it.id }, contentType = { "history" }) { session ->
+                    val generating = state.generating
+                    val onOpen = remember(session.id, generating) { {
+                        vm.selectSession(session.id)
+                        if (!generating && vm.state.value.currentSessionId == session.id) onSelect()
+                    } }
+                    val onPin = remember(session.id) { { vm.pinSession(session.id) } }
+                    val onRename = remember(session) { { rename = session; name = session.title } }
+                    val onDelete = remember(session) { { deleting = session } }
+                    HistoryRow(session, active = session.id == state.currentSessionId,
+                        generating = generating, managing = managing,
+                        selectedColor = selectedColor,
+                        onOpen = onOpen, onPin = onPin, onRename = onRename, onDelete = onDelete)
                 }
             }
-        if (drawerYujie) AmoreYujieDashedLine(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-        if (drawerPink) AmorePinkDashedLine(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+        }
+        if (drawerStyle != null) AmoreThemedDashedLine(drawerStyle, Modifier.fillMaxWidth().padding(horizontal = 16.dp))
         Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(start = 16.dp, end = 18.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.weight(1f).heightIn(min = 44.dp).clickable {
@@ -594,6 +554,46 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
         onDismiss = { deleting = null }, destructive = false) { vm.deleteSession(target.id); deleting = null } }
 }
 
+/** One drawer row with narrow params: unchanged rows skip recomposition
+ *  while the drawer is open over a streaming reply. */
+@Composable
+private fun HistoryRow(session: ChatSession, active: Boolean, generating: Boolean,
+                       managing: Boolean, selectedColor: Color,
+                       onOpen: () -> Unit, onPin: () -> Unit,
+                       onRename: () -> Unit, onDelete: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    // Deliberately no SwipeToDismissBox/Surface wrapper: an unselected
+    // conversation must not paint any background layer at all. Delete
+    // remains available from the row's overflow menu.
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .then(if (active) Modifier.clip(RoundedCornerShape(16.dp)).background(selectedColor) else Modifier)
+            .combinedClickable(enabled = !generating, onClick = onOpen,
+                onLongClick = { menu = true }).padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (session.pinned) Icon(Icons.Filled.PushPin, "已置顶", Modifier.size(13.dp),
+            tint = MaterialTheme.colorScheme.primary)
+        Text(session.title.ifBlank { tr("新对话") }, Modifier.weight(1f), maxLines = 1,
+            overflow = TextOverflow.Ellipsis, fontSize = 17.sp,
+            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+        if (active || managing) Box {
+            IconButton(onClick = { menu = true }, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Outlined.MoreHoriz, tr("管理对话"), Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            AmoreDropdownMenu(menu, { menu = false }) {
+                AmorePinkMenuItem(if (session.pinned) "取消置顶" else "置顶",
+                    Icons.Outlined.PushPin, 0) { menu = false; onPin() }
+                AmorePinkMenuDivider()
+                AmorePinkMenuItem(tr("重命名"), Icons.Outlined.Edit, 1) { menu = false; onRename() }
+                AmorePinkMenuDivider()
+                AmorePinkMenuItem(tr("删除"), Icons.Outlined.DeleteOutline, 2, danger = true) {
+                    menu = false; onDelete()
+                }
+            }
+        }
+    }
+}
+
 /**
  * Full-screen search view matching iOS HistorySearchView: match titles and message
  * bodies, show one nearest matching snippet per conversation and jump to that message.
@@ -620,8 +620,7 @@ private fun HistorySearchDialog(vm: AmoreViewModel, state: AppState, onClose: ()
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
           Box(Modifier.fillMaxSize()) {
-            if (amorePinkActive()) AmorePinkBackground(Modifier.fillMaxSize())
-            if (amoreYujieActive()) AmoreYujieBackground(Modifier.fillMaxSize())
+            amoreStyle()?.let { AmoreThemedBackground(it, Modifier.fillMaxSize()) }
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -671,10 +670,9 @@ private fun HistorySearchDialog(vm: AmoreViewModel, state: AppState, onClose: ()
     }
 }
 
-private fun sessionGroup(session:ChatSession):String {
+private fun sessionGroup(session:ChatSession, today:java.time.LocalDate, zone:java.time.ZoneId):String {
     if(session.pinned)return "置顶"
-    val today=java.time.LocalDate.now()
-    val date=java.time.Instant.ofEpochMilli(session.updatedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    val date=java.time.Instant.ofEpochMilli(session.updatedAt).atZone(zone).toLocalDate()
     val days=java.time.temporal.ChronoUnit.DAYS.between(date,today)
     return when { days<=0->"今天";days==1L->"昨天";days<=7->"7 天内";days<=30->"30 天内";else->"更早" }
 }

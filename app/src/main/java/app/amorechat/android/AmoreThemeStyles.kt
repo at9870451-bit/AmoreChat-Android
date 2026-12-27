@@ -1,0 +1,733 @@
+package app.amorechat.android
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/**
+ * 十四套内置「角色主题」的统一 token 表：蜜桃云朵 / 御姐 · 玫瑰夜幕 /
+ * 少年·清风 / 国风·青竹 / 赛博·霓虹 / 森系·精灵 /
+ * 霸总·夜幕 / 阳光·学长 / 公子·竹影 / 赛博·少年 /
+ * 骑士·银辉 / 血族·夜宴 / 医生·温柔 / 电竞·少年。
+ *
+ * 颜色主体仍走 assets/theme-presets/<category>.json 的主题机制（气泡、
+ * 输入栏、按钮等）；这里只收 JSON 表达不了的页面层 token：背景渐变+
+ * 点缀、虚线边、图标圆、菜单/二级页配色、强制浅/深色与主图素材。
+ * 蜜桃/御姐的数值与泛化前逐项一致（AmorePink/AmoreYujie 保留为别名
+ * 入口），新主题只加一行数据，不再复制整套页面分支。
+ */
+internal class AmoreStyle(
+    val category: String,
+    val presetId: Long,
+    /** 强制深色（御姐/赛博）；其余强制浅色，都不跟随系统/外观偏好。 */
+    val dark: Boolean,
+    val text: Color,
+    val muted: Color,
+    /** 选中胶囊/发送键等主色底。 */
+    val primary: Color,
+    /** 主色底上的字色。 */
+    val selectedFg: Color,
+    /** 强调文字/图标 tint（蜜桃深粉、御姐金、赛博青）。 */
+    val accentText: Color,
+    val sheetBackground: Color,
+    val card: Color,
+    val cardAlpha: Float,
+    val dash: Color,
+    val iconCycle: List<Color>,
+    /** 图标圆前景与 iconCycle 同序。 */
+    val iconForegrounds: List<Color>,
+    /** 背景对角渐变停靠点。 */
+    val gradientStops: List<Pair<Float, Color>>,
+    /** 角落光晕色（已带透明度）与中心位置（宽高比例）。 */
+    val glow: Color,
+    val glowCenterX: Float,
+    val glowCenterY: Float,
+    val glowRadius: Float = 0.75f,
+    val cardShadow: Color,
+    /** 背景点缀：间距、大小点直径、颜色（已带透明度）。 */
+    val dotSpacing: Dp,
+    val dotSmall: Dp,
+    val dotLarge: Dp,
+    val dotColor: Color,
+    // Material 配色补充（Theme.paletteFor 用）。
+    val palettePrimary: Color,
+    val onPalettePrimary: Color,
+    val primaryContainer: Color,
+    val secondary: Color,
+    val onSecondary: Color,
+    val secondaryContainer: Color,
+    val tertiary: Color,
+    val onTertiary: Color,
+    val tertiaryContainer: Color,
+    val onTertiaryContainer: Color,
+    val surfaceVariant: Color,
+    val surfaceContainerHigh: Color,
+    val outlineVariant: Color,
+    /** 顶栏胶囊底（已带透明度）。 */
+    val headerColor: Color,
+    /** 抽屉搜索胶囊底透明度。 */
+    val searchCardAlpha: Float,
+    /** 抽屉选中行底。 */
+    val selectedRow: Color,
+    val scrim: Color,
+    val scrimAlpha: Float,
+    /** 聊天空状态主图 / 设置横幅图 / 小贴纸 / 设置页侧贴纸。 */
+    @DrawableRes val heroRes: Int,
+    @DrawableRes val bannerRes: Int,
+    @DrawableRes val smallResA: Int,
+    @DrawableRes val smallResB: Int,
+    @DrawableRes val sideRes: Int,
+    val sideWidth: Dp,
+    val sideOffsetX: Dp = (-12).dp,
+    @DrawableRes val titleResA: Int,
+    @DrawableRes val titleResB: Int,
+    val titleWidthA: Dp,
+    val titleWidthB: Dp,
+    val barAlpha: Float = 0.96f,
+) {
+    fun iconBackground(index: Int): Color =
+        iconCycle[kotlin.math.abs(index) % iconCycle.size]
+
+    fun iconForeground(index: Int): Color =
+        iconForegrounds[kotlin.math.abs(index) % iconForegrounds.size]
+
+    fun isActive(config: ThemeConfig): Boolean = config.themeCategory == category
+}
+
+internal object AmoreStyles {
+    val pink = AmoreStyle(
+        category = AmorePink.CATEGORY, presetId = AmorePink.PRESET_ID, dark = false,
+        text = AmorePink.text, muted = AmorePink.muted,
+        primary = AmorePink.primary, selectedFg = Color.White,
+        accentText = AmorePink.accentText,
+        sheetBackground = AmorePink.sheetBackground, card = AmorePink.card, cardAlpha = 0.96f,
+        dash = AmorePink.dash,
+        iconCycle = AmorePink.iconCycle,
+        iconForegrounds = listOf(Color.White, Color.White, Color.White),
+        gradientStops = listOf(
+            0f to Color(0xFFFFDCE9), 0.58f to Color(0xFFFCE7F3),
+            0.84f to Color(0xFFF8E9F6), 1f to Color(0xFFE3F0FF),
+        ),
+        glow = Color(0xFFDCEEFF).copy(alpha = 0.55f), glowCenterX = 1f, glowCenterY = 1f, cardShadow = AmorePink.dash.copy(alpha = 0.25f),
+        dotSpacing = 42.dp, dotSmall = 5.dp, dotLarge = 8.dp,
+        dotColor = Color.White.copy(alpha = 0.55f),
+        palettePrimary = AmorePink.primary, onPalettePrimary = Color.White,
+        primaryContainer = Color(0xFFFFE0EE),
+        secondary = AmorePink.iconPurple, onSecondary = AmorePink.text,
+        secondaryContainer = Color(0xFFEDE9FE),
+        tertiary = AmorePink.iconBlue, onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFDCEBFF), onTertiaryContainer = Color(0xFF4A6FE3),
+        surfaceVariant = Color(0xFFFFE3EF), surfaceContainerHigh = Color(0xFFFFE3EF),
+        outlineVariant = Color(0xFFFFD3E4),
+        headerColor = Color.White.copy(alpha = 0.94f), searchCardAlpha = 0.85f,
+        selectedRow = Color(0xFFFFE0EE),
+        scrim = Color(0xFF5B2333), scrimAlpha = 0.30f,
+        heroRes = R.drawable.amore_girl_cloud, bannerRes = R.drawable.amore_girl_settings,
+        smallResA = R.drawable.amore_bow_pink, smallResB = R.drawable.amore_strawberry_input,
+        sideRes = R.drawable.amore_cat_left, sideWidth = 52.dp, sideOffsetX = (-14).dp,
+        titleResA = R.drawable.amore_bow_pink, titleResB = R.drawable.amore_bow_blue, titleWidthA = 54.dp, titleWidthB = 38.dp,
+    )
+
+    val yujie = AmoreStyle(
+        category = AmoreYujie.CATEGORY, presetId = AmoreYujie.PRESET_ID, dark = true,
+        text = AmoreYujie.text, muted = AmoreYujie.muted,
+        primary = AmoreYujie.primary, selectedFg = AmoreYujie.text,
+        accentText = AmoreYujie.gold,
+        sheetBackground = AmoreYujie.sheetBackground, card = AmoreYujie.card, cardAlpha = 0.88f,
+        dash = AmoreYujie.dash,
+        iconCycle = AmoreYujie.iconCycle,
+        iconForegrounds = listOf(AmoreYujie.text, Color(0xFF2A1408), AmoreYujie.text),
+        gradientStops = listOf(
+            0f to Color(0xFF3A1220), 0.45f to Color(0xFF2A0F24),
+            0.78f to Color(0xFF1E0F2E), 1f to Color(0xFF140A1E),
+        ),
+        glow = AmoreYujie.primary.copy(alpha = 0.38f), glowCenterX = 0.15f, glowCenterY = 0f, glowRadius = 0.8f, cardShadow = AmoreYujie.primary.copy(alpha = 0.45f),
+        dotSpacing = 46.dp, dotSmall = 2.dp, dotLarge = 3.5.dp,
+        dotColor = AmoreYujie.gold.copy(alpha = 0.5f),
+        palettePrimary = AmoreYujie.gold, onPalettePrimary = Color(0xFF2A1408),
+        primaryContainer = Color(0xFF4A1E33),
+        secondary = AmoreYujie.primary, onSecondary = AmoreYujie.text,
+        secondaryContainer = Color(0xFF4B2A5A),
+        tertiary = AmoreYujie.iconPurple, onTertiary = AmoreYujie.text,
+        tertiaryContainer = Color(0xFF2E2140), onTertiaryContainer = AmoreYujie.text,
+        surfaceVariant = Color(0xFF3A1A2E), surfaceContainerHigh = Color(0xFF3A1A2E),
+        outlineVariant = Color(0xFF5A3A2E),
+        headerColor = AmoreYujie.card.copy(alpha = 0.92f), searchCardAlpha = 0.88f,
+        selectedRow = Color(0xFF4A1E33),
+        scrim = Color(0xFF0D0614), scrimAlpha = 0.50f,
+        heroRes = R.drawable.yujie_woman, bannerRes = R.drawable.yujie_woman,
+        smallResA = R.drawable.yujie_rose, smallResB = R.drawable.yujie_lipstick,
+        sideRes = R.drawable.yujie_cat, sideWidth = 40.dp, sideOffsetX = (-10).dp,
+        titleResA = R.drawable.yujie_rose, titleResB = R.drawable.yujie_crown, titleWidthA = 36.dp, titleWidthB = 44.dp, barAlpha = 0.92f,
+    )
+
+    /** 少年·清风：蓝白清爽，浅色。 */
+    val shaonian = AmoreStyle(
+        category = "amore-shaonian", presetId = -5L, dark = false,
+        text = Color(0xFF1E3A5F), muted = Color(0xFF6B87A3),
+        primary = Color(0xFF2E9BFF), selectedFg = Color.White,
+        accentText = Color(0xFF1D6FD1),
+        sheetBackground = Color(0xFFF0F7FF), card = Color(0xFFF8FCFF), cardAlpha = 0.96f,
+        dash = Color(0xFF7EC3F7),
+        iconCycle = listOf(Color(0xFF7EC3F7), Color(0xFFA5B4FC), Color(0xFF6EE7C8)),
+        iconForegrounds = listOf(Color.White, Color.White, Color(0xFF0E4A3A)),
+        gradientStops = listOf(
+            0f to Color(0xFFDCEEFF), 0.5f to Color(0xFFEAF4FF),
+            0.82f to Color(0xFFF2F9FF), 1f to Color(0xFFE0F2FE),
+        ),
+        glow = Color(0xFFBFE3FF).copy(alpha = 0.55f), glowCenterX = 1f, glowCenterY = 0f, cardShadow = Color(0xFF7EC3F7).copy(alpha = 0.25f),
+        dotSpacing = 42.dp, dotSmall = 5.dp, dotLarge = 8.dp,
+        dotColor = Color.White.copy(alpha = 0.6f),
+        palettePrimary = Color(0xFF2E9BFF), onPalettePrimary = Color.White,
+        primaryContainer = Color(0xFFD9EDFF),
+        secondary = Color(0xFFA5B4FC), onSecondary = Color(0xFF1E3A5F),
+        secondaryContainer = Color(0xFFE4E7FF),
+        tertiary = Color(0xFF6EE7C8), onTertiary = Color(0xFF0E4A3A),
+        tertiaryContainer = Color(0xFFD9F7EC), onTertiaryContainer = Color(0xFF0E6B52),
+        surfaceVariant = Color(0xFFDFF0FF), surfaceContainerHigh = Color(0xFFDFF0FF),
+        outlineVariant = Color(0xFFC3DFF7),
+        headerColor = Color.White.copy(alpha = 0.94f), searchCardAlpha = 0.9f,
+        selectedRow = Color(0xFFD9EDFF),
+        scrim = Color(0xFF1E3A5F), scrimAlpha = 0.30f,
+        heroRes = R.drawable.shaonian_boy, bannerRes = R.drawable.shaonian_boy,
+        smallResA = R.drawable.shaonian_boy, smallResB = R.drawable.shaonian_boy,
+        sideRes = R.drawable.shaonian_boy, sideWidth = 48.dp,
+        titleResA = R.drawable.shaonian_boy, titleResB = R.drawable.shaonian_boy, titleWidthA = 40.dp, titleWidthB = 40.dp,
+    )
+
+    /** 国风·青竹：青绿宣纸，浅色。 */
+    val guofeng = AmoreStyle(
+        category = "amore-guofeng", presetId = -6L, dark = false,
+        text = Color(0xFF1F3D33), muted = Color(0xFF6E8B7E),
+        primary = Color(0xFF2F9E7E), selectedFg = Color.White,
+        accentText = Color(0xFF1F7A5C),
+        sheetBackground = Color(0xFFF4F7EE), card = Color(0xFFFFFDF5), cardAlpha = 0.96f,
+        dash = Color(0xFF8FC1A9),
+        iconCycle = listOf(Color(0xFF8FC1A9), Color(0xFFC9D6A3), Color(0xFF7FB5B5)),
+        iconForegrounds = listOf(Color.White, Color(0xFF3D4A1F), Color.White),
+        gradientStops = listOf(
+            0f to Color(0xFFE3EFE0), 0.5f to Color(0xFFF1F5E6),
+            0.82f to Color(0xFFFAF6E9), 1f to Color(0xFFE6F0E8),
+        ),
+        glow = Color(0xFFCFE6CF).copy(alpha = 0.55f), glowCenterX = 0f, glowCenterY = 0f, cardShadow = Color(0xFF8FC1A9).copy(alpha = 0.25f),
+        dotSpacing = 44.dp, dotSmall = 4.dp, dotLarge = 7.dp,
+        dotColor = Color.White.copy(alpha = 0.55f),
+        palettePrimary = Color(0xFF2F9E7E), onPalettePrimary = Color.White,
+        primaryContainer = Color(0xFFD9EFE2),
+        secondary = Color(0xFFC9D6A3), onSecondary = Color(0xFF1F3D33),
+        secondaryContainer = Color(0xFFEEF2DC),
+        tertiary = Color(0xFF7FB5B5), onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFDCEEEE), onTertiaryContainer = Color(0xFF2C5F5F),
+        surfaceVariant = Color(0xFFE4EFE0), surfaceContainerHigh = Color(0xFFE4EFE0),
+        outlineVariant = Color(0xFFC9DCC8),
+        headerColor = Color(0xFFFFFDF5).copy(alpha = 0.94f), searchCardAlpha = 0.9f,
+        selectedRow = Color(0xFFD9EFE2),
+        scrim = Color(0xFF1F3D33), scrimAlpha = 0.30f,
+        heroRes = R.drawable.guofeng_girl, bannerRes = R.drawable.guofeng_girl,
+        smallResA = R.drawable.guofeng_girl, smallResB = R.drawable.guofeng_girl,
+        sideRes = R.drawable.guofeng_girl, sideWidth = 48.dp,
+        titleResA = R.drawable.guofeng_girl, titleResB = R.drawable.guofeng_girl, titleWidthA = 40.dp, titleWidthB = 40.dp,
+    )
+
+    /** 赛博·霓虹：深蓝紫霓虹，深色。 */
+    val cyber = AmoreStyle(
+        category = "amore-cyber", presetId = -7L, dark = true,
+        text = Color(0xFFE8F4FF), muted = Color(0xFF9AA8D8),
+        primary = Color(0xFF8B5CF6), selectedFg = Color.White,
+        accentText = Color(0xFF22D3EE),
+        sheetBackground = Color(0xFF0B1026), card = Color(0xFF161B38), cardAlpha = 0.9f,
+        dash = Color(0xFF38BDF8),
+        iconCycle = listOf(Color(0xFF8B5CF6), Color(0xFF06B6D4), Color(0xFFEC4899)),
+        iconForegrounds = listOf(Color.White, Color(0xFF04222B), Color.White),
+        gradientStops = listOf(
+            0f to Color(0xFF0B1026), 0.45f to Color(0xFF141B3D),
+            0.78f to Color(0xFF1E1040), 1f to Color(0xFF0A0F24),
+        ),
+        glow = Color(0xFF7C3AED).copy(alpha = 0.38f), glowCenterX = 0.85f, glowCenterY = 0f, glowRadius = 0.8f, cardShadow = Color(0xFF8B5CF6).copy(alpha = 0.45f),
+        dotSpacing = 46.dp, dotSmall = 2.dp, dotLarge = 3.5.dp,
+        dotColor = Color(0xFF22D3EE).copy(alpha = 0.5f),
+        palettePrimary = Color(0xFF8B5CF6), onPalettePrimary = Color.White,
+        primaryContainer = Color(0xFF1E2A5A),
+        secondary = Color(0xFF8B5CF6), onSecondary = Color.White,
+        secondaryContainer = Color(0xFF2A1B5E),
+        tertiary = Color(0xFFEC4899), onTertiary = Color.White,
+        tertiaryContainer = Color(0xFF3D1638), onTertiaryContainer = Color(0xFFFBCFE8),
+        surfaceVariant = Color(0xFF1E2547), surfaceContainerHigh = Color(0xFF1E2547),
+        outlineVariant = Color(0xFF2E3A6E),
+        headerColor = Color(0xFF161B38).copy(alpha = 0.92f), searchCardAlpha = 0.9f,
+        selectedRow = Color(0xFF1E2A5A),
+        scrim = Color(0xFF050816), scrimAlpha = 0.55f,
+        heroRes = R.drawable.cyber_girl, bannerRes = R.drawable.cyber_girl,
+        smallResA = R.drawable.cyber_girl, smallResB = R.drawable.cyber_girl,
+        sideRes = R.drawable.cyber_girl, sideWidth = 48.dp,
+        titleResA = R.drawable.cyber_girl, titleResB = R.drawable.cyber_girl, titleWidthA = 40.dp, titleWidthB = 40.dp, barAlpha = 0.92f,
+    )
+
+    /** 森系·精灵：森绿奶油，浅色。 */
+    val senxi = AmoreStyle(
+        category = "amore-senxi", presetId = -8L, dark = false,
+        text = Color(0xFF2E4A34), muted = Color(0xFF7A947F),
+        primary = Color(0xFF5FA86B), selectedFg = Color.White,
+        accentText = Color(0xFF3E7D4E),
+        sheetBackground = Color(0xFFF5F8EC), card = Color(0xFFFCFFF4), cardAlpha = 0.96f,
+        dash = Color(0xFFA8C686),
+        iconCycle = listOf(Color(0xFFA8C686), Color(0xFFF2D38A), Color(0xFF8FC1A9)),
+        iconForegrounds = listOf(Color.White, Color(0xFF5A4310), Color.White),
+        gradientStops = listOf(
+            0f to Color(0xFFE2F0D8), 0.5f to Color(0xFFF0F6E0),
+            0.82f to Color(0xFFFFF8E1), 1f to Color(0xFFE8F3DC),
+        ),
+        glow = Color(0xFFFFE9B8).copy(alpha = 0.55f), glowCenterX = 1f, glowCenterY = 1f, cardShadow = Color(0xFFA8C686).copy(alpha = 0.25f),
+        dotSpacing = 42.dp, dotSmall = 5.dp, dotLarge = 8.dp,
+        dotColor = Color.White.copy(alpha = 0.6f),
+        palettePrimary = Color(0xFF5FA86B), onPalettePrimary = Color.White,
+        primaryContainer = Color(0xFFDDEED2),
+        secondary = Color(0xFFF2D38A), onSecondary = Color(0xFF2E4A34),
+        secondaryContainer = Color(0xFFFBF0D2),
+        tertiary = Color(0xFF8FC1A9), onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFDFF0E4), onTertiaryContainer = Color(0xFF2C5F45),
+        surfaceVariant = Color(0xFFE6F0D6), surfaceContainerHigh = Color(0xFFE6F0D6),
+        outlineVariant = Color(0xFFCFE0B8),
+        headerColor = Color.White.copy(alpha = 0.94f), searchCardAlpha = 0.9f,
+        selectedRow = Color(0xFFDDEED2),
+        scrim = Color(0xFF2E4A34), scrimAlpha = 0.30f,
+        heroRes = R.drawable.senxi_elf, bannerRes = R.drawable.senxi_elf,
+        smallResA = R.drawable.senxi_elf, smallResB = R.drawable.senxi_elf,
+        sideRes = R.drawable.senxi_elf, sideWidth = 48.dp,
+        titleResA = R.drawable.senxi_elf, titleResB = R.drawable.senxi_elf, titleWidthA = 40.dp, titleWidthB = 40.dp,
+    )
+
+    /** 霸总·夜幕：黑金深色，强制深色。 */
+    val bazong = AmoreStyle(
+        category = "amore-bazong", presetId = -9L, dark = true,
+        text = Color(0xFFF5EAD6), muted = Color(0xFFB8A88F),
+        primary = Color(0xFFC9A227), selectedFg = Color(0xFF1A1408),
+        accentText = Color(0xFFE3C565),
+        sheetBackground = Color(0xFF12100C), card = Color(0xFF1C1913), cardAlpha = 0.92f,
+        dash = Color(0xFFC9A227),
+        iconCycle = listOf(Color(0xFFD4AF37), Color(0xFF6B1F2A), Color(0xFF3A3428)),
+        iconForegrounds = listOf(Color(0xFF1A1408), Color(0xFFF5EAD6), Color(0xFFE3C565)),
+        gradientStops = listOf(
+            0f to Color(0xFF0A0908), 0.45f to Color(0xFF14110B),
+            0.78f to Color(0xFF1E1810), 1f to Color(0xFF0D0B09),
+        ),
+        glow = Color(0xFFC9A227).copy(alpha = 0.30f), glowCenterX = 0.85f, glowCenterY = 0f, glowRadius = 0.8f, cardShadow = Color(0xFFC9A227).copy(alpha = 0.40f),
+        dotSpacing = 46.dp, dotSmall = 2.dp, dotLarge = 3.5.dp,
+        dotColor = Color(0xFFC9A227).copy(alpha = 0.5f),
+        palettePrimary = Color(0xFFC9A227), onPalettePrimary = Color(0xFF1A1408),
+        primaryContainer = Color(0xFF3A2F14),
+        secondary = Color(0xFF8C2B39), onSecondary = Color(0xFFF5EAD6),
+        secondaryContainer = Color(0xFF3D1620),
+        tertiary = Color(0xFFD4AF37), onTertiary = Color(0xFF1A1408),
+        tertiaryContainer = Color(0xFF2A2110), onTertiaryContainer = Color(0xFFF5EAD6),
+        surfaceVariant = Color(0xFF26211A), surfaceContainerHigh = Color(0xFF26211A),
+        outlineVariant = Color(0xFF4A3F28),
+        headerColor = Color(0xFF1C1913).copy(alpha = 0.92f), searchCardAlpha = 0.9f,
+        selectedRow = Color(0xFF3A2F14),
+        scrim = Color(0xFF000000), scrimAlpha = 0.55f,
+        heroRes = R.drawable.bazong_man, bannerRes = R.drawable.bazong_man,
+        smallResA = R.drawable.bazong_man, smallResB = R.drawable.bazong_man,
+        sideRes = R.drawable.bazong_man, sideWidth = 48.dp,
+        titleResA = R.drawable.bazong_man, titleResB = R.drawable.bazong_man, titleWidthA = 40.dp, titleWidthB = 40.dp, barAlpha = 0.92f,
+    )
+
+    /** 阳光·学长：暖黄奶油，强制浅色。 */
+    val yangguang = AmoreStyle(
+        category = "amore-yangguang", presetId = -10L, dark = false,
+        text = Color(0xFF5A3D1E), muted = Color(0xFFA98A63),
+        primary = Color(0xFFE8890C), selectedFg = Color.White,
+        accentText = Color(0xFFC26A08),
+        sheetBackground = Color(0xFFFFF8EC), card = Color(0xFFFFFDF6), cardAlpha = 0.96f,
+        dash = Color(0xFFF2C572),
+        iconCycle = listOf(Color(0xFFFFD98A), Color(0xFFFFB27D), Color(0xFFA8D8A8)),
+        iconForegrounds = listOf(Color(0xFF7A4A12), Color(0xFF7A3A12), Color(0xFF2E5A34)),
+        gradientStops = listOf(
+            0f to Color(0xFFFFF3D6), 0.5f to Color(0xFFFFF8EC),
+            0.82f to Color(0xFFFFFDF4), 1f to Color(0xFFFFEFD0),
+        ),
+        glow = Color(0xFFFFE3A8).copy(alpha = 0.55f), glowCenterX = 1f, glowCenterY = 0f, cardShadow = Color(0xFFF2C572).copy(alpha = 0.25f),
+        dotSpacing = 42.dp, dotSmall = 5.dp, dotLarge = 8.dp,
+        dotColor = Color.White.copy(alpha = 0.6f),
+        palettePrimary = Color(0xFFE8890C), onPalettePrimary = Color.White,
+        primaryContainer = Color(0xFFFDE8C8),
+        secondary = Color(0xFFFFB27D), onSecondary = Color(0xFF5A3D1E),
+        secondaryContainer = Color(0xFFFFEFD8),
+        tertiary = Color(0xFFA8D8A8), onTertiary = Color(0xFF2E5A34),
+        tertiaryContainer = Color(0xFFE4F0D2), onTertiaryContainer = Color(0xFF4E7A3A),
+        surfaceVariant = Color(0xFFFFF0D2), surfaceContainerHigh = Color(0xFFFFF0D2),
+        outlineVariant = Color(0xFFF2DDB4),
+        headerColor = Color.White.copy(alpha = 0.94f), searchCardAlpha = 0.9f,
+        selectedRow = Color(0xFFFDE8C8),
+        scrim = Color(0xFF5A3D1E), scrimAlpha = 0.30f,
+        heroRes = R.drawable.yangguang_boy, bannerRes = R.drawable.yangguang_boy,
+        smallResA = R.drawable.yangguang_boy, smallResB = R.drawable.yangguang_boy,
+        sideRes = R.drawable.yangguang_boy, sideWidth = 48.dp,
+        titleResA = R.drawable.yangguang_boy, titleResB = R.drawable.yangguang_boy, titleWidthA = 40.dp, titleWidthB = 40.dp,
+    )
+
+    /** 公子·竹影：墨绿宣纸，强制浅色。 */
+    val gongzi = AmoreStyle(
+        category = "amore-gongzi", presetId = -11L, dark = false,
+        text = Color(0xFF22392E), muted = Color(0xFF71877A),
+        primary = Color(0xFF2E5E4E), selectedFg = Color(0xFFF7F3E8),
+        accentText = Color(0xFF2E5E4E),
+        sheetBackground = Color(0xFFF6F1E3), card = Color(0xFFFDFBF2), cardAlpha = 0.96f,
+        dash = Color(0xFF7A9B84),
+        iconCycle = listOf(Color(0xFF5E8570), Color(0xFFC9B98A), Color(0xFF8AA8A5)),
+        iconForegrounds = listOf(Color.White, Color(0xFF4A3D1E), Color.White),
+        gradientStops = listOf(
+            0f to Color(0xFFE9EFE2), 0.5f to Color(0xFFF4EFE0),
+            0.82f to Color(0xFFFAF5E8), 1f to Color(0xFFE4EBDD),
+        ),
+        glow = Color(0xFFD8E4CC).copy(alpha = 0.55f), glowCenterX = 0f, glowCenterY = 0f, cardShadow = Color(0xFF7A9B84).copy(alpha = 0.25f),
+        dotSpacing = 44.dp, dotSmall = 4.dp, dotLarge = 7.dp,
+        dotColor = Color.White.copy(alpha = 0.55f),
+        palettePrimary = Color(0xFF2E5E4E), onPalettePrimary = Color(0xFFF7F3E8),
+        primaryContainer = Color(0xFFDCEAD8),
+        secondary = Color(0xFFC9B98A), onSecondary = Color(0xFF22392E),
+        secondaryContainer = Color(0xFFEEEBD2),
+        tertiary = Color(0xFF8AA8A5), onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFDCE8E6), onTertiaryContainer = Color(0xFF2E5E57),
+        surfaceVariant = Color(0xFFE7EDDC), surfaceContainerHigh = Color(0xFFE7EDDC),
+        outlineVariant = Color(0xFFCBD8C2),
+        headerColor = Color(0xFFFDFBF2).copy(alpha = 0.94f), searchCardAlpha = 0.9f,
+        selectedRow = Color(0xFFDCEAD8),
+        scrim = Color(0xFF22392E), scrimAlpha = 0.30f,
+        heroRes = R.drawable.gongzi_man, bannerRes = R.drawable.gongzi_man,
+        smallResA = R.drawable.gongzi_man, smallResB = R.drawable.gongzi_man,
+        sideRes = R.drawable.gongzi_man, sideWidth = 48.dp,
+        titleResA = R.drawable.gongzi_man, titleResB = R.drawable.gongzi_man, titleWidthA = 40.dp, titleWidthB = 40.dp,
+    )
+
+    /** 赛博·少年：深蓝霓虹，强制深色。 */
+    val cyberboy = AmoreStyle(
+        category = "amore-cyberboy", presetId = -12L, dark = true,
+        text = Color(0xFFE6F2FF), muted = Color(0xFF8FA8CC),
+        primary = Color(0xFF1D7CFF), selectedFg = Color.White,
+        accentText = Color(0xFF38BDF8),
+        sheetBackground = Color(0xFF060D24), card = Color(0xFF0C1733), cardAlpha = 0.9f,
+        dash = Color(0xFF38BDF8),
+        iconCycle = listOf(Color(0xFF2563EB), Color(0xFF06B6D4), Color(0xFF1E40AF)),
+        iconForegrounds = listOf(Color.White, Color(0xFF04222B), Color(0xFFE6F2FF)),
+        gradientStops = listOf(
+            0f to Color(0xFF050A1F), 0.45f to Color(0xFF0A1638),
+            0.78f to Color(0xFF0D1F4D), 1f to Color(0xFF060D24),
+        ),
+        glow = Color(0xFF2563EB).copy(alpha = 0.38f), glowCenterX = 0.85f, glowCenterY = 0f, glowRadius = 0.8f, cardShadow = Color(0xFF2563EB).copy(alpha = 0.45f),
+        dotSpacing = 46.dp, dotSmall = 2.dp, dotLarge = 3.5.dp,
+        dotColor = Color(0xFF38BDF8).copy(alpha = 0.5f),
+        palettePrimary = Color(0xFF1D7CFF), onPalettePrimary = Color.White,
+        primaryContainer = Color(0xFF12306E),
+        secondary = Color(0xFF2563EB), onSecondary = Color.White,
+        secondaryContainer = Color(0xFF0B2A5E),
+        tertiary = Color(0xFF22D3EE), onTertiary = Color(0xFF04222B),
+        tertiaryContainer = Color(0xFF0A2E3D), onTertiaryContainer = Color(0xFFA5F3FC),
+        surfaceVariant = Color(0xFF14264D), surfaceContainerHigh = Color(0xFF14264D),
+        outlineVariant = Color(0xFF1E3A6E),
+        headerColor = Color(0xFF0C1733).copy(alpha = 0.92f), searchCardAlpha = 0.9f,
+        selectedRow = Color(0xFF12306E),
+        scrim = Color(0xFF03081A), scrimAlpha = 0.55f,
+        heroRes = R.drawable.cyber_boy, bannerRes = R.drawable.cyber_boy,
+        smallResA = R.drawable.cyber_boy, smallResB = R.drawable.cyber_boy,
+        sideRes = R.drawable.cyber_boy, sideWidth = 48.dp,
+        titleResA = R.drawable.cyber_boy, titleResB = R.drawable.cyber_boy, titleWidthA = 40.dp, titleWidthB = 40.dp, barAlpha = 0.92f,
+    )
+
+
+    /** 骑士·银辉：银蓝，强制浅色。 */
+    val knight = AmoreStyle(
+        category = "amore-knight", presetId = -13L, dark = false,
+        text = Color(0xFF22344D), muted = Color(0xFF6E8199),
+        primary = Color(0xFF3D6FB8), selectedFg = Color.White,
+        accentText = Color(0xFF2F5D9E),
+        sheetBackground = Color(0xFFEFF4FB), card = Color(0xFFFBFDFF), cardAlpha = 0.96f,
+        dash = Color(0xFF9DB8D9),
+        iconCycle = listOf(Color(0xFF8FB0D9), Color(0xFFC7D3E6), Color(0xFFE8C87A)),
+        iconForegrounds = listOf(Color.White, Color(0xFF33475F), Color(0xFF6B5210)),
+        gradientStops = listOf(
+            0f to Color(0xFFE4ECF7), 0.5f to Color(0xFFF2F6FC),
+            0.82f to Color(0xFFFAFCFF), 1f to Color(0xFFDCE8F5),
+        ),
+        glow = Color(0xFFD6E4F5).copy(alpha = 0.55f), glowCenterX = 1f, glowCenterY = 0f, cardShadow = Color(0xFF9DB8D9).copy(alpha = 0.25f),
+        dotSpacing = 42.dp, dotSmall = 5.dp, dotLarge = 8.dp,
+        dotColor = Color.White.copy(alpha = 0.6f),
+        palettePrimary = Color(0xFF3D6FB8), onPalettePrimary = Color.White,
+        primaryContainer = Color(0xFFDCE8F5),
+        secondary = Color(0xFFC7D3E6), onSecondary = Color(0xFF22344D),
+        secondaryContainer = Color(0xFFE4EAF4),
+        tertiary = Color(0xFFE8C87A), onTertiary = Color(0xFF6B5210),
+        tertiaryContainer = Color(0xFFFBF0D2), onTertiaryContainer = Color(0xFF8A6D1F),
+        surfaceVariant = Color(0xFFE1EBF7), surfaceContainerHigh = Color(0xFFE1EBF7),
+        outlineVariant = Color(0xFFC3D4EA),
+        headerColor = Color.White.copy(alpha = 0.94f), searchCardAlpha = 0.9f,
+        selectedRow = Color(0xFFDCE8F5),
+        scrim = Color(0xFF22344D), scrimAlpha = 0.30f,
+        heroRes = R.drawable.knight_man, bannerRes = R.drawable.knight_man,
+        smallResA = R.drawable.knight_man, smallResB = R.drawable.knight_man,
+        sideRes = R.drawable.knight_man, sideWidth = 48.dp,
+        titleResA = R.drawable.knight_man, titleResB = R.drawable.knight_man, titleWidthA = 40.dp, titleWidthB = 40.dp,
+    )
+
+    /** 血族·夜宴：暗红黑，强制深色。 */
+    val vampire = AmoreStyle(
+        category = "amore-vampire", presetId = -14L, dark = true,
+        text = Color(0xFFF3E2E4), muted = Color(0xFFB08A92),
+        primary = Color(0xFFA31621), selectedFg = Color(0xFFF3E2E4),
+        accentText = Color(0xFFE5484D),
+        sheetBackground = Color(0xFF17080C), card = Color(0xFF211016), cardAlpha = 0.92f,
+        dash = Color(0xFF8C2B39),
+        iconCycle = listOf(Color(0xFF7A1220), Color(0xFFC9A227), Color(0xFF2B2126)),
+        iconForegrounds = listOf(Color(0xFFF3E2E4), Color(0xFF241A08), Color(0xFFE8B4B8)),
+        gradientStops = listOf(
+            0f to Color(0xFF160709), 0.45f to Color(0xFF200A10),
+            0.78f to Color(0xFF2A0E16), 1f to Color(0xFF0B0407),
+        ),
+        glow = Color(0xFFA31621).copy(alpha = 0.34f), glowCenterX = 0.15f, glowCenterY = 0f, glowRadius = 0.8f, cardShadow = Color(0xFFA31621).copy(alpha = 0.45f),
+        dotSpacing = 46.dp, dotSmall = 2.dp, dotLarge = 3.5.dp,
+        dotColor = Color(0xFFC9A227).copy(alpha = 0.5f),
+        palettePrimary = Color(0xFFA31621), onPalettePrimary = Color(0xFFF3E2E4),
+        primaryContainer = Color(0xFF3D1620),
+        secondary = Color(0xFFC9A227), onSecondary = Color(0xFF241A08),
+        secondaryContainer = Color(0xFF2A2110),
+        tertiary = Color(0xFFE5484D), onTertiary = Color(0xFF2A060A),
+        tertiaryContainer = Color(0xFF3D1016), onTertiaryContainer = Color(0xFFF3C2C6),
+        surfaceVariant = Color(0xFF2E1A20), surfaceContainerHigh = Color(0xFF2E1A20),
+        outlineVariant = Color(0xFF4A2630),
+        headerColor = Color(0xFF211016).copy(alpha = 0.92f), searchCardAlpha = 0.9f,
+        selectedRow = Color(0xFF3D1620),
+        scrim = Color(0xFF080204), scrimAlpha = 0.55f,
+        heroRes = R.drawable.vampire_man, bannerRes = R.drawable.vampire_man,
+        smallResA = R.drawable.vampire_man, smallResB = R.drawable.vampire_man,
+        sideRes = R.drawable.vampire_man, sideWidth = 48.dp,
+        titleResA = R.drawable.vampire_man, titleResB = R.drawable.vampire_man, titleWidthA = 40.dp, titleWidthB = 40.dp, barAlpha = 0.92f,
+    )
+
+    /** 医生·温柔：白青，强制浅色。 */
+    val doctor = AmoreStyle(
+        category = "amore-doctor", presetId = -15L, dark = false,
+        text = Color(0xFF1E3A3A), muted = Color(0xFF6E8B8B),
+        primary = Color(0xFF159A8C), selectedFg = Color.White,
+        accentText = Color(0xFF0E7C70),
+        sheetBackground = Color(0xFFF0F8F7), card = Color(0xFFFFFFFF), cardAlpha = 0.96f,
+        dash = Color(0xFF8FCFC4),
+        iconCycle = listOf(Color(0xFF7FCFC2), Color(0xFFA8D8EA), Color(0xFFCDEAC0)),
+        iconForegrounds = listOf(Color.White, Color(0xFF1E4A5A), Color(0xFF33512A)),
+        gradientStops = listOf(
+            0f to Color(0xFFE2F4F1), 0.5f to Color(0xFFF2FAF8),
+            0.82f to Color(0xFFFFFFFF), 1f to Color(0xFFE0F2F7),
+        ),
+        glow = Color(0xFFD2EFE9).copy(alpha = 0.55f), glowCenterX = 1f, glowCenterY = 0f, cardShadow = Color(0xFF8FCFC4).copy(alpha = 0.25f),
+        dotSpacing = 42.dp, dotSmall = 5.dp, dotLarge = 8.dp,
+        dotColor = Color.White.copy(alpha = 0.6f),
+        palettePrimary = Color(0xFF159A8C), onPalettePrimary = Color.White,
+        primaryContainer = Color(0xFFD2EFE9),
+        secondary = Color(0xFFA8D8EA), onSecondary = Color(0xFF1E3A3A),
+        secondaryContainer = Color(0xFFDCEFF7),
+        tertiary = Color(0xFFA8D8A8), onTertiary = Color(0xFF33512A),
+        tertiaryContainer = Color(0xFFE4F0D2), onTertiaryContainer = Color(0xFF4E7A3A),
+        surfaceVariant = Color(0xFFE0F2EF), surfaceContainerHigh = Color(0xFFE0F2EF),
+        outlineVariant = Color(0xFFC2E2DA),
+        headerColor = Color.White.copy(alpha = 0.94f), searchCardAlpha = 0.9f,
+        selectedRow = Color(0xFFD2EFE9),
+        scrim = Color(0xFF1E3A3A), scrimAlpha = 0.30f,
+        heroRes = R.drawable.doctor_man, bannerRes = R.drawable.doctor_man,
+        smallResA = R.drawable.doctor_man, smallResB = R.drawable.doctor_man,
+        sideRes = R.drawable.doctor_man, sideWidth = 48.dp,
+        titleResA = R.drawable.doctor_man, titleResB = R.drawable.doctor_man, titleWidthA = 40.dp, titleWidthB = 40.dp,
+    )
+
+    /** 电竞·少年：紫蓝，强制深色。 */
+    val esports = AmoreStyle(
+        category = "amore-esports", presetId = -16L, dark = true,
+        text = Color(0xFFECE9FF), muted = Color(0xFF9A93C9),
+        primary = Color(0xFF7C3AED), selectedFg = Color.White,
+        accentText = Color(0xFF38BDF8),
+        sheetBackground = Color(0xFF100C2A), card = Color(0xFF1A1440), cardAlpha = 0.9f,
+        dash = Color(0xFF6D5DF6),
+        iconCycle = listOf(Color(0xFF7C3AED), Color(0xFF2563EB), Color(0xFFEC4899)),
+        iconForegrounds = listOf(Color.White, Color.White, Color.White),
+        gradientStops = listOf(
+            0f to Color(0xFF0D0A26), 0.45f to Color(0xFF171038),
+            0.78f to Color(0xFF1E1450), 1f to Color(0xFF0A0820),
+        ),
+        glow = Color(0xFF7C3AED).copy(alpha = 0.38f), glowCenterX = 0.85f, glowCenterY = 0f, glowRadius = 0.8f, cardShadow = Color(0xFF7C3AED).copy(alpha = 0.45f),
+        dotSpacing = 46.dp, dotSmall = 2.dp, dotLarge = 3.5.dp,
+        dotColor = Color(0xFF38BDF8).copy(alpha = 0.5f),
+        palettePrimary = Color(0xFF7C3AED), onPalettePrimary = Color.White,
+        primaryContainer = Color(0xFF2A1B5E),
+        secondary = Color(0xFF2563EB), onSecondary = Color.White,
+        secondaryContainer = Color(0xFF0B2A5E),
+        tertiary = Color(0xFFEC4899), onTertiary = Color.White,
+        tertiaryContainer = Color(0xFF3D1638), onTertiaryContainer = Color(0xFFFBCFE8),
+        surfaceVariant = Color(0xFF241A52), surfaceContainerHigh = Color(0xFF241A52),
+        outlineVariant = Color(0xFF352A6E),
+        headerColor = Color(0xFF1A1440).copy(alpha = 0.92f), searchCardAlpha = 0.9f,
+        selectedRow = Color(0xFF2A1B5E),
+        scrim = Color(0xFF05041A), scrimAlpha = 0.55f,
+        heroRes = R.drawable.esports_boy, bannerRes = R.drawable.esports_boy,
+        smallResA = R.drawable.esports_boy, smallResB = R.drawable.esports_boy,
+        sideRes = R.drawable.esports_boy, sideWidth = 48.dp,
+        titleResA = R.drawable.esports_boy, titleResB = R.drawable.esports_boy, titleWidthA = 40.dp, titleWidthB = 40.dp, barAlpha = 0.92f,
+    )
+
+    val all: List<AmoreStyle> = listOf(pink, yujie, shaonian, guofeng, cyber, senxi, bazong, yangguang, gongzi, cyberboy, knight, vampire, doctor, esports)
+
+    fun forConfig(config: ThemeConfig): AmoreStyle? =
+        all.firstOrNull { it.category == config.themeCategory }
+
+    /** Applied theme (not a studio draft preview). */
+    val current: AmoreStyle? get() = forConfig(ThemeManager.config)
+}
+
+/** Rendered theme style, including a studio draft preview. Null = 非角色主题。 */
+@Composable
+internal fun amoreStyle(): AmoreStyle? = AmoreStyles.forConfig(renderTheme())
+
+/**
+ * 主题背景：对角渐变 + 角落光晕 + 点缀点阵。画刷与点阵 Path 在
+ * drawWithCache 里按尺寸构建一次并缓存，滚动/重组只重放绘制。
+ */
+@Composable
+internal fun AmoreThemedBackground(style: AmoreStyle, modifier: Modifier = Modifier) {
+    Box(modifier.semantics { hideFromAccessibility() }.drawWithCache {
+        val gradient = Brush.linearGradient(
+            colorStops = style.gradientStops.toTypedArray(),
+            start = Offset.Zero,
+            end = Offset(size.width, size.height),
+        )
+        val glow = Brush.radialGradient(
+            colors = listOf(style.glow, Color.Transparent),
+            center = Offset(size.width * style.glowCenterX, size.height * style.glowCenterY),
+            radius = maxOf(size.width, size.height) * style.glowRadius,
+        )
+        val spacing = style.dotSpacing.toPx()
+        val dots = Path()
+        var row = 0
+        var y = spacing / 2f
+        while (y < size.height + spacing) {
+            var x = if (row % 2 == 0) spacing / 2f else spacing
+            var col = 0
+            while (x < size.width + spacing) {
+                val diameter = (if ((row + col) % 3 == 0) style.dotLarge else style.dotSmall).toPx()
+                dots.addOval(Rect(Offset(x - diameter / 2f, y - diameter / 2f), Size(diameter, diameter)))
+                x += spacing
+                col++
+            }
+            y += spacing
+            row++
+        }
+        onDrawBehind {
+            drawRect(gradient)
+            drawRect(glow)
+            drawPath(dots, style.dotColor)
+        }
+    })
+}
+
+/** 主题虚线边框：1.5dp、dash 7/5。Path 与 PathEffect 按尺寸缓存。 */
+internal fun Modifier.amoreThemedDashed(style: AmoreStyle, radius: Dp = 28.dp): Modifier = drawWithCache {
+    val stroke = 1.5.dp.toPx()
+    val inset = stroke / 2f
+    val path = Path().apply {
+        addRoundRect(
+            RoundRect(
+                rect = Rect(inset, inset, size.width - inset, size.height - inset),
+                cornerRadius = CornerRadius(radius.toPx()),
+            ),
+        )
+    }
+    val effect = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 5.dp.toPx()))
+    onDrawWithContent {
+        drawContent()
+        drawPath(path, style.dash, style = Stroke(width = stroke, pathEffect = effect))
+    }
+}
+
+/** 主题虚线卡片：半透明卡底、圆角、1.5dp 虚线、主题色阴影。 */
+internal fun Modifier.amoreThemedCard(style: AmoreStyle, radius: Dp = 28.dp): Modifier {
+    val shape = RoundedCornerShape(radius)
+    return shadow(1.dp, shape, clip = false,
+            ambientColor = style.cardShadow,
+            spotColor = style.cardShadow)
+        .background(style.card.copy(alpha = style.cardAlpha), shape)
+        .amoreThemedDashed(style, radius)
+}
+
+/** 设置行分隔虚线（1.5dp、dash 7/5）。 */
+@Composable
+internal fun AmoreThemedDashedLine(style: AmoreStyle, modifier: Modifier = Modifier) {
+    Box(modifier.height(1.5.dp).drawWithCache {
+        val effect = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 5.dp.toPx()))
+        val y = size.height / 2f
+        onDrawBehind {
+            drawLine(style.dash.copy(alpha = 0.7f), Offset(0f, y), Offset(size.width, y),
+                strokeWidth = size.height, pathEffect = effect)
+        }
+    })
+}
+
+/** 设置页图标圆：直径 44dp，主题三色交替底。 */
+@Composable
+internal fun AmoreThemedIconCircle(style: AmoreStyle, icon: ImageVector, index: Int) {
+    Box(
+        Modifier.size(44.dp).clip(CircleShape)
+            .background(style.iconBackground(index))
+            .semantics { hideFromAccessibility() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, null, Modifier.size(22.dp), tint = style.iconForeground(index))
+    }
+}
+
+/** 设置页文字图标圆（字体大小行「格式」字）：44dp 交替底色。 */
+@Composable
+internal fun AmoreThemedIconCircleText(style: AmoreStyle, label: String, index: Int) {
+    Box(
+        Modifier.size(44.dp).clip(CircleShape)
+            .background(style.iconBackground(index))
+            .semantics { hideFromAccessibility() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = style.iconForeground(index), fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** 菜单/设置行间分隔虚线：角色主题画虚线，其它主题不画。 */
+@Composable
+internal fun AmoreThemedMenuDivider() {
+    amoreStyle()?.let { style ->
+        AmoreThemedDashedLine(style, Modifier.fillMaxWidth().padding(horizontal = 14.dp))
+    }
+}

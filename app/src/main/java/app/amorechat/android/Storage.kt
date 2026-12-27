@@ -36,6 +36,7 @@ private val pendingImports = java.util.IdentityHashMap<ImportPreview, Set<String
 private val ownedMediaName = Regex("[0-9a-fA-F-]{36}\\.[a-z0-9]{1,10}")
 private val diskLock = Any() // One process-wide lock also serializes separately constructed repositories.
 private val blockedArchives = HashSet<String>()
+private val validatedArchives = HashSet<String>()
 
 private inline fun <T> storageBoundary(kind: String, block: () -> T): T = try { block() }
     catch (e: CancellationException) { throw e }
@@ -211,7 +212,7 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
                 val file = archiveFile()
                 try {
                     val archive = readArchive(file) ?: Archive()
-                    blockedArchives.remove(file.path)
+                    blockedArchives.remove(file.path); validatedArchives.add(file.path)
                     owned(archive)
                 } catch (e: Exception) {
                     blockedArchives.add(file.path) // Never replace unreadable history with an empty snapshot.
@@ -226,12 +227,16 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
             storageBoundary("archive_io") {
                 val file = archiveFile()
                 if (file.path in blockedArchives) throw AppFailure("archive_recovery_required", "归档仍需恢复，已阻止覆盖原文件。")
-                // Even callers that have not loaded first cannot overwrite a damaged archive.
-                try { readArchive(file) }
-                catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    blockedArchives.add(file.path)
-                    throw AppFailure("archive_recovery_required", "原归档无法读取，已阻止覆盖；请先恢复。")
+                // Even callers that have not loaded first cannot overwrite a
+                // damaged archive; once validated in this process, later saves
+                // skip the full re-read/decode of the previous archive.
+                if (file.path !in validatedArchives) {
+                    try { readArchive(file); validatedArchives.add(file.path) }
+                    catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        blockedArchives.add(file.path)
+                        throw AppFailure("archive_recovery_required", "原归档无法读取，已阻止覆盖；请先恢复。")
+                    }
                 }
                 val snapshot = owned(archive)
                 writeAtomic(file) { ArchiveCodec.encodeTo(snapshot, it) }
@@ -308,9 +313,10 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
     override suspend fun prune(archive: Archive): Unit = withContext(Dispatchers.IO) {
         synchronized(diskLock) {
             storageBoundary("archive_io") {
-                val keep = referenced(archive) + durableReferences() + pendingImports.values.flatten()
-                media().listFiles()?.forEach { file ->
-                    if (ownedMediaName.matches(file.name) && file.canonicalFile.parentFile == media().canonicalFile &&
+                val keep = referenced(archive) + pendingImports.values.flatten()
+                val mediaDir = media().canonicalFile
+                mediaDir.listFiles()?.forEach { file ->
+                    if (ownedMediaName.matches(file.name) && file.canonicalFile.parentFile == mediaDir &&
                         file.canonicalPath !in keep && file.lastModified() < System.currentTimeMillis() - 24L * 60 * 60 * 1000) file.delete()
                 }
                 Unit

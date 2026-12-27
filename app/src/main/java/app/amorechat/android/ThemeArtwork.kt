@@ -47,6 +47,13 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 private const val IMAGE_LIMIT = 16 * 1024 * 1024
+
+/** Decoded theme images, ~16 MiB. Keyed by reference; a changed image gets a
+ *  new reference (content hash / UUID) in this app, so no stale hits. */
+private val themeImageCache = object : android.util.LruCache<String, ImageBitmap>(16 * 1024) {
+    override fun sizeOf(key: String, value: ImageBitmap): Int =
+        (value.width.toLong() * value.height * 4 / 1024).toInt().coerceAtLeast(1)
+}
 private val imageClient by lazy { isolatedClient().newBuilder().callTimeout(20, TimeUnit.SECONDS).build() }
 
 /** Only permit HTTPS image locations from the two configured public API hosts. */
@@ -118,14 +125,24 @@ internal fun ThemeImage(url: String?, modifier: Modifier, fit: String? = null,
     // coroutine for every one of them just to discover the url is absent.
     if (url.isNullOrBlank()) return
     val context = LocalContext.current.applicationContext
-    val image by produceState<ImageBitmap?>(null, context, url) {
-        value = null
+    val image by produceState<ImageBitmap?>(url?.let { themeImageCache.get(it) }, context, url) {
+        if (value != null) return@produceState
         val reference = url?.takeIf(::themeImageReference) ?: return@produceState
         value = withContext(Dispatchers.IO) {
+            themeImageCache.get(reference)?.let { return@withContext it }
             try {
                 if (reference.startsWith("/theme-presets/")) {
                     val bundled = try {
-                        context.assets.open(reference.removePrefix("/")).use { BitmapFactory.decodeStream(it) }
+                        // Sampled decode: preset backgrounds are full-size PNGs.
+                        val path = reference.removePrefix("/")
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        context.assets.open(path).use { BitmapFactory.decodeStream(it, null, bounds) }
+                        var sample = 1
+                        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1536) sample *= 2
+                        context.assets.open(path).use {
+                            BitmapFactory.decodeStream(it, null,
+                                BitmapFactory.Options().apply { inSampleSize = sample })
+                        }
                     } catch (_: java.io.FileNotFoundException) { null }
                     if (bundled != null) return@withContext bundled.asImageBitmap()
                 }
@@ -158,7 +175,7 @@ internal fun ThemeImage(url: String?, modifier: Modifier, fit: String? = null,
                 } finally { temp.delete() }
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
-        }
+        }?.also { themeImageCache.put(reference, it) }
     }
     image?.let {
         Image(it, null, modifier.graphicsLayer { scaleX = scale; scaleY = scale },
@@ -174,15 +191,12 @@ internal fun ThemeBackground(style: ThemeStyle, modifier: Modifier, fallback: Co
     // app root (edge-to-edge, under the system bars). Repainting it here inside
     // the safe-drawing area would restart the gradient and seam against the
     // status/navigation bar strips, so only studio draft previews paint locally.
-    if (AmorePink.isActive(config) || AmoreYujie.isActive(config)) {
-        if (config !== ThemeManager.config) {
-            if (AmoreYujie.isActive(config)) AmoreYujieBackground(modifier)
-            else AmorePinkBackground(modifier)
-        }
+    AmoreStyles.forConfig(config)?.let { style ->
+        if (config !== ThemeManager.config) AmoreThemedBackground(style, modifier)
         return
     }
     val alpha = style.alpha ?: 1f
-    val blur = style.number("blur", 0f..64f) ?: 0f
+    val blur = (style.number("blur", 0f..64f) ?: 0f).coerceAtMost(24f)
     val angle = (style.number("angle", 0f..360f) ?: 90f) * Math.PI / 180
     val colors = style.colors()
     val overlay = style.number("overlayAlpha", 0f..1f) ?: 0f
@@ -214,7 +228,7 @@ internal fun ThemeSurface(style: ThemeStyle, modifier: Modifier, fallback: Color
                           dashed: Boolean = false,
                           content: @Composable BoxScope.() -> Unit) {
     val shape = RoundedCornerShape((style.radius ?: radius).dp)
-    val shadow = style.number("shadow", 0f..64f) ?: 0f
+    val shadow = (style.number("shadow", 0f..64f) ?: 0f).coerceAtMost(10f)
     val shadowColor = style.color("shadowColor", Color.Black)
     val stroke = style.number("borderWidth", 0f..8f) ?: width
     val paint = style.color("bg", fallback)
@@ -225,13 +239,13 @@ internal fun ThemeSurface(style: ThemeStyle, modifier: Modifier, fallback: Color
         .then(if (shadow > 0f) Modifier.shadow(shadow.dp, shape, clip = false, ambientColor = shadowColor, spotColor = shadowColor) else Modifier)
         .clip(shape)
         .then(when {
-            dashed -> if (amoreYujieActive()) Modifier.amoreYujieDashed((style.radius ?: radius).dp)
-                else Modifier.amorePinkDashed((style.radius ?: radius).dp)
+            dashed -> amoreStyle()?.let { Modifier.amoreThemedDashed(it, (style.radius ?: radius).dp) }
+                ?: Modifier
             drawBorder && stroke > 0f -> Modifier.border(stroke.dp, style.color("borderColor", border), shape)
             else -> Modifier
         })) {
         val alpha = (style.alpha ?: 1f) * (style.number("glassAlpha", 0f..1f) ?: 1f)
-        val blur = style.number("blur", 0f..64f) ?: 0f
+        val blur = (style.number("blur", 0f..64f) ?: 0f).coerceAtMost(24f)
         val layer = Modifier.matchParentSize()
             .then(if (blur > 0f) Modifier.blur(blur.dp) else Modifier)
             .graphicsLayer { this.alpha = alpha }

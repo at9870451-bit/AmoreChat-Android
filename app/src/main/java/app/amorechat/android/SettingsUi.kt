@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -68,8 +69,10 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
     // 图标圆颜色顺序与 iOS SettingsView.iconIndex 对齐（粉0/紫1/蓝2）：
     // 账号粉 Token紫 数据蓝 / 添加粉 压缩紫 / 语言蓝 外观紫 字体粉 个性化蓝 / 朗读粉 / 更新蓝 协议紫 / 帮助粉。
     Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    LazyColumn(Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+      item(key = "account") {
         IosSettingsGroup("账户") {
             IosSettingsRow(Icons.Outlined.Person, "账号管理", state.account?.username ?: tr("访客"),
                 index = 0, onClick = { open(SettingsPage.Account) })
@@ -78,44 +81,46 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
                 index = 1, onClick = { open(SettingsPage.Account) })
             IosSettingsRow(Icons.Outlined.Storage, "数据管理", last = true, index = 2, onClick = { open(SettingsPage.Data) })
         }
-        IosSettingsGroup("AI 模型") {
+      }
+      item { IosSettingsGroup("AI 模型") {
             IosSettingsRow(Icons.Outlined.AddCircleOutline, "添加模型 / 服务商",
                 state.selectedModel?.name ?: "", index = 0, onClick = { open(SettingsPage.Models) })
             IosSettingsRow(Icons.Outlined.Summarize, "会话压缩 / 摘要", last = true,
                 index = 1, onClick = { open(SettingsPage.Summary) })
         }
-        IosSettingsGroup("应用") {
+      }
+      item { IosSettingsGroup("应用") {
             IosSettingsRow(Icons.Outlined.Language, "语言", languageName(state.preferences.language), index = 2, onClick = { open(SettingsPage.Language) })
             IosSettingsRow(Icons.Outlined.DarkMode, "外观", tr(appearanceName(ThemeManager.config.appearanceMode(state.preferences.appearance))), index = 1, onClick = { open(SettingsPage.Theme) })
             IosSettingsRow(Icons.Outlined.TextFields, "字体大小", disclosure = "›", index = 0,
                 pinkLabel = "格式", onClick = { open(SettingsPage.Font) })
             IosSettingsRow(Icons.Outlined.AutoAwesome, "个性化", last = true, index = 2, onClick = { open(SettingsPage.Personalization) })
         }
-        IosSettingsGroup("语音") {
+      }
+      item { IosSettingsGroup("语音") {
             IosSettingsRow(Icons.Outlined.VolumeUp, "朗读音色", last = true, index = 0, onClick = { open(SettingsPage.Voice) })
         }
-        IosSettingsGroup("关于") {
+      }
+      item { IosSettingsGroup("关于") {
             IosSettingsRow(Icons.Outlined.Info, "检查更新", APP_VERSION, index = 2, onClick = { open(SettingsPage.Update) })
             IosSettingsRow(Icons.Outlined.Description, "服务协议", last = true, index = 1, onClick = { open(SettingsPage.Privacy) })
         }
-        IosSettingsGroup {
+      }
+      item { IosSettingsGroup {
             IosSettingsRow(Icons.Outlined.HelpOutline, "帮助与反馈", last = true, index = 0, onClick = { open(SettingsPage.Help) })
         }
-        Spacer(Modifier.height(20.dp))
-        IosSettingsGroup {
+      }
+      item { Spacer(Modifier.height(6.dp)) }
+      item { IosSettingsGroup {
             IosSettingsRow(Icons.Outlined.Logout, "退出登录", last = true, disclosure = "",
                 index = 0, onClick = { vm.logout() })
         }
+      }
     }
-    if (amorePinkActive()) {
-        // 小猫左侧小贴纸（对照 iOS cat_left 52pt 在 AI 模型组左侧），随内容区定位不占行高。
-        AmoreSticker(R.drawable.amore_cat_left, 52.dp,
-            Modifier.align(Alignment.TopStart).offset(x = (-14).dp, y = 318.dp))
-    }
-    if (amoreYujieActive()) {
-        // 御姐黑猫左侧小贴纸，同位置不占行高。
-        AmoreSticker(R.drawable.yujie_cat, 40.dp,
-            Modifier.align(Alignment.TopStart).offset(x = (-10).dp, y = 318.dp))
+    amoreStyle()?.let { style ->
+        // 主题侧贴纸（蜜桃小猫/御姐黑猫/新主题主图），同位置不占行高。
+        AmoreSticker(style.sideRes, style.sideWidth,
+            Modifier.align(Alignment.TopStart).offset(x = style.sideOffsetX, y = 318.dp))
     }
     }
 }

@@ -45,9 +45,9 @@ object ThemeManager {
     private var favoriteIDs = emptySet<Long>()
     private var builtIn = emptyList<ThemeSummary>()
     // Pink first: it is the default theme, so it leads the gallery.
-    // 御姐 · 玫瑰夜幕与蜜桃云朵并列可选，默认仍蜜桃（defaultConfig 不变）。
-    private val presets = mapOf(AmorePink.PRESET_ID to AmorePink.CATEGORY,
-        AmoreYujie.PRESET_ID to AmoreYujie.CATEGORY, -1L to "christmas", -2L to "spring")
+    // 十四套角色主题并列可选（蜜桃/御姐/少年/国风/赛博/森系/霸总/阳光/公子/赛博少年/骑士/血族/医生/电竞），默认仍蜜桃。
+    private val presets = AmoreStyles.all.associate { it.presetId to it.category } +
+        mapOf(-1L to "christmas", -2L to "spring")
     private val prefs get() = context?.getSharedPreferences("standalone.theme", Context.MODE_PRIVATE)
     private val operations = Mutex()
 

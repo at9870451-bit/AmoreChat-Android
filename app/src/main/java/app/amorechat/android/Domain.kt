@@ -1,19 +1,22 @@
 package app.amorechat.android
 
+import androidx.compose.runtime.Immutable
 import java.io.File
 import java.util.UUID
 
 const val BACKEND_ORIGIN = "https://ww.uc0.cn"
 const val BACKUP_BACKEND_ORIGIN = "https://www.daykai.asia"
 const val API_BACKEND_ORIGIN = "https://api.daykai.asia"
-const val APP_VERSION = "0.1.79"
+const val APP_VERSION = "0.1.80"
 fun newId(): String = UUID.randomUUID().toString()
 
+@Immutable
 data class Attachment(
     val id: String = newId(), val name: String, val mime: String,
     val localPath: String = "", val text: String = "", val missing: Boolean = false,
     val localOnly: Boolean = false,
 )
+@Immutable
 data class ChatMessage(
     val id: String = newId(), val role: String, val content: String = "",
     val reasoning: String = "", val createdAt: Long = System.currentTimeMillis(),
@@ -26,12 +29,15 @@ data class ChatMessage(
 ) {
     val replyVersionCount: Int get() = otherReplyVersions.size + 1
 }
+@Immutable
 data class ReplyVersion(
     val content: String, val reasoning: String, val createdAt: Long,
     val status: String, val failure: String, val attachments: List<Attachment>,
     val sources: List<WebSource>, val vote: Int, val reasoningMillis: Long,
 )
+@Immutable
 data class WebSource(val title: String, val url: String)
+@Immutable
 data class ChatSession(
     val id: String = newId(), val title: String = "新对话",
     val messages: List<ChatMessage> = emptyList(), val updatedAt: Long = System.currentTimeMillis(),
@@ -40,14 +46,17 @@ data class ChatSession(
     val marketPrompt: String? = null,
     val isEditSnapshot: Boolean = false,
 )
+@Immutable
 data class CompactionState(val summary: String, val coveredIds: List<String>, val digest: String, val lastUserId: String,
     val sourceIds: List<String> = emptyList(), val sourceDigest: String = "", val modelId: String = "", val createdAt: Long = 0)
 
+@Immutable
 data class ModelProfile(
     val id: String = newId(), val name: String, val baseUrl: String, val model: String,
     val server: Boolean = false, val thinking: Boolean = true, val search: Boolean = false,
     val maxOutput: Int = 4096, val thinkingProtocol: String = "auto", val stableModel: String = "", val appendV1:Boolean=true,
 )
+@Immutable
 data class Account(
     val id: Long, val username: String, val balance: Long, val inviteCode: String,
     val inviteCount: Int, val enabled: Boolean = true,
@@ -80,7 +89,16 @@ data class MarketItem(
     val id: Long, val kind: MarketKind, val title: String, val description: String,
     val fileName: String, val contentType: String, val sizeBytes: Long, val sha256: String,
     val owner: String, val createdAt: String, val downloadUrl: String,
+    // 可选新字段：旧后端不返回时为 null/空，解析不崩。
+    val coverUrl: String? = null, val tags: List<String> = emptyList(),
+    val gender: String = "", val intro: String = "",
 )
+/** 上传可选字段：封面图文件（image/jpeg）+ 标签/性别/简介。 */
+data class MarketUploadMeta(
+    val coverFile: File? = null, val tags: List<String> = emptyList(),
+    val gender: String = "", val intro: String = "",
+)
+@Immutable
 data class Preferences(
     val appearance: String = "system", val fontScale: Float = 1f,
     // thinking/search 内置默认开启且发送时强制（见 AmoreViewModel.generate），
@@ -96,7 +114,9 @@ data class Archive(
     val sessions: List<ChatSession> = emptyList(), val models: List<ModelProfile> = emptyList(),
     val selectedSessionId: String = "", val preferences: Preferences = Preferences(),
 )
+@Immutable
 data class ImportPreview(val sessions: List<ChatSession>, val duplicates: Int = 0, val warnings: List<String> = emptyList())
+@Immutable
 data class AppState(
     val sessions: List<ChatSession> = emptyList(), val currentSessionId: String = "",
     val models: List<ModelProfile> = emptyList(), val serverModels: List<ModelProfile> = emptyList(),
@@ -140,7 +160,8 @@ interface AmoreApi {
     suspend fun marketItems(kind: String, query: String): List<MarketItem> = emptyList()
     suspend fun marketLimit(): Long = 0
     suspend fun marketDownload(item: MarketItem, destination: File) = Unit
-    suspend fun marketUpload(token: String, file: File, name: String, kind: MarketKind, title: String, description: String): MarketItem =
+    suspend fun marketUpload(token: String, file: File, name: String, kind: MarketKind, title: String, description: String,
+                             meta: MarketUploadMeta = MarketUploadMeta()): MarketItem =
         throw AppFailure("protocol", "市场未实现")
     suspend fun marketDelete(token: String, id: Long) = Unit
     suspend fun membershipPlans(): List<MembershipPlan> = emptyList()

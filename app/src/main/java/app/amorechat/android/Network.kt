@@ -349,15 +349,25 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
     }
 
     override suspend fun marketUpload(token: String, file: File, name: String, kind: MarketKind,
-                                      title: String, description: String): MarketItem = networkBoundary {
+                                      title: String, description: String,
+                                      meta: MarketUploadMeta): MarketItem = networkBoundary {
         if (!file.isFile || file.length() <= 0L) throw localFailure("validation")
-        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+        val builder = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("kind", kind.api)
             .addFormDataPart("title", title.take(120))
             .addFormDataPart("description", description.take(1000))
             .addFormDataPart("file", name.take(180),
                 file.asRequestBody("application/octet-stream".toMediaTypeOrNull()))
-            .build()
+        // 可选新字段：有值才带，旧后端忽略未知 part 也不影响原上传。
+        if (meta.tags.isNotEmpty()) builder.addFormDataPart("tags",
+            JSONArray(meta.tags.map { it.take(30) }.take(12)).toString())
+        if (meta.gender.isNotBlank()) builder.addFormDataPart("gender", meta.gender.take(20))
+        if (meta.intro.isNotBlank()) builder.addFormDataPart("intro", meta.intro.take(500))
+        meta.coverFile?.takeIf { it.isFile && it.length() > 0L }?.let { cover ->
+            builder.addFormDataPart("cover", "cover.jpg",
+                cover.asRequestBody("image/jpeg".toMediaTypeOrNull()))
+        }
+        val body = builder.build()
         val b = serverBuilder(routes.select(), "/api/v2/market/items", token).post(body.oneShot())
         useCall(server.newCall(b.build())) { response -> marketItem(responseJson(response, true)) }
     }
@@ -398,7 +408,22 @@ private fun marketItem(o: JSONObject): MarketItem {
         requiredString(o, "fileName", 200), requiredString(o, "contentType", 120),
         (o.opt("sizeBytes") as? Number)?.toLong() ?: throw localFailure("protocol"),
         requiredString(o, "sha256", 64), requiredString(o, "owner", 100),
-        requiredString(o, "createdAt", 100), path)
+        requiredString(o, "createdAt", 100), path,
+        coverUrl = (o.opt("coverUrl") as? String)?.trim()?.take(500)?.takeIf { it.isNotBlank() },
+        tags = marketTags(o.opt("tags")),
+        gender = (o.opt("gender") as? String).orEmpty().take(20),
+        intro = (o.opt("intro") as? String).orEmpty().take(500))
+}
+/** tags 可选字段：兼容 JSON 数组与 JSON 数组字符串，坏数据按空处理。 */
+private fun marketTags(value: Any?): List<String> {
+    val array = when (value) {
+        is JSONArray -> value
+        is String -> runCatching { JSONArray(value) }.getOrNull()
+        else -> null
+    } ?: return emptyList()
+    return (0 until minOf(array.length(), 12))
+        .mapNotNull { (array.opt(it) as? String)?.trim()?.take(30)?.takeIf(String::isNotBlank) }
+        .distinct()
 }
 private fun positiveId(value: Any?): Long {
     val id = when (value) { is Number -> value.toString().toLongOrNull(); is String -> value.toLongOrNull(); else -> null }

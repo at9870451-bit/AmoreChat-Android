@@ -28,13 +28,18 @@ internal fun themeDraftKey(id: String): String = if (id.isBlank()) "draft" else 
 
 class OperitValues(private val root: JSONObject?) {
     val enabled get() = root != null && root.length() > 0
-    fun s(k: String, fallback: String = "") = root?.optJSONObject("strings")?.opt(k) as? String ?: operitDefaults[k] as? String ?: fallback
-    fun b(k: String, fallback: Boolean = false) = root?.optJSONObject("booleans")?.opt(k) as? Boolean ?: operitDefaults[k] as? Boolean ?: fallback
-    fun f(k: String, fallback: Float = 0f): Float = ((root?.optJSONObject("floats")?.opt(k) as? Number)?.toFloat()
+    // Typed sub-documents are read dozens of times per recomposition.
+    private val strings by lazy { root?.optJSONObject("strings") }
+    private val booleans by lazy { root?.optJSONObject("booleans") }
+    private val floats by lazy { root?.optJSONObject("floats") }
+    private val ints by lazy { root?.optJSONObject("ints") }
+    fun s(k: String, fallback: String = "") = strings?.opt(k) as? String ?: operitDefaults[k] as? String ?: fallback
+    fun b(k: String, fallback: Boolean = false) = booleans?.opt(k) as? Boolean ?: operitDefaults[k] as? Boolean ?: fallback
+    fun f(k: String, fallback: Float = 0f): Float = ((floats?.opt(k) as? Number)?.toFloat()
         ?: (operitDefaults[k] as? Number)?.toFloat() ?: fallback).takeIf { it.isFinite() } ?: fallback
-    fun i(k: String): Int? = (root?.optJSONObject("ints")?.opt(k) as? Number)?.toLong()?.toInt()
-    fun explicitString(k: String): String? = root?.optJSONObject("strings")?.opt(k) as? String
-    fun explicitBoolean(k: String): Boolean? = root?.optJSONObject("booleans")?.opt(k) as? Boolean
+    fun i(k: String): Int? = (ints?.opt(k) as? Number)?.toLong()?.toInt()
+    fun explicitString(k: String): String? = strings?.opt(k) as? String
+    fun explicitBoolean(k: String): Boolean? = booleans?.opt(k) as? Boolean
     internal val inputLayout: OperitInputLayout get() = when (explicitString("input_style")) {
         "classic" -> OperitInputLayout.CLASSIC
         "agent" -> OperitInputLayout.AGENT

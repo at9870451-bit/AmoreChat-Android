@@ -43,66 +43,54 @@ internal fun IosSettingsSheet(title: String = "设置", onClose: () -> Unit, onB
 private fun IosSettingsSheetBody(title: String, onClose: () -> Unit, guardedBack: () -> Unit,
                                  showPinkStickers: Boolean, embedded: Boolean,
                                  content: @Composable ColumnScope.() -> Unit) {
-        val pink = amorePinkActive()
-        val yujie = amoreYujieActive()
-        val themed = pink || yujie
+        val style = amoreStyle()
+        val themed = style != null
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
           Box(Modifier.fillMaxSize()) {
-            // 二级页主题底：蜜桃粉渐变+波点 / 御姐酒红墨紫渐变+金闪，其余保持原背景。
-            if (pink) AmorePinkBackground(Modifier.matchParentSize())
-            if (yujie) AmoreYujieBackground(Modifier.matchParentSize())
+            // 二级页主题底：角色主题渐变+点缀，其余保持原背景。
+            if (style != null) AmoreThemedBackground(style, Modifier.matchParentSize())
             Column(Modifier.fillMaxSize().then(if (embedded) Modifier else Modifier.safeDrawingPadding())) {
-                if (themed && showPinkStickers) {
+                if (style != null && showPinkStickers) {
                     // 设置首页对照 iOS：标题居中 28 粗体、左右粉/蓝蝴蝶结、右上白色关闭圆，
                     // 不再左上角返回箭头 + 顶部大面积空白。
-                    Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 12.dp),
+                    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Spacer(Modifier.width(42.dp))
                         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center) {
-                            if (yujie) AmoreSticker(R.drawable.yujie_rose, 36.dp)
-                            else AmoreSticker(R.drawable.amore_bow_pink, 54.dp)
+                            AmoreSticker(style.titleResA, style.titleWidthA)
                             Spacer(Modifier.width(8.dp))
                             Text(tr(title), fontSize = 28.sp, fontWeight = FontWeight.Bold,
-                                color = if (yujie) AmoreYujie.text else AmorePink.text,
+                                color = style.text,
                                 textAlign = TextAlign.Center)
                             Spacer(Modifier.width(8.dp))
-                            if (yujie) AmoreSticker(R.drawable.yujie_crown, 44.dp)
-                            else AmoreSticker(R.drawable.amore_bow_blue, 38.dp)
+                            AmoreSticker(style.titleResB, style.titleWidthB)
                         }
                         Surface(shape = androidx.compose.foundation.shape.CircleShape,
-                            color = if (yujie) AmoreYujie.card else androidx.compose.ui.graphics.Color.White,
+                            color = if (style.dark) style.card else androidx.compose.ui.graphics.Color.White,
                             modifier = Modifier.size(42.dp)
-                                .then(if (yujie) Modifier.amoreYujieDashed(21.dp) else Modifier.amorePinkDashed(21.dp))) {
+                                .then(Modifier.amoreThemedDashed(style, 21.dp))) {
                             Box(Modifier.clickable(onClick = onClose), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Outlined.Close, tr("关闭"), Modifier.size(20.dp),
-                                    tint = if (yujie) AmoreYujie.text else AmorePink.text)
+                                    tint = style.text)
                             }
                         }
                     }
                 } else {
-                Row(Modifier.fillMaxWidth().height(58.dp)
+                Row(Modifier.fillMaxWidth().height(52.dp)
                     .then(if (themed) Modifier else Modifier.background(MaterialTheme.colorScheme.background))
-                    .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Surface(shape = androidx.compose.foundation.shape.CircleShape,
                         color = when {
-                            yujie -> AmoreYujie.card
-                            pink -> androidx.compose.ui.graphics.Color.White
-                            else -> MaterialTheme.colorScheme.surfaceVariant
+                            style == null -> MaterialTheme.colorScheme.surfaceVariant
+                            style.dark -> style.card
+                            else -> androidx.compose.ui.graphics.Color.White
                         },
                         modifier = Modifier.size(if (themed) 42.dp else 36.dp)
-                            .then(when {
-                                yujie -> Modifier.amoreYujieDashed(21.dp)
-                                pink -> Modifier.amorePinkDashed(21.dp)
-                                else -> Modifier
-                            })) {
+                            .then(style?.let { Modifier.amoreThemedDashed(it, 21.dp) } ?: Modifier)) {
                         Box(Modifier.clickable(onClick = guardedBack), contentAlignment = Alignment.Center) {
                             Icon(Icons.Outlined.ArrowBack, tr("返回"), Modifier.size(20.dp),
-                                tint = when {
-                                    yujie -> AmoreYujie.text
-                                    pink -> AmorePink.text
-                                    else -> MaterialTheme.colorScheme.onSurface
-                                })
+                                tint = style?.text ?: MaterialTheme.colorScheme.onSurface)
                         }
                     }
                     Text(tr(title), Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
@@ -112,12 +100,10 @@ private fun IosSettingsSheetBody(title: String, onClose: () -> Unit, guardedBack
                 }
                 Column(Modifier.fillMaxWidth().weight(1f), content = content)
             }
-            if (themed && showPinkStickers) {
-                // 设置横幅图右上：蜜桃女孩 / 御姐主图，不占一整行大图。
-                if (yujie) AmoreSticker(R.drawable.yujie_woman, 72.dp,
-                    Modifier.align(Alignment.TopEnd).offset(x = (-4).dp, y = 54.dp))
-                else AmoreSticker(R.drawable.amore_girl_settings, 76.dp,
-                    Modifier.align(Alignment.TopEnd).offset(x = (-4).dp, y = 54.dp))
+            if (style != null && showPinkStickers) {
+                // 设置横幅图右上：主题主图，不占一整行大图。
+                AmoreSticker(style.bannerRes, if (style.category == AmoreYujie.CATEGORY) 72.dp else 76.dp,
+                    Modifier.align(Alignment.TopEnd).offset(x = (-4).dp, y = 48.dp))
             }
           }
         }

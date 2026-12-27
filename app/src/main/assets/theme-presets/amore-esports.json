@@ -1,0 +1,343 @@
+{
+  "schema_version": 1,
+  "theme_name": "电竞·少年",
+  "theme_version": 1,
+  "theme_category": "amore-esports",
+  "background": {
+    "type": "gradient",
+    "colors": [
+      "#0D0A26",
+      "#171038",
+      "#1E1450",
+      "#0A0820"
+    ],
+    "angle": 160,
+    "overlayAlpha": 0,
+    "alpha": 1,
+    "fit": "fill",
+    "perPage": {
+      "settings": {
+        "type": "gradient",
+        "colors": [
+          "#0D0A26",
+          "#171038",
+          "#1E1450",
+          "#0A0820"
+        ],
+        "angle": 160,
+        "alpha": 1
+      }
+    },
+    "color": "#0D0A26"
+  },
+  "user_bubble": {
+    "bg": "#7C3AED",
+    "fg": "#ECE9FF",
+    "radius": 22,
+    "alpha": 0.96,
+    "borderWidth": 1.2,
+    "borderColor": "#38BDF8",
+    "shadow": 2,
+    "shadowColor": "#38BDF84D"
+  },
+  "assistant_bubble": {
+    "bg": "#1A1440",
+    "fg": "#ECE9FF",
+    "radius": 22,
+    "alpha": 0.96,
+    "borderWidth": 1.2,
+    "borderColor": "#38BDF8",
+    "shadow": 2,
+    "shadowColor": "#38BDF840"
+  },
+  "input_bar": {
+    "bg": "#1A1440",
+    "fg": "#ECE9FF",
+    "placeholder": "#9A93C9",
+    "borderColor": "#38BDF8",
+    "radius": 24,
+    "alpha": 0.97,
+    "blur": 0,
+    "borderWidth": 1.6,
+    "sendBg": "#7C3AED",
+    "sendFg": "#ECE9FF",
+    "voiceBg": "#241A52",
+    "voiceFg": "#ECE9FF",
+    "caret": "#38BDF8",
+    "shadow": 3,
+    "shadowColor": "#38BDF833",
+    "glassAlpha": 0.97,
+    "buttons": {
+      "attach": {
+        "bg": "#1A1440",
+        "icon": "#38BDF8",
+        "radius": 20,
+        "borderColor": "#38BDF8",
+        "borderWidth": 1.4,
+        "alpha": 1,
+        "pressed": {
+          "bg": "#241A52",
+          "icon": "#ECE9FF",
+          "alpha": 0.9
+        },
+        "disabled": {
+          "bg": "#120E30",
+          "icon": "#6E68A3",
+          "alpha": 0.55
+        }
+      },
+      "send": {
+        "bg": "#7C3AED",
+        "icon": "#ECE9FF",
+        "radius": 20,
+        "borderColor": "#38BDF8",
+        "borderWidth": 1.2,
+        "alpha": 1,
+        "pressed": {
+          "bg": "#8B5CF6",
+          "icon": "#ECE9FF",
+          "alpha": 0.9
+        },
+        "disabled": {
+          "bg": "#120E30",
+          "icon": "#6E68A3",
+          "alpha": 0.55
+        }
+      },
+      "voice": {
+        "bg": "#1A1440",
+        "icon": "#38BDF8",
+        "radius": 20,
+        "borderColor": "#38BDF8",
+        "borderWidth": 1.4,
+        "alpha": 1,
+        "pressed": {
+          "bg": "#241A52",
+          "icon": "#ECE9FF",
+          "alpha": 0.9
+        },
+        "disabled": {
+          "bg": "#120E30",
+          "icon": "#6E68A3",
+          "alpha": 0.55
+        }
+      },
+      "call": {
+        "bg": "#1A1440",
+        "icon": "#38BDF8",
+        "radius": 20,
+        "borderColor": "#38BDF8",
+        "borderWidth": 1.4,
+        "alpha": 1,
+        "pressed": {
+          "bg": "#241A52",
+          "icon": "#ECE9FF",
+          "alpha": 0.9
+        },
+        "disabled": {
+          "bg": "#120E30",
+          "icon": "#6E68A3",
+          "alpha": 0.55
+        }
+      },
+      "thinking": {
+        "bg": "#1A1440",
+        "icon": "#38BDF8",
+        "radius": 20,
+        "borderColor": "#38BDF8",
+        "borderWidth": 1.4,
+        "alpha": 1,
+        "pressed": {
+          "bg": "#241A52",
+          "icon": "#ECE9FF",
+          "alpha": 0.9
+        },
+        "disabled": {
+          "bg": "#120E30",
+          "icon": "#6E68A3",
+          "alpha": 0.55
+        }
+      },
+      "search": {
+        "bg": "#1A1440",
+        "icon": "#38BDF8",
+        "radius": 20,
+        "borderColor": "#38BDF8",
+        "borderWidth": 1.4,
+        "alpha": 1,
+        "pressed": {
+          "bg": "#241A52",
+          "icon": "#ECE9FF",
+          "alpha": 0.9
+        },
+        "disabled": {
+          "bg": "#120E30",
+          "icon": "#6E68A3",
+          "alpha": 0.55
+        }
+      },
+      "image": {
+        "bg": "#1A1440",
+        "icon": "#38BDF8",
+        "radius": 20,
+        "borderColor": "#38BDF8",
+        "borderWidth": 1.4,
+        "alpha": 1,
+        "pressed": {
+          "bg": "#241A52",
+          "icon": "#ECE9FF",
+          "alpha": 0.9
+        },
+        "disabled": {
+          "bg": "#120E30",
+          "icon": "#6E68A3",
+          "alpha": 0.55
+        }
+      },
+      "file": {
+        "bg": "#1A1440",
+        "icon": "#38BDF8",
+        "radius": 20,
+        "borderColor": "#38BDF8",
+        "borderWidth": 1.4,
+        "alpha": 1,
+        "pressed": {
+          "bg": "#241A52",
+          "icon": "#ECE9FF",
+          "alpha": 0.9
+        },
+        "disabled": {
+          "bg": "#120E30",
+          "icon": "#6E68A3",
+          "alpha": 0.55
+        }
+      }
+    },
+    "labels": {
+      "thinking": {
+        "bg": "#2A1B5E",
+        "onBg": "#7C3AED",
+        "fg": "#A78BFA",
+        "onFg": "#A78BFA",
+        "icon": "#A78BFA",
+        "onIcon": "#A78BFA",
+        "radius": 20,
+        "borderColor": "#38BDF8",
+        "borderWidth": 1.2,
+        "gap": 6,
+        "alpha": 1
+      },
+      "search": {
+        "bg": "#0B2A5E",
+        "onBg": "#22D3EE",
+        "fg": "#7DD3FC",
+        "onFg": "#7DD3FC",
+        "icon": "#7DD3FC",
+        "onIcon": "#7DD3FC",
+        "radius": 20,
+        "borderColor": "#38BDF8",
+        "borderWidth": 1.2,
+        "gap": 6,
+        "alpha": 1
+      }
+    },
+    "states": {
+      "default": {
+        "borderColor": "#38BDF8",
+        "borderWidth": 1.4
+      },
+      "focus": {
+        "borderColor": "#38BDF8",
+        "borderWidth": 2.0
+      },
+      "typing": {
+        "borderColor": "#38BDF8"
+      },
+      "expanded": {
+        "radius": 24
+      },
+      "sending": {
+        "borderColor": "#38BDF8",
+        "alpha": 0.94
+      },
+      "recording": {
+        "bg": "#2A1B5E",
+        "borderColor": "#38BDF8",
+        "shadowColor": "#38BDF8",
+        "shadow": 4
+      },
+      "keyboard": {},
+      "call": {
+        "bg": "#2A1B5E",
+        "borderColor": "#38BDF8"
+      }
+    }
+  },
+  "buttons": {
+    "primaryBg": "#7C3AED",
+    "primaryFg": "#ECE9FF",
+    "radius": 20,
+    "borderWidth": 1.2,
+    "borderColor": "#38BDF8",
+    "floating": {
+      "bg": "#7C3AED",
+      "fg": "#ECE9FF",
+      "radius": 22,
+      "shadow": 4
+    }
+  },
+  "icons": {
+    "tint": "#38BDF8"
+  },
+  "navigation": {
+    "bg": "#1A1440",
+    "fg": "#ECE9FF",
+    "blur": 0,
+    "divider": "#7C3AED",
+    "drawer": {
+      "bg": "#1A1440",
+      "fg": "#ECE9FF"
+    },
+    "bottom": {
+      "bg": "#1A1440",
+      "fg": "#ECE9FF"
+    }
+  },
+  "cards": {
+    "bg": "#1A1440",
+    "fg": "#ECE9FF",
+    "radius": 28,
+    "borderColor": "#38BDF8",
+    "borderWidth": 1.5,
+    "shadow": 3,
+    "shadowColor": "#38BDF833",
+    "actionBar": {
+      "bg": "#120E30",
+      "fg": "#ECE9FF",
+      "radius": 18,
+      "borderColor": "#38BDF8"
+    },
+    "avatar": {
+      "bg": "#7C3AED",
+      "fg": "#ECE9FF",
+      "radius": 22
+    }
+  },
+  "typography": {
+    "lineHeight": 1.35,
+    "fg": "#ECE9FF",
+    "muted": "#9A93C9",
+    "fontFamily": "sans-serif"
+  },
+  "glass_effect": {
+    "enabled": true,
+    "blur": 0,
+    "tint": "#1A1440",
+    "alpha": 0.92
+  },
+  "animations": {},
+  "assets": {
+    "hero": "esports_boy",
+    "settings": "esports_boy"
+  }
+}

@@ -8,8 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
@@ -23,25 +21,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -87,122 +73,33 @@ object AmorePink {
 @Composable
 internal fun amorePinkActive(): Boolean = AmorePink.isActive(renderTheme())
 
-/**
- * 粉色为主、右下小面积蓝的渐变 + 白色波点（间距 42dp、直径 5/8dp、透明 0.55）。
- * 渐变画刷与波点 Path 在 drawWithCache 里按尺寸构建一次并缓存，滚动/重组时
- * 只重放绘制，不逐帧重算波点位置。
- */
+/** 粉渐变+波点背景（通用实现见 AmoreThemedBackground，数值不变）。 */
 @Composable
-internal fun AmorePinkBackground(modifier: Modifier = Modifier) {
-    Box(modifier.semantics { hideFromAccessibility() }.drawWithCache {
-        val gradient = Brush.linearGradient(
-            colorStops = arrayOf(
-                0f to Color(0xFFFFDCE9),
-                0.58f to Color(0xFFFCE7F3),
-                0.84f to Color(0xFFF8E9F6),
-                1f to Color(0xFFE3F0FF),
-            ),
-            start = Offset.Zero,
-            end = Offset(size.width, size.height),
-        )
-        val cornerGlow = Brush.radialGradient(
-            colors = listOf(Color(0xFFDCEEFF).copy(alpha = 0.55f), Color.Transparent),
-            center = Offset(size.width, size.height),
-            radius = maxOf(size.width, size.height) * 0.75f,
-        )
-        val spacing = 42.dp.toPx()
-        val dots = Path()
-        var row = 0
-        var y = spacing / 2f
-        while (y < size.height + spacing) {
-            var x = if (row % 2 == 0) spacing / 2f else spacing
-            var col = 0
-            while (x < size.width + spacing) {
-                val diameter = (if ((row + col) % 3 == 0) 8.dp else 5.dp).toPx()
-                dots.addOval(Rect(Offset(x - diameter / 2f, y - diameter / 2f), Size(diameter, diameter)))
-                x += spacing
-                col++
-            }
-            y += spacing
-            row++
-        }
-        val dotColor = Color.White.copy(alpha = 0.55f)
-        onDrawBehind {
-            drawRect(gradient)
-            drawRect(cornerGlow)
-            drawPath(dots, dotColor)
-        }
-    })
-}
+internal fun AmorePinkBackground(modifier: Modifier = Modifier) =
+    AmoreThemedBackground(AmoreStyles.pink, modifier)
 
-/** 粉虚线边框：1.5dp、dash 7/5。Path 与 PathEffect 按尺寸缓存。 */
-internal fun Modifier.amorePinkDashed(radius: Dp = 28.dp): Modifier = drawWithCache {
-    val stroke = 1.5.dp.toPx()
-    val inset = stroke / 2f
-    val path = Path().apply {
-        addRoundRect(
-            RoundRect(
-                rect = Rect(inset, inset, size.width - inset, size.height - inset),
-                cornerRadius = CornerRadius(radius.toPx()),
-            ),
-        )
-    }
-    val effect = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 5.dp.toPx()))
-    onDrawWithContent {
-        drawContent()
-        drawPath(path, AmorePink.dash, style = Stroke(width = stroke, pathEffect = effect))
-    }
-}
+/** 粉虚线边框：1.5dp、dash 7/5。 */
+internal fun Modifier.amorePinkDashed(radius: Dp = 28.dp): Modifier =
+    amoreThemedDashed(AmoreStyles.pink, radius)
 
 /** 虚线卡片：#FFF9FB 透明 0.96、圆角 28、1.5dp 粉虚线、粉阴影。 */
-internal fun Modifier.amorePinkCard(radius: Dp = 28.dp): Modifier {
-    val shape = RoundedCornerShape(radius)
-    return shadow(6.dp, shape, clip = false,
-            ambientColor = AmorePink.dash.copy(alpha = 0.25f),
-            spotColor = AmorePink.dash.copy(alpha = 0.25f))
-        .background(AmorePink.card.copy(alpha = 0.96f), shape)
-        .amorePinkDashed(radius)
-}
+internal fun Modifier.amorePinkCard(radius: Dp = 28.dp): Modifier =
+    amoreThemedCard(AmoreStyles.pink, radius)
 
 /** 设置行分隔粉虚线（与 iOS AmorePinkDashedLine 一致：1.5dp、dash 7/5）。 */
 @Composable
-internal fun AmorePinkDashedLine(modifier: Modifier = Modifier) {
-    Box(modifier.height(1.5.dp).drawWithCache {
-        val effect = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 5.dp.toPx()))
-        val y = size.height / 2f
-        onDrawBehind {
-            drawLine(AmorePink.dash.copy(alpha = 0.7f), Offset(0f, y), Offset(size.width, y),
-                strokeWidth = size.height, pathEffect = effect)
-        }
-    })
-}
+internal fun AmorePinkDashedLine(modifier: Modifier = Modifier) =
+    AmoreThemedDashedLine(AmoreStyles.pink, modifier)
 
 /** 设置页图标圆：直径 44dp，粉/紫/蓝交替底色，白图标。 */
 @Composable
-internal fun AmorePinkIconCircle(icon: ImageVector, index: Int) {
-    Box(
-        Modifier.size(44.dp).clip(CircleShape)
-            .background(AmorePink.iconCycle[kotlin.math.abs(index) % AmorePink.iconCycle.size])
-            .semantics { hideFromAccessibility() },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, null, Modifier.size(22.dp), tint = Color.White)
-    }
-}
+internal fun AmorePinkIconCircle(icon: ImageVector, index: Int) =
+    AmoreThemedIconCircle(AmoreStyles.pink, icon, index)
 
 /** 设置页文字图标圆（对照 iOS 字体大小行「格式」字）：44dp 粉底白字。 */
 @Composable
-internal fun AmorePinkIconCircleText(label: String, index: Int) {
-    Box(
-        Modifier.size(44.dp).clip(CircleShape)
-            .background(AmorePink.iconCycle[kotlin.math.abs(index) % AmorePink.iconCycle.size])
-            .semantics { hideFromAccessibility() },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, color = Color.White, fontSize = 15.sp,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-    }
-}
+internal fun AmorePinkIconCircleText(label: String, index: Int) =
+    AmoreThemedIconCircleText(AmoreStyles.pink, label, index)
 
 /** Sticker aspect ratios (w/h) so the placeholder box never shifts layout. */
 private val stickerAspect = mapOf(
@@ -229,6 +126,18 @@ private val stickerAspect = mapOf(
     R.drawable.yujie_lipstick to 504f / 661f,
     R.drawable.yujie_pearl to 442f / 605f,
     R.drawable.yujie_bow to 502f / 500f,
+    R.drawable.shaonian_boy to 796f / 900f,
+    R.drawable.guofeng_girl to 788f / 900f,
+    R.drawable.cyber_girl to 896f / 900f,
+    R.drawable.senxi_elf to 735f / 900f,
+    R.drawable.bazong_man to 774f / 900f,
+    R.drawable.yangguang_boy to 904f / 908f,
+    R.drawable.gongzi_man to 594f / 900f,
+    R.drawable.cyber_boy to 748f / 900f,
+    R.drawable.knight_man to 926f / 900f,
+    R.drawable.vampire_man to 685f / 900f,
+    R.drawable.doctor_man to 560f / 900f,
+    R.drawable.esports_boy to 756f / 900f,
 )
 
 /**
@@ -237,7 +146,10 @@ private val stickerAspect = mapOf(
  * decoded at full size for a 56–232dp slot, and re-entering a page does not
  * re-decode. Decode runs on IO; the fixed-aspect box reserves the space.
  */
-private val stickerCache = LruCache<String, ImageBitmap>(24)
+private val stickerCache = object : LruCache<String, ImageBitmap>(12 * 1024) {
+    override fun sizeOf(key: String, value: ImageBitmap): Int =
+        (value.width.toLong() * value.height * 4 / 1024).toInt().coerceAtLeast(1)
+}
 
 @Composable
 internal fun AmoreSticker(@DrawableRes res: Int, width: Dp, modifier: Modifier = Modifier) {
@@ -274,7 +186,7 @@ internal fun AmoreSticker(@DrawableRes res: Int, width: Dp, modifier: Modifier =
 }
 
 /**
- * 下拉菜单粉色化：#FFF9FB 卡、圆角 20、粉虚线边。非粉主题原样透传
+ * 下拉菜单主题化：主题卡底、圆角 20、主题虚线边。非角色主题原样透传
  * Material3 DropdownMenu，不改变其它主题的菜单外观。
  */
 @Composable
@@ -284,17 +196,16 @@ internal fun AmoreDropdownMenu(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val yujie = amoreYujieActive()
-    if (yujie || amorePinkActive()) {
+    val style = amoreStyle()
+    if (style != null) {
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = onDismissRequest,
-            modifier = modifier.widthIn(min = 216.dp)
-                .then(if (yujie) Modifier.amoreYujieDashed(20.dp) else Modifier.amorePinkDashed(20.dp)),
+            modifier = modifier.widthIn(min = 216.dp).amoreThemedDashed(style, 20.dp),
             shape = RoundedCornerShape(20.dp),
-            containerColor = if (yujie) AmoreYujie.card else AmorePink.card,
+            containerColor = style.card,
             tonalElevation = 0.dp,
-            shadowElevation = 10.dp,
+            shadowElevation = 3.dp,
             content = content,
         )
     } else {
@@ -302,7 +213,7 @@ internal fun AmoreDropdownMenu(
     }
 }
 
-/** 粉菜单行：小图标圆（粉/紫/蓝交替）+ 深粉字，行高收紧到约 44dp。 */
+/** 主题菜单行：小图标圆（主题三色交替）+ 主题文字色，行高收紧到约 44dp。 */
 @Composable
 internal fun AmorePinkMenuItem(
     text: String,
@@ -312,17 +223,16 @@ internal fun AmorePinkMenuItem(
     danger: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val yujie = amoreYujieActive()
-    if (yujie || amorePinkActive()) {
-        val cycle = if (yujie) AmoreYujie.iconCycle else AmorePink.iconCycle
+    val style = amoreStyle()
+    if (style != null) {
         DropdownMenuItem(
             text = {
                 Text(
                     text, fontSize = 15.sp,
                     color = when {
-                        !enabled -> (if (yujie) AmoreYujie.muted else AmorePink.muted).copy(alpha = 0.55f)
+                        !enabled -> style.muted.copy(alpha = 0.55f)
                         danger -> MaterialTheme.colorScheme.error
-                        else -> if (yujie) AmoreYujie.text else AmorePink.text
+                        else -> style.text
                     },
                 )
             },
@@ -331,12 +241,11 @@ internal fun AmorePinkMenuItem(
             leadingIcon = {
                 Box(
                     Modifier.size(30.dp).clip(CircleShape)
-                        .background(cycle[kotlin.math.abs(index) % cycle.size])
+                        .background(style.iconBackground(index))
                         .semantics { hideFromAccessibility() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(icon, null, Modifier.size(16.dp),
-                        tint = if (yujie && kotlin.math.abs(index) % cycle.size == 1) Color(0xFF2A1408) else Color.White)
+                    Icon(icon, null, Modifier.size(16.dp), tint = style.iconForeground(index))
                 }
             },
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp),
@@ -350,6 +259,6 @@ internal fun AmorePinkMenuItem(
     }
 }
 
-/** 粉菜单行间分隔虚线；非粉主题不画（保持原菜单无分隔）。 */
+/** 菜单行间分隔虚线；非角色主题不画（保持原菜单无分隔）。 */
 @Composable
 internal fun AmorePinkMenuDivider() = AmoreThemedMenuDivider()

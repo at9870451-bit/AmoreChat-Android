@@ -14,7 +14,7 @@ data class ThemeConfig internal constructor(private val document: String = "{}")
     private val root by lazy { operitProjection(JSONObject(document)) }
     val operit by lazy { OperitValues(JSONObject(document).optJSONObject("operit")) }
     val schemaVersion get() = root.integer("schema_version")?.coerceIn(1, 1000) ?: 1
-    val themeId get() = root.integer("theme_id")?.takeIf { it > 0 || it in -4L..-1L }
+    val themeId get() = root.integer("theme_id")?.takeIf { it > 0 || it in -16L..-1L }
     val themeName get() = root.string("theme_name")
     val themeVersion get() = root.integer("theme_version")?.toInt()
     val themeCategory get() = root.string("theme_category")
@@ -42,14 +42,19 @@ data class ThemeConfig internal constructor(private val document: String = "{}")
     fun available(now: Instant = Instant.now()): Boolean =
         (startsAt?.let { now >= it } ?: true) && (endsAt?.let { now < it } ?: true)
 
-    fun page(name: String): ThemeStyle {
+    // page()/input() merge JSON documents field by field; they were rebuilt on
+    // every recomposition (chat page style on each stream tick / keystroke).
+    private val pageCache = HashMap<String, ThemeStyle>()
+    private val inputCache = HashMap<String, ThemeStyle>()
+
+    fun page(name: String): ThemeStyle = pageCache.getOrPut(name) {
         val override = canvas.child("perPage").child(name)
-        return if (override.present) override.over(canvas) else canvas
+        if (override.present) override.over(canvas) else canvas
     }
 
-    fun input(vararg active: String): ThemeStyle {
+    fun input(vararg active: String): ThemeStyle = inputCache.getOrPut(active.joinToString(",")) {
         val states = inputBar.child("states")
-        return themeInputStates.asReversed().filter { it == "default" || it in active }
+        themeInputStates.asReversed().filter { it == "default" || it in active }
             .fold(inputBar) { base, state -> states.child(state).over(base) }
             .over(navigation.child("bottom"))
     }
@@ -84,7 +89,8 @@ class ThemeStyle internal constructor(private val data: JSONObject? = null) {
     val imageUrl get() = text("imageUrl")?.takeIf(::themeImageReference)
     val decoration get() = text("decoration")?.takeIf { it == "christmas" || it == "spring" }
 
-    fun child(key: String) = ThemeStyle(data?.optJSONObject(key))
+    private val childCache = HashMap<String, ThemeStyle>()
+    fun child(key: String): ThemeStyle = childCache.getOrPut(key) { ThemeStyle(data?.optJSONObject(key)) }
     fun text(key: String): String? = data?.string(key)?.take(2048)
     fun hex(key: String): String? = text(key)?.takeIf { parseThemeColor(it) != null }
     fun color(key: String, fallback: Color) = parseThemeColor(hex(key)) ?: fallback
@@ -98,14 +104,19 @@ class ThemeStyle internal constructor(private val data: JSONObject? = null) {
         return (0 until colors.length()).map { parseThemeColor(colors.opt(it) as? String) ?: return emptyList() }
     }
 
-    /** The override is applied field by field; unsupported fields are harmless. */
+    private var overCache: Pair<ThemeStyle, ThemeStyle>? = null
+
+    /** The override is applied field by field; unsupported fields are harmless.
+     *  Merging copies the JSON document, so memoise per base instance:
+     *  buttons/tiles call this on every recomposition. */
     internal fun over(base: ThemeStyle): ThemeStyle {
         if (!present) return base
+        overCache?.let { if (it.first === base) return it.second }
         val result = JSONObject()
         for (source in listOfNotNull(base.data, data)) {
             source.keys().forEach { key -> if (!source.isNull(key)) result.put(key, source.get(key)) }
         }
-        return ThemeStyle(result)
+        return ThemeStyle(result).also { overCache = base to it }
     }
 }
 
@@ -137,11 +148,20 @@ private val privateLocalThemeImage = Regex("local-theme://[0-9a-f]{64}\\.jpg")
 internal fun themeLocalImageReference(value: String): Boolean =
     deviceThemeImage.matches(value) || privateLocalThemeImage.matches(value)
 
+// Colour strings are re-parsed (regex + hex) by every row/card on every
+// recomposition; the distinct set in a theme is tiny, so memoise it.
+private val themeColorCache = java.util.concurrent.ConcurrentHashMap<String, Color>()
+
 fun parseThemeColor(hex: String?): Color? {
-    if (hex == null || !themeHex.matches(hex)) return null
+    if (hex == null) return null
+    themeColorCache[hex]?.let { return it }
+    if (!themeHex.matches(hex)) return null
     val n = hex.substring(1).toLong(16)
     val argb = if (hex.length == 9) ((n and 255) shl 24) or (n shr 8) else n or 0xFF000000
-    return Color(argb)
+    return Color(argb).also {
+        if (themeColorCache.size > 256) themeColorCache.clear()
+        themeColorCache[hex] = it
+    }
 }
 
 internal fun themeImageReference(value: String): Boolean {

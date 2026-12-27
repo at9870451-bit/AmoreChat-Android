@@ -120,10 +120,15 @@ internal fun MarkdownUi(content: String, modifier: Modifier = Modifier, theme: T
     }
 }
 
+private val codeFenceRegex = Regex("```([^\\n`]*)\\n([\\s\\S]*?)```")
+
 @Composable
 internal fun MarkdownCodeActions(content: String) {
     val context = LocalContext.current
-    val blocks = remember(content) { Regex("```([^\\n`]*)\\n([\\s\\S]*?)```").findAll(content).map { it.groupValues[1] to it.groupValues[2] }.toList() }
+    val blocks = remember(content) {
+        if ("```" !in content) emptyList()
+        else codeFenceRegex.findAll(content).map { it.groupValues[1] to it.groupValues[2] }.toList()
+    }
     blocks.forEachIndexed { index, (language, code) ->
         androidx.compose.material3.TextButton(onClick = { copyText(context, code, "code") }) {
             androidx.compose.material3.Text(tr("复制代码") + " ${index + 1} " + language)
@@ -220,11 +225,12 @@ internal fun MarkdownBody(content: String, modifier: Modifier = Modifier, theme:
                     setPadding(0, 0, 0, 0)
                 }
             }, update = { view ->
-                view.setTextColor(color)
-                view.setLinkTextColor(link)
-                view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSize)
-                view.setLineSpacing(0f, lineHeight)
-                view.typeface = typeface
+                if (view.currentTextColor != color) view.setTextColor(color)
+                if (view.currentLinkTextColor != link) view.setLinkTextColor(link)
+                if (view.textSize != textSize)
+                    view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSize)
+                if (view.lineSpacingMultiplier != lineHeight) view.setLineSpacing(0f, lineHeight)
+                if (view.typeface !== typeface) view.typeface = typeface
                 val next = part.text
                 if (view.tag !== next) {
                     if (next is Spanned) renderer.setParsedMarkdown(view, next) else view.text = next

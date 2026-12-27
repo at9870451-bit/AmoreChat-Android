@@ -38,53 +38,34 @@ private val DarkPalette = darkColorScheme(
  *  ColorScheme identity on every recomposition would invalidate the whole tree. */
 private fun paletteFor(t: ThemeConfig, dark: Boolean): androidx.compose.material3.ColorScheme {
     fun c(hex: String?, fallback: Color) = parseThemeColor(hex) ?: fallback
-    if (AmorePink.isActive(t)) {
-        // 蜜桃云朵 is a light theme by design: never follow system dark mode,
-        // which would paint dark surfaces under the pink gradient. JSON fields
-        // still win where present; containers/tints come from the pink tokens.
-        // primary drives switches, sliders, radios and links (tint #FF5C9A).
-        return LightPalette.copy(
-            primary = c(t.accent, AmorePink.primary), onPrimary = Color.White,
-            primaryContainer = Color(0xFFFFE0EE), onPrimaryContainer = AmorePink.text,
-            secondary = AmorePink.iconPurple, onSecondary = AmorePink.text,
-            secondaryContainer = Color(0xFFEDE9FE), onSecondaryContainer = AmorePink.text,
-            tertiary = AmorePink.iconBlue, onTertiary = Color.White,
-            tertiaryContainer = Color(0xFFDCEBFF), onTertiaryContainer = Color(0xFF4A6FE3),
-            background = c(t.background, AmorePink.sheetBackground),
-            onBackground = t.typography.color("fg", AmorePink.text),
-            surface = c(t.cardBg, AmorePink.card),
-            onSurface = t.typography.color("fg", AmorePink.text),
-            surfaceVariant = Color(0xFFFFE3EF),
-            onSurfaceVariant = t.typography.color("muted", AmorePink.muted),
-            surfaceContainer = c(t.cardBg, AmorePink.card),
-            surfaceContainerLow = AmorePink.sheetBackground,
-            surfaceContainerHigh = Color(0xFFFFE3EF),
-            outline = c(t.divider, AmorePink.dash),
-            outlineVariant = Color(0xFFFFD3E4),
-        )
-    }
-    if (AmoreYujie.isActive(t)) {
-        // 御姐 · 玫瑰夜幕强制深色：深酒红/墨紫底、奶白字、金虚线。
-        // primary 取金色，开关/滑杆/单选默认 tint 即金；酒红作 secondary 与
-        // JSON buttons.primaryBg（accent），选中态/发送键走酒红。
-        return DarkPalette.copy(
-            primary = AmoreYujie.gold, onPrimary = Color(0xFF2A1408),
-            primaryContainer = Color(0xFF4A1E33), onPrimaryContainer = AmoreYujie.text,
-            secondary = c(t.accent, AmoreYujie.primary), onSecondary = AmoreYujie.text,
-            secondaryContainer = Color(0xFF4B2A5A), onSecondaryContainer = AmoreYujie.text,
-            tertiary = AmoreYujie.iconPurple, onTertiary = AmoreYujie.text,
-            tertiaryContainer = Color(0xFF2E2140), onTertiaryContainer = AmoreYujie.text,
-            background = c(t.background, AmoreYujie.sheetBackground),
-            onBackground = t.typography.color("fg", AmoreYujie.text),
-            surface = c(t.cardBg, AmoreYujie.card),
-            onSurface = t.typography.color("fg", AmoreYujie.text),
-            surfaceVariant = Color(0xFF3A1A2E),
-            onSurfaceVariant = t.typography.color("muted", AmoreYujie.muted),
-            surfaceContainer = c(t.cardBg, AmoreYujie.card),
-            surfaceContainerLow = AmoreYujie.sheetBackground,
-            surfaceContainerHigh = Color(0xFF3A1A2E),
-            outline = c(t.divider, AmoreYujie.dash),
-            outlineVariant = Color(0xFF5A3A2E),
+    AmoreStyles.forConfig(t)?.let { style ->
+        // 角色主题强制浅/深色（style.dark），不跟随系统深色模式，避免深色
+        // 表面压在浅色渐变上（或反之）。JSON 字段优先，容器/tint 取 token 表；
+        // palettePrimary 驱动开关、滑杆、单选与链接 tint。
+        val basePalette = if (style.dark) DarkPalette else LightPalette
+        return basePalette.copy(
+            primary = if (style.category == AmoreYujie.CATEGORY) style.palettePrimary
+                else c(t.accent, style.palettePrimary),
+            onPrimary = style.onPalettePrimary,
+            primaryContainer = style.primaryContainer, onPrimaryContainer = style.text,
+            secondary = if (style.dark && style.category == AmoreYujie.CATEGORY)
+                c(t.accent, style.secondary) else style.secondary,
+            onSecondary = style.onSecondary,
+            secondaryContainer = style.secondaryContainer, onSecondaryContainer = style.text,
+            tertiary = style.tertiary, onTertiary = style.onTertiary,
+            tertiaryContainer = style.tertiaryContainer,
+            onTertiaryContainer = style.onTertiaryContainer,
+            background = c(t.background, style.sheetBackground),
+            onBackground = t.typography.color("fg", style.text),
+            surface = c(t.cardBg, style.card),
+            onSurface = t.typography.color("fg", style.text),
+            surfaceVariant = style.surfaceVariant,
+            onSurfaceVariant = t.typography.color("muted", style.muted),
+            surfaceContainer = c(t.cardBg, style.card),
+            surfaceContainerLow = style.sheetBackground,
+            surfaceContainerHigh = style.surfaceContainerHigh,
+            outline = c(t.divider, style.dash),
+            outlineVariant = style.outlineVariant,
         )
     }
     val base = if (dark) DarkPalette else LightPalette
@@ -121,17 +102,18 @@ fun AmoreTheme(preferences: Preferences, content: @Composable () -> Unit) {
     val o = theme.operit
     val mode = theme.appearanceMode(preferences.appearance)
     // Read Configuration on every composition so system mode follows uiMode changes.
-    // 蜜桃云朵强制浅色、御姐 · 玫瑰夜幕强制深色，都不跟随系统/外观偏好。
-    val dark = AmoreYujie.isActive(theme) ||
-        (!AmorePink.isActive(theme) && appearanceIsDark(mode, isSystemInDarkTheme()))
+    // 角色主题强制浅/深色（蜜桃/少年/国风/森系浅，御姐/赛博深），
+    // 都不跟随系统/外观偏好，防深浅污染。
+    val dark = AmoreStyles.forConfig(theme)?.dark
+        ?: appearanceIsDark(mode, isSystemInDarkTheme())
     val density = LocalDensity.current
+    val fontScale = density.fontScale * (if(o.enabled&&o.b("use_custom_font"))o.f("font_scale",1f).coerceIn(.8f,1.5f) else preferences.fontScale.coerceIn(0.85f, 1.5f))
     // The app preference multiplies, rather than replaces, Android's accessibility size.
-    CompositionLocalProvider(LocalDensity provides Density(
-        density.density, density.fontScale * (if(o.enabled&&o.b("use_custom_font"))o.f("font_scale",1f).coerceIn(.8f,1.5f) else preferences.fontScale.coerceIn(0.85f, 1.5f)),
-    )) {
+    val scaledDensity = remember(density.density, fontScale) { Density(density.density, fontScale) }
+    CompositionLocalProvider(LocalDensity provides scaledDensity) {
         val context=androidx.compose.ui.platform.LocalContext.current
         val typeface=androidx.compose.runtime.remember(o,context) { operitTypeface(context,o) }
-        val family=typeface?.let { androidx.compose.ui.text.font.FontFamily(it) }
+        val family=remember(typeface) { typeface?.let { androidx.compose.ui.text.font.FontFamily(it) } }
         val scheme=remember(theme,dark) { paletteFor(theme,dark) }
         val typography=remember(family) { val base=androidx.compose.material3.Typography(); if(family==null)base else base.copy(
             displayLarge=base.displayLarge.copy(fontFamily=family),displayMedium=base.displayMedium.copy(fontFamily=family),
@@ -141,15 +123,16 @@ fun AmoreTheme(preferences: Preferences, content: @Composable () -> Unit) {
             bodySmall=base.bodySmall.copy(fontFamily=family),titleLarge=base.titleLarge.copy(fontFamily=family),
             titleMedium=base.titleMedium.copy(fontFamily=family),titleSmall=base.titleSmall.copy(fontFamily=family),
             labelLarge=base.labelLarge.copy(fontFamily=family),labelMedium=base.labelMedium.copy(fontFamily=family),labelSmall=base.labelSmall.copy(fontFamily=family)) }
-        // 蜜桃云朵弹窗/菜单圆角：DropdownMenu 用 extraSmall、AlertDialog 用
+        // 角色主题弹窗/菜单圆角：DropdownMenu 用 extraSmall、AlertDialog 用
         // large，粉主题时统一大圆角，不再是纯白直角矩形。
-        val shapes=if(AmorePink.isActive(theme) || AmoreYujie.isActive(theme)) androidx.compose.material3.Shapes(
+        val themedShapes = AmoreStyles.forConfig(theme) != null
+        val shapes=remember(themedShapes) { if(themedShapes) androidx.compose.material3.Shapes(
             extraSmall=androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
             small=androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
             medium=androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
             large=androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
             extraLarge=androidx.compose.foundation.shape.RoundedCornerShape(32.dp),
-        ) else androidx.compose.material3.Shapes()
+        ) else androidx.compose.material3.Shapes() }
         MaterialTheme(colorScheme = scheme, typography=typography, shapes=shapes, content = content)
     }
 }

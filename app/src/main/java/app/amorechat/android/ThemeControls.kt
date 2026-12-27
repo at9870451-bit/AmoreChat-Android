@@ -48,7 +48,7 @@ internal fun ThemeStyle.glyph(fallback: ImageVector): ImageVector = when (text("
 @Composable
 internal fun ThemeInputField(value: String, onChange: (String) -> Unit, style: ThemeStyle, modifier: Modifier = Modifier,
                              focusChanged: (Boolean) -> Unit = {}, linesChanged: (Int) -> Unit = {},
-                             drawInnerBackground: Boolean = true) {
+                             drawInnerBackground: Boolean = true, minHeightDp: Float = 44f) {
     val colors = MaterialTheme.colorScheme
     val font = style.number("fontSize", 10f..36f) ?: 17.5f
     val lineHeight = style.number("lineSpacing", 0f..64f)?.let { font * 1.18f + it }
@@ -58,7 +58,7 @@ internal fun ThemeInputField(value: String, onChange: (String) -> Unit, style: T
             "center" -> TextAlign.Center; "end" -> TextAlign.End; else -> TextAlign.Start
         }).let { if (lineHeight == null) it else it.copy(lineHeight = lineHeight.sp) }
     BasicTextField(value = value, onValueChange = onChange,
-        modifier = modifier.fillMaxWidth().heightIn(min = 44.dp).onFocusChanged { focusChanged(it.isFocused) },
+        modifier = modifier.fillMaxWidth().heightIn(min = minHeightDp.dp).onFocusChanged { focusChanged(it.isFocused) },
         textStyle = textStyle,
         cursorBrush = SolidColor(style.color("caret", colors.primary)), maxLines = 5,
         onTextLayout = { linesChanged(it.lineCount) },
@@ -89,7 +89,7 @@ internal fun ThemeInputField(value: String, onChange: (String) -> Unit, style: T
 @Composable
 internal fun ThemeControlButton(style: ThemeStyle, icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit,
                                 paint: Color = Color.Transparent, tint: Color = MaterialTheme.colorScheme.onSurface,
-                                stroke: Float = 1.4f, glyphSize: Float = 19f) {
+                                stroke: Float = 1.4f, glyphSize: Float = 19f, hitSizeDp: Float = 44f) {
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
     val variant = when { !enabled -> style.child("disabled"); pressed -> style.child("pressed"); else -> ThemeStyle() }
@@ -99,9 +99,9 @@ internal fun ThemeControlButton(style: ThemeStyle, icon: ImageVector, label: Str
         pressed -> style.number("pressedAlpha", 0f..1f) ?: 0.85f
         else -> 1f
     })
-    val hit = (style.number("minSize", 36f..64f) ?: 44f).coerceAtLeast(44f)
+    val hit = (style.number("minSize", 36f..64f) ?: hitSizeDp).coerceAtLeast(hitSizeDp)
     val size = style.number("iconSize", 10f..32f) ?: style.number("size", 10f..32f) ?: glyphSize
-    val visual = maxOf(30f, size + 8f, hit - 14f)
+    val visual = maxOf(28f, size + 6f, hit - 12f)
     val shape = RoundedCornerShape((style.radius ?: visual / 2f).dp)
     val width = style.number("borderWidth", 0f..8f) ?: stroke
     Box(Modifier.size(hit.dp).clickable(interactionSource = interactions, indication = null, enabled = enabled,
@@ -123,7 +123,7 @@ internal fun ThemeModeChip(label: String, icon: ImageVector, on: Boolean, enable
     val pressed by interactions.collectIsPressedAsState()
     // Pink theme: 深度思考粉胶囊紫字 / 智能搜索蓝胶囊蓝字 must stay coloured
     // even when the model lacks the capability; only dim, do not repaint.
-    val pink = amorePinkActive() || amoreYujieActive()
+    val pink = amoreStyle() != null
     val look = when { !enabled && !pink -> button.child("disabled"); pressed -> button.child("pressed"); else -> ThemeStyle() }
     val selectedBg = if (dark) Color(0xFF222C42) else Color(0xFFD1E3FF)
     val selectedOutline = if (dark) Color(0xFF33456E) else Color(0xFF8CABED)

@@ -22,6 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -38,6 +40,7 @@ import kotlin.math.roundToInt
 
 internal const val TRANSCRIPT_WINDOW_ROWS = 40
 internal enum class RowKind { Heading, Reasoning, Content, Actions }
+@Immutable
 internal data class TranscriptRow(val message: ChatMessage, val kind: RowKind, val start: Int = 0, val end: Int = 0,
                                   val firstBlock: Boolean = false) {
     val key get() = "${message.id}:$kind:$start"
@@ -72,7 +75,7 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
     // toMap() on every recomposition also re-keyed the rows producer below.
     val expansion by remember(session) { derivedStateOf { expanded.toMap() } }
     val o=renderTheme().operit
-    OperitObserveGeneration(state)
+    OperitObserveGeneration(messages.lastOrNull()?.takeIf { it.role == "assistant" }?.id, state.generating)
     val rows by produceState<List<TranscriptRow>>(emptyList(), messages, expansion, state.preferences.foldReasoning, state.generating,o) {
         value = withContext(Dispatchers.Default) { transcriptRows(messages, expansion, state.preferences.foldReasoning, state.generating,o) }
     }
@@ -115,6 +118,20 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
             list.scrollToItem((at - start + if (start > 0) 1 else 0).coerceAtLeast(0))
         }
     }
+    // Narrow row inputs: rows skip recomposition on a stream publish unless
+    // one of these actually changed (whole-AppState params defeated skipping).
+    val personaName = remember(state.preferences.contextJson) {
+        ContextLibrary.decode(state.preferences.contextJson).selectedPersona?.name
+    }
+    val selectedModel = state.selectedModel
+    val modelProvider = remember(selectedModel?.id, selectedModel?.baseUrl, selectedModel?.server) {
+        selectedModel?.let {
+            if (it.server) "AmoreChat" else runCatching { java.net.URI(it.baseUrl).host }.getOrNull().orEmpty()
+        }
+    }
+    val launcher = LocalMiniAppLauncher.current
+    val latestLauncher by rememberUpdatedState(launcher)
+    val onOpenMiniApp = remember { { launch: MiniAppLaunch -> latestLauncher(launch) } }
     val scroll = remember(session) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -173,14 +190,16 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
                     AmoreSticker(R.drawable.amore_butterfly_pink, 34.dp,
                         Modifier.align(Alignment.Center).offset(x = 128.dp, y = 36.dp))
                 }
+            } else if (amoreStyle() != null) {
+                // 新主题空状态：主图居中（320x300 容器，与御姐同规格）。
+                Box(Modifier.size(width = 320.dp, height = 300.dp)) {
+                    AmoreSticker(amoreStyle()!!.heroRes, 210.dp,
+                        Modifier.align(Alignment.Center).offset(y = 10.dp))
+                }
             } else WhaleMark(38.dp)
             Text(tr("你好，有什么我能帮你的吗？"), fontSize = 20.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
                 textAlign = TextAlign.Center,
-                color = when {
-                    amoreYujieActive() -> AmoreYujie.text
-                    amorePinkActive() -> AmorePink.text
-                    else -> MaterialTheme.colorScheme.onSurface
-                })
+                color = amoreStyle()?.text ?: MaterialTheme.colorScheme.onSurface)
             if (amoreYujieActive()) Row(Modifier.fillMaxWidth().padding(start = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 AmoreSticker(R.drawable.yujie_rose, 30.dp)
@@ -189,6 +208,11 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
                 horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 AmoreSticker(R.drawable.amore_bow_pink, 40.dp)
                 AmoreSticker(R.drawable.amore_strawberry_input, 26.dp)
+            } else amoreStyle()?.let { style ->
+                Row(Modifier.fillMaxWidth().padding(start = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    AmoreSticker(style.smallResA, 34.dp)
+                }
             }
             if (state.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
         } else LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(scroll),
@@ -202,12 +226,23 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
             items(visible, key = { it.key }, contentType = { it.kind }) { row ->
                 val message = row.message
                 val active = state.generating && message.id == last?.id
-                val launcher = LocalMiniAppLauncher.current
-                MessageRow(vm, state, row, active, expansion[message.id] ?: (!state.preferences.foldReasoning || active),
-                    onReasoning = {
-                        expanded[message.id] = !(expansion[message.id] ?: (!state.preferences.foldReasoning || active))
-                    },
-                    onOpenMiniApp = { launcher(it) })
+                val rowExpanded = expansion[message.id] ?: (!state.preferences.foldReasoning || active)
+                // Stable per-row callback: a fresh lambda here recomposed the
+                // row on every stream publish even when nothing in it changed.
+                val onReasoning = remember(message.id, rowExpanded) {
+                    { expanded[message.id] = !rowExpanded }
+                }
+                MessageRow(vm, row, active, rowExpanded,
+                    generating = state.generating, hasModel = selectedModel != null,
+                    muted = state.preferences.muted, voiceName = state.preferences.voiceName,
+                    highlight = state.searchTargetMessageId == message.id,
+                    isLast = message.id == last?.id,
+                    canRegenerate = !state.generating && selectedModel != null &&
+                        ChatPolicy.canRegenerate(messages, message.id),
+                    accountName = state.account?.username,
+                    avatarPath = state.preferences.avatarPath, personaName = personaName,
+                    modelName = selectedModel?.name, modelProvider = modelProvider,
+                    onReasoning = onReasoning, onOpenMiniApp = onOpenMiniApp)
             }
             if (end < rows.size) item(key = "next-window") {
                 TextButton(onClick = {
@@ -233,13 +268,17 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
 }
 
 @Composable
-private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, active: Boolean,
-                       expanded: Boolean, onReasoning: () -> Unit,
+private fun MessageRow(vm: AmoreViewModel, row: TranscriptRow, active: Boolean,
+                       expanded: Boolean, generating: Boolean, hasModel: Boolean,
+                       muted: Boolean, voiceName: String, highlight: Boolean, isLast: Boolean,
+                       canRegenerate: Boolean, accountName: String?, avatarPath: String,
+                       personaName: String?, modelName: String?, modelProvider: String?,
+                       onReasoning: () -> Unit,
                        onOpenMiniApp: (MiniAppLaunch) -> Unit) {
     val message = row.message
     val user = message.role == "user"
-    val highlight = state.searchTargetMessageId == message.id
-    OperitMessageBlock(user, state, row.firstBlock, modifier = Modifier.then(if (highlight) Modifier.border(1.dp,
+    OperitMessageBlock(user, row.firstBlock, accountName, avatarPath, personaName,
+        modifier = Modifier.then(if (highlight) Modifier.border(1.dp,
         MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)) else Modifier)) {
         when (row.kind) {
             RowKind.Heading -> {
@@ -272,7 +311,7 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
             }
             RowKind.Content -> {
                 val content = message.content.substring(row.start, row.end)
-                if (user) UserMessageMenu(vm, state, message) { open ->
+                if (user) UserMessageMenu(vm, message, generating, hasModel) { open ->
                     UserMessageBubble(content, renderTheme().userBubble, open = open)
                 } else Column {
                     val draft = remember(message.id, message.content, message.status) {
@@ -295,8 +334,9 @@ private fun MessageRow(vm: AmoreViewModel, state: AppState, row: TranscriptRow, 
             }
             RowKind.Actions -> Column(horizontalAlignment=if(user)Alignment.End else Alignment.Start) {
                 if (!user && row.end >= message.content.length) WebSourcesChip(message.sources)
-                OperitMessageMetadata(message,state)
-                if (user) UserMessageActions(vm, state, message) else MessageActions(vm, state, message, active)
+                OperitMessageMetadata(message, generating, modelName, modelProvider)
+                if (user) UserMessageActions(vm, message, isLast, generating, hasModel)
+                else MessageActions(vm, message, active, isLast, generating, hasModel, canRegenerate, muted, voiceName)
             }
         }
     }
@@ -346,8 +386,8 @@ internal fun AssistantMessageBubble(content: String, style: ThemeStyle, modifier
 }
 
 @Composable
-private fun UserMessageMenu(vm: AmoreViewModel, state: AppState, message: ChatMessage,
-                            anchor: @Composable (() -> Unit) -> Unit) {
+private fun UserMessageMenu(vm: AmoreViewModel, message: ChatMessage, generating: Boolean,
+                            hasModel: Boolean, anchor: @Composable (() -> Unit) -> Unit) {
     val context = LocalContext.current
     val speech = LocalSpeechController.current
     var menu by remember { mutableStateOf(false) }
@@ -364,17 +404,17 @@ private fun UserMessageMenu(vm: AmoreViewModel, state: AppState, message: ChatMe
                 enabled = message.content.isNotEmpty()) { menu = false; selection = true }
             AmorePinkMenuDivider()
             AmorePinkMenuItem(tr("编辑内容"), Icons.Outlined.Edit, 2,
-                enabled = !state.generating) { menu = false; editing = true }
+                enabled = !generating) { menu = false; editing = true }
             AmorePinkMenuDivider()
             AmorePinkMenuItem(tr("重新执行"), Icons.Outlined.Refresh, 3,
-                enabled = !state.generating && state.selectedModel != null) { menu = false; vm.reexecute(message.id) }
+                enabled = !generating && hasModel) { menu = false; vm.reexecute(message.id) }
             AmorePinkMenuDivider()
             AmorePinkMenuItem(tr("删除此条及后续"), Icons.Outlined.DeleteOutline, 4,
-                enabled = !state.generating, danger = true) { menu = false; deleting = true }
+                enabled = !generating, danger = true) { menu = false; deleting = true }
         }
     }
     if (selection) FullTextSelection(message.content) { selection = false }
-    if (editing) EditMessageDialog(message, !state.generating, state.selectedModel != null,
+    if (editing) EditMessageDialog(message, !generating, hasModel,
         onDismiss = { editing = false }) { text, resend ->
         if (vm.editUserMessage(message.id, text, resend)) {
             speech?.stop()
@@ -386,32 +426,31 @@ private fun UserMessageMenu(vm: AmoreViewModel, state: AppState, message: ChatMe
 }
 
 @Composable
-private fun UserMessageActions(vm: AmoreViewModel, state: AppState, message: ChatMessage) {
-    val isLast = state.current?.messages?.lastOrNull()?.id == message.id
+private fun UserMessageActions(vm: AmoreViewModel, message: ChatMessage, isLast: Boolean,
+                               generating: Boolean, hasModel: Boolean) {
     val speech = LocalSpeechController.current
     if (message.attachments.isEmpty() && !isLast && message.content.isNotEmpty()) return
     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         message.attachments.forEach { AttachmentUi(it, Modifier.widthIn(max = 300.dp)) }
-        if (message.content.isEmpty()) UserMessageMenu(vm, state, message) { open ->
+        if (message.content.isEmpty()) UserMessageMenu(vm, message, generating, hasModel) { open ->
             CompactAction(Icons.Outlined.MoreHoriz, tr("消息操作"), MaterialTheme.colorScheme.onSurfaceVariant, onClick = open)
         }
-        if (isLast && !state.generating) TextButton(onClick = {
+        if (isLast && !generating) TextButton(onClick = {
             speech?.stop(); vm.generateForUser(message.id)
-        }, enabled = state.selectedModel != null) { Text(tr("生成回复")) }
+        }, enabled = hasModel) { Text(tr("生成回复")) }
     }
 }
 
 @Composable
-private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMessage, active: Boolean) {
+private fun MessageActions(vm: AmoreViewModel, message: ChatMessage, active: Boolean, last: Boolean,
+                           generating: Boolean, hasModel: Boolean, canRegenerate: Boolean,
+                           muted: Boolean, voiceName: String) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val speech = LocalSpeechController.current
     var selection by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
     val speaking = speech?.speakingId == message.id
-    val last = state.current?.messages?.lastOrNull()?.id == message.id
-    val canRegenerate = !state.generating && state.selectedModel != null &&
-        ChatPolicy.canRegenerate(state.current?.messages.orEmpty(), message.id)
     fun regenerate() { speech?.stop(); vm.regenerate(message.id) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         message.attachments.forEach { AttachmentUi(it, Modifier.widthIn(max = 780.dp)) }
@@ -424,7 +463,7 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
                 Column(Modifier.padding(12.dp)) {
                     Text(message.failure.ifBlank { tr("回复已中断，已有内容已保留。") },
                         color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
-                    if (last) TextButton(onClick = { vm.continueReply(message.id) }, enabled = !state.generating && state.selectedModel != null) { Text(tr("继续回复")) }
+                    if (last) TextButton(onClick = { vm.continueReply(message.id) }, enabled = !generating && hasModel) { Text(tr("继续回复")) }
                 }
             }
         }
@@ -446,10 +485,10 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
                             enabled = canRegenerate) { copyMenu = false; regenerate() } }
                     if(last && message.status in setOf("failed","error","interrupted")) { AmorePinkMenuDivider()
                         AmorePinkMenuItem(tr("继续回复"), Icons.Outlined.PlayArrow, 3,
-                            enabled=!state.generating && state.selectedModel != null) {copyMenu=false;vm.continueReply(message.id)} }
+                            enabled=!generating && hasModel) {copyMenu=false;vm.continueReply(message.id)} }
                     AmorePinkMenuDivider()
                     AmorePinkMenuItem(tr("删除此条及后续"), Icons.Outlined.DeleteOutline, 4,
-                        enabled=!state.generating, danger=true) {copyMenu=false;delete=true}
+                        enabled=!generating, danger=true) {copyMenu=false;delete=true}
                 }
             }
             if (message.status == "done" && message.content.isNotEmpty()) {
@@ -463,8 +502,8 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
                     if (speaking) tr("停止朗读") else tr("朗读回复"), dim,
                     enabled = speech != null && !active) {
                     if (speaking) speech?.stop() else {
-                        if (state.preferences.muted) vm.preferences { it.copy(muted = false) }
-                        speech?.configure(false, state.preferences.voiceName)
+                        if (muted) vm.preferences { it.copy(muted = false) }
+                        speech?.configure(false, voiceName)
                         speech?.speak(message.id, message.content)
                     }
                 }
@@ -479,12 +518,12 @@ private fun MessageActions(vm: AmoreViewModel, state: AppState, message: ChatMes
             val index = message.replyVersionIndex
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { speech?.stop(); vm.switchReplyVersion(message.id, -1) },
-                    enabled = last && !state.generating && index > 0) {
+                    enabled = last && !generating && index > 0) {
                     Icon(Icons.Outlined.ChevronLeft, tr("上一版回复"))
                 }
                 Text("${index + 1} / ${message.replyVersionCount}")
                 IconButton(onClick = { speech?.stop(); vm.switchReplyVersion(message.id, 1) },
-                    enabled = last && !state.generating && index < message.replyVersionCount - 1) {
+                    enabled = last && !generating && index < message.replyVersionCount - 1) {
                     Icon(Icons.Outlined.ChevronRight, tr("下一版回复"))
                 }
             }
@@ -537,15 +576,16 @@ private fun CompactAction(icon: androidx.compose.ui.graphics.vector.ImageVector,
 @Composable
 private fun ThinkingDots(color: androidx.compose.ui.graphics.Color) {
     val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "thinking")
-    val phase by transition.animateFloat(0f, 3f,
+    val phase = transition.animateFloat(0f, 3f,
         androidx.compose.animation.core.infiniteRepeatable(
             androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.LinearEasing),
             androidx.compose.animation.core.RepeatMode.Restart), label = "dots")
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         repeat(3) { i ->
-            val activeDot = phase.toInt() == i
-            Box(Modifier.size(5.dp).clip(CircleShape)
-                .background(color.copy(alpha = if (activeDot) 1f else 0.35f)))
+            // Phase read in the layer: no per-frame recomposition.
+            Box(Modifier.size(5.dp)
+                .graphicsLayer { alpha = if (phase.value.toInt() == i) 1f else 0.35f }
+                .clip(CircleShape).background(color))
         }
     }
 }

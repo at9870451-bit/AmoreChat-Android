@@ -65,11 +65,18 @@ class AmoreViewModel private constructor(application: Application,
 
     init {
         viewModelScope.launch(io) {
+            var lastPrune = 0L
             for (initial in saves) {
                 delay(200)
                 var latest = initial
                 while (true) latest = saves.tryReceive().getOrNull() ?: break
-                try { repository.save(latest);repository.prune(latest) }
+                try {
+                    repository.save(latest)
+                    // Prune scans the media directory; once a minute is plenty
+                    // (it only deletes files older than 24h).
+                    val now = System.currentTimeMillis()
+                    if (now - lastPrune >= 60_000) { lastPrune = now; repository.prune(latest) }
+                }
                 catch (_: Exception) { withContext(Dispatchers.Main) { notice("本机保存失败，请先导出记录并检查存储空间。") } }
             }
         }
@@ -104,21 +111,46 @@ class AmoreViewModel private constructor(application: Application,
     private fun archive(): Archive = mutable.value.let { Archive(it.sessions,it.models,it.currentSessionId,it.preferences) }
     private fun persist() { if (archiveReady) saves.trySend(archive()) }
     private fun updateSession(id: String, persistNow: Boolean = true, change: (ChatSession) -> ChatSession) {
-        mutable.update { s -> s.copy(sessions = s.sessions.map { if (it.id == id) change(it) else it }) }
+        // Index copy instead of mapping every session on each stream publish.
+        mutable.update { s ->
+            val at = s.sessions.indexOfFirst { it.id == id }
+            if (at < 0) s else s.copy(sessions = s.sessions.toMutableList().also { it[at] = change(it[at]) })
+        }
         if (persistNow) persist()
     }
     private fun message(session: String,id: String,persistNow: Boolean = true,change:(ChatMessage)->ChatMessage) =
         updateSession(session, persistNow) { s ->
-            s.copy(messages=s.messages.map { if (it.id==id) change(it) else it },updatedAt=System.currentTimeMillis())
+            val at = s.messages.indexOfFirst { it.id == id }
+            if (at < 0) s else s.copy(
+                messages = s.messages.toMutableList().also { it[at] = change(it[at]) },
+                updatedAt = System.currentTimeMillis())
         }
     private var draftSaveJob: Job? = null
+    // The in-progress draft lives outside AppState: publishing it per keystroke
+    // recomposed the whole chat page (transcript, header, tabs) for each
+    // character. It is committed to the session after a short idle pause, and
+    // flushed synchronously before send / session switches.
+    private var pendingDraft: Pair<String, String>? = null
+    fun currentDraft(): String {
+        val s = mutable.value
+        return pendingDraft?.takeIf { it.first == s.currentSessionId }?.second
+            ?: s.current?.draft.orEmpty()
+    }
     fun updateDraft(text: String) {
-        // Every keystroke used to schedule a full-archive JSON encode+write.
-        // The draft still lands on disk, just debounced; send/select/new persist
-        // immediately and capture the current draft as before.
-        mutable.value.current?.let { c -> updateSession(c.id, persistNow = false) { it.copy(draft=text) } }
+        val id = mutable.value.currentSessionId
+        if (id.isBlank()) return
+        pendingDraft = id to text
         draftSaveJob?.cancel()
-        draftSaveJob = viewModelScope.launch { delay(500); persist() }
+        draftSaveJob = viewModelScope.launch { delay(600); commitPendingDraft() }
+    }
+    private fun commitPendingDraft() {
+        val (id, text) = pendingDraft ?: return
+        pendingDraft = null
+        draftSaveJob?.cancel(); draftSaveJob = null
+        if (mutable.value.sessions.any { it.id == id && it.draft != text }) {
+            updateSession(id, persistNow = false) { it.copy(draft = text) }
+        }
+        persist()
     }
 
     suspend fun membershipPlans(): List<MembershipPlan> = withContext(io) { api.membershipPlans() }
@@ -163,11 +195,13 @@ class AmoreViewModel private constructor(application: Application,
 
     fun newSession() {
         if (mutable.value.generating) { notice("请先停止当前回复。") ; return }
+        commitPendingDraft()
         val session=ChatSession()
         mutable.update { it.copy(sessions=listOf(session)+it.sessions,currentSessionId=session.id,pendingAttachments=emptyList()) };persist()
     }
     fun selectSession(id: String) {
         if (mutable.value.generating) { notice("请先停止当前回复。");return }
+        commitPendingDraft()
         if (mutable.value.sessions.any { it.id==id }) {
             mutable.update { it.copy(currentSessionId=id,pendingAttachments=it.sessions.first { s->s.id==id }.draftAttachments,searchTargetMessageId=null) };persist()
         }
@@ -196,11 +230,13 @@ class AmoreViewModel private constructor(application: Application,
     fun pinSession(id: String) { updateSession(id) { it.copy(pinned=!it.pinned) } }
     fun deleteSession(id: String) {
         if(mutable.value.generating)return
+        if (pendingDraft?.first == id) { pendingDraft = null; draftSaveJob?.cancel() } else commitPendingDraft()
         mutable.update { it.copy(sessions=it.sessions.filterNot { s->s.id==id }) }
         if(mutable.value.current==null) { mutable.value.sessions.firstOrNull()?.let { selectSession(it.id) } ?: newSession() };persist()
     }
     fun clearChats() {
         if(mutable.value.generating)return
+        pendingDraft = null; draftSaveJob?.cancel()
         mutable.update { it.copy(sessions=emptyList(),currentSessionId="",pendingAttachments=emptyList()) };newSession();persist()
     }
     fun refreshThemes(force: Boolean = false) {
@@ -437,10 +473,11 @@ class AmoreViewModel private constructor(application: Application,
 
     fun send() {
         val s=mutable.value.current ?: return
-        val draft=s.draft.trim();val files=mutable.value.pendingAttachments
+        val draft=currentDraft().trim();val files=mutable.value.pendingAttachments
         if(mutable.value.generating || (draft.isEmpty()&&files.isEmpty()))return
         val model=mutable.value.selectedModel
         if(model==null) { notice("请先在设置中添加模型，或登录并选择服务器模型。");return }
+        pendingDraft = null; draftSaveJob?.cancel()
         val user=ChatMessage(role="user",content=draft,attachments=files)
         val history=s.messages+user
         updateSession(s.id) { it.copy(messages=history,draft="",draftAttachments=emptyList(),title=if(it.messages.isEmpty())draft.ifBlank { files.firstOrNull()?.name ?: "新对话" }.take(36) else it.title) }
@@ -473,9 +510,9 @@ class AmoreViewModel private constructor(application: Application,
             var thinkingStarted=0L;var thinkingElapsed=answer.reasoningMillis
             fun publish(force:Boolean=false) {
                 val now=System.currentTimeMillis()
-                if(ticket==liveGeneration && (force||now-lastPublish>=60)) {
+                if(ticket==liveGeneration && (force||now-lastPublish>=90)) {
                     lastPublish=now
-                    // UI refresh stays at ~60ms, but persisting the whole archive
+                    // UI refresh stays at ~90ms, but persisting the whole archive
                     // that often (JSON encode + atomic write) is throttled to 2s;
                     // the final done/failed write below always persists.
                     val persistNow = force || now-lastPersist>=2_000
@@ -663,7 +700,8 @@ class AmoreViewModel private constructor(application: Application,
         withContext(io) { api.marketItems(kind?.api ?: "ALL", query) }
     suspend fun marketLimit(): Long = withContext(io) { api.marketLimit() }
     suspend fun marketDelete(id: Long) = writeOnce { token -> withContext(io) { api.marketDelete(token, id) } }
-    suspend fun marketUpload(uri: Uri, kind: MarketKind, title: String, description: String): MarketItem {
+    suspend fun marketUpload(uri: Uri, kind: MarketKind, title: String, description: String,
+                             meta: MarketUploadMeta = MarketUploadMeta()): MarketItem {
         if (title.trim().isEmpty() || title.length > 120 || description.length > 1000) throw AppFailure("validation", "标题需为 1–120 字，说明不能超过 1000 字。")
         val context = getApplication<Application>()
         val temp = File.createTempFile("amore-market-", ".upload", context.cacheDir)
@@ -692,8 +730,71 @@ class AmoreViewModel private constructor(application: Application,
                     }
                 } ?: throw AppFailure("file", "无法读取所选文件。")
             }
-            return writeOnce { token -> withContext(io) { api.marketUpload(token, temp, name, kind, title.trim(), description.trim()) } }
+            return writeOnce { token -> withContext(io) { api.marketUpload(token, temp, name, kind, title.trim(), description.trim(), meta) } }
         } finally { temp.delete() }
+    }
+    /**
+     * 表单上传：把人设/世界书表单拼成的文本作 file part，封面居中裁成
+     * 3:4 JPEG 作 cover part，tags/gender/intro 走可选字段。
+     */
+    suspend fun marketUploadForm(kind: MarketKind, title: String, description: String,
+                                 text: String, coverUri: Uri?, tags: List<String>,
+                                 gender: String, intro: String): MarketItem {
+        if (title.trim().isEmpty() || title.length > 120 || description.length > 1000)
+            throw AppFailure("validation", "标题需为 1–120 字，说明不能超过 1000 字。")
+        val body = text.trim()
+        if (body.isBlank()) throw AppFailure("validation", "设定内容不能为空。")
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        if (bytes.size > marketLimit()) throw AppFailure("too_large", "内容超过后台上传上限。")
+        val context = getApplication<Application>()
+        val temp = File.createTempFile("amore-market-", ".txt", context.cacheDir)
+        val cover = if (coverUri == null) null
+            else File.createTempFile("amore-market-cover-", ".jpg", context.cacheDir)
+        try {
+            withContext(io) {
+                temp.writeBytes(bytes)
+                if (coverUri != null && cover != null) prepareMarketCover(context, coverUri, cover)
+            }
+            val name = title.trim().filter { it.code >= 32 && it != '/' && it != '\\' }
+                .take(80).ifBlank { "市场内容" } + ".txt"
+            val meta = MarketUploadMeta(coverFile = cover, tags = tags, gender = gender, intro = intro)
+            return writeOnce { token -> withContext(io) {
+                api.marketUpload(token, temp, name, kind, title.trim(), description.trim(), meta)
+            } }
+        } finally { temp.delete(); cover?.delete() }
+    }
+    /** 封面居中裁剪 3:4、宽上限 900px、JPEG 88；读不了直接报错不静默丢图。 */
+    private fun prepareMarketCover(context: Application, uri: Uri, output: File) {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use {
+            android.graphics.BitmapFactory.decodeStream(it, null, bounds)
+        } ?: throw AppFailure("file", "无法读取所选封面。")
+        if (bounds.outWidth !in 1..16384 || bounds.outHeight !in 1..16384)
+            throw AppFailure("file", "封面图片无法识别。")
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= 900) sample *= 2
+        val decoded = context.contentResolver.openInputStream(uri)?.use {
+            android.graphics.BitmapFactory.decodeStream(it, null,
+                android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+        } ?: throw AppFailure("file", "无法读取所选封面。")
+        try {
+            val targetRatio = 3f / 4f
+            val ratio = decoded.width.toFloat() / decoded.height
+            val cropW = if (ratio > targetRatio) (decoded.height * targetRatio).toInt() else decoded.width
+            val cropH = if (ratio > targetRatio) decoded.height else (decoded.width / targetRatio).toInt()
+            val cropped = android.graphics.Bitmap.createBitmap(decoded,
+                (decoded.width - cropW) / 2, (decoded.height - cropH) / 2, cropW, cropH)
+            try {
+                val scaled = if (cropped.width > 900)
+                    android.graphics.Bitmap.createScaledBitmap(cropped, 900, 1200, true) else cropped
+                try {
+                    output.outputStream().buffered().use {
+                        if (!scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it))
+                            throw AppFailure("file", "封面处理失败。")
+                    }
+                } finally { if (scaled !== cropped) scaled.recycle() }
+            } finally { if (cropped !== decoded) cropped.recycle() }
+        } finally { decoded.recycle() }
     }
     suspend fun marketDownload(item: MarketItem, destination: Uri): String {
         val context = getApplication<Application>()

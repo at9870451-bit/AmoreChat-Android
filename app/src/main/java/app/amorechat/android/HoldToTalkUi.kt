@@ -27,7 +27,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /** Android system recognition only. A result is a draft edit, never a send action or saved recording. */
 @Composable
-internal fun HoldToTalkInput(vm:AmoreViewModel,state:AppState,onListeningChange:(Boolean)->Unit = {}) {
+internal fun HoldToTalkInput(vm:AmoreViewModel,state:AppState,onDraft:(String)->Unit,onListeningChange:(Boolean)->Unit = {}) {
     val context=LocalContext.current
     val owner=LocalLifecycleOwner.current
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
@@ -60,8 +60,8 @@ internal fun HoldToTalkInput(vm:AmoreViewModel,state:AppState,onListeningChange:
                     val text=results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                     val current=vm.state.value
                     if(accepting && current.currentSessionId==targetSession && current.account?.id==originalAccount && !current.generating && text.isNotBlank()) {
-                        val draft=current.current?.draft.orEmpty()
-                        vm.updateDraft(draft+if(draft.isBlank())text else " $text")
+                        val draft=vm.currentDraft()
+                        onDraft(draft+if(draft.isBlank())text else " $text")
                         status="识别文字已加入草稿，请检查后手动发送。"
                     }
                     accepting=false;listening=false
@@ -76,7 +76,7 @@ internal fun HoldToTalkInput(vm:AmoreViewModel,state:AppState,onListeningChange:
     LaunchedEffect(state.currentSessionId,state.account?.id,state.generating) { cancel() }
     LaunchedEffect(listening) { onListeningChange(listening) }
     Column {
-        Box(Modifier.fillMaxWidth().heightIn(min=52.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh,RoundedCornerShape(18.dp))
+        Box(Modifier.fillMaxWidth().heightIn(min=36.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh,RoundedCornerShape(20.dp))
             .pointerInput(state.currentSessionId,state.generating,recognizer) {
                 detectTapGestures(onPress={
                     if(state.generating)return@detectTapGestures
@@ -85,7 +85,7 @@ internal fun HoldToTalkInput(vm:AmoreViewModel,state:AppState,onListeningChange:
                     }
                     val sr=recognizer ?: return@detectTapGestures
                     targetSession=vm.state.value.currentSessionId;originalAccount=vm.state.value.account?.id
-                    originalDraft=vm.state.value.current?.draft.orEmpty();accepting=true;listening=true;status=""
+                    originalDraft=vm.currentDraft();accepting=true;listening=true;status=""
                     try {
                         sr.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)

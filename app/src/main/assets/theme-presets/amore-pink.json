@@ -37,7 +37,7 @@
     "alpha": 0.96,
     "borderWidth": 1.2,
     "borderColor": "#FF8FBC",
-    "shadow": 3,
+    "shadow": 2,
     "shadowColor": "#FF9EC44D"
   },
   "assistant_bubble": {
@@ -47,7 +47,7 @@
     "alpha": 0.96,
     "borderWidth": 1.2,
     "borderColor": "#FF9EC4",
-    "shadow": 3,
+    "shadow": 2,
     "shadowColor": "#FF9EC440"
   },
   "input_bar": {
@@ -55,7 +55,7 @@
     "fg": "#5B2333",
     "placeholder": "#B98A99",
     "borderColor": "#FF8FBC",
-    "radius": 28,
+    "radius": 24,
     "alpha": 0.97,
     "blur": 0,
     "borderWidth": 1.6,
@@ -64,14 +64,14 @@
     "voiceBg": "#FFE3EF",
     "voiceFg": "#5B2333",
     "caret": "#FF5C9A",
-    "shadow": 9,
+    "shadow": 3,
     "shadowColor": "#FF9EC433",
     "glassAlpha": 0.97,
     "buttons": {
       "attach": {
         "bg": "#FFF9FB",
         "icon": "#E83E7E",
-        "radius": 22,
+        "radius": 20,
         "borderColor": "#FF8FBC",
         "borderWidth": 1.4,
         "alpha": 1,
@@ -89,7 +89,7 @@
       "send": {
         "bg": "#FF5C9A",
         "icon": "#FFFFFF",
-        "radius": 22,
+        "radius": 20,
         "borderColor": "#FF8FBC",
         "borderWidth": 1.2,
         "alpha": 1,
@@ -107,7 +107,7 @@
       "voice": {
         "bg": "#FFF9FB",
         "icon": "#E83E7E",
-        "radius": 22,
+        "radius": 20,
         "borderColor": "#FF8FBC",
         "borderWidth": 1.4,
         "alpha": 1,
@@ -125,7 +125,7 @@
       "call": {
         "bg": "#FFF9FB",
         "icon": "#E83E7E",
-        "radius": 22,
+        "radius": 20,
         "borderColor": "#FF8FBC",
         "borderWidth": 1.4,
         "alpha": 1,
@@ -143,7 +143,7 @@
       "thinking": {
         "bg": "#FFF9FB",
         "icon": "#E83E7E",
-        "radius": 22,
+        "radius": 20,
         "borderColor": "#FF8FBC",
         "borderWidth": 1.4,
         "alpha": 1,
@@ -161,7 +161,7 @@
       "search": {
         "bg": "#FFF9FB",
         "icon": "#E83E7E",
-        "radius": 22,
+        "radius": 20,
         "borderColor": "#FF8FBC",
         "borderWidth": 1.4,
         "alpha": 1,
@@ -179,7 +179,7 @@
       "image": {
         "bg": "#FFF9FB",
         "icon": "#E83E7E",
-        "radius": 22,
+        "radius": 20,
         "borderColor": "#FF8FBC",
         "borderWidth": 1.4,
         "alpha": 1,
@@ -197,7 +197,7 @@
       "file": {
         "bg": "#FFF9FB",
         "icon": "#E83E7E",
-        "radius": 22,
+        "radius": 20,
         "borderColor": "#FF8FBC",
         "borderWidth": 1.4,
         "alpha": 1,
@@ -264,7 +264,7 @@
         "bg": "#FFE3EF",
         "borderColor": "#FF5C9A",
         "shadowColor": "#FF5C9A",
-        "shadow": 8
+        "shadow": 4
       },
       "keyboard": {},
       "call": {
@@ -292,7 +292,7 @@
   "navigation": {
     "bg": "#FFF9FB",
     "fg": "#5B2333",
-    "blur": 16,
+    "blur": 0,
     "divider": "#FFB3CD",
     "drawer": {
       "bg": "#FFF9FB",
@@ -309,7 +309,7 @@
     "radius": 28,
     "borderColor": "#FF9EC4",
     "borderWidth": 1.5,
-    "shadow": 6,
+    "shadow": 3,
     "shadowColor": "#FF9EC433",
     "actionBar": {
       "bg": "#FFF8FB",
