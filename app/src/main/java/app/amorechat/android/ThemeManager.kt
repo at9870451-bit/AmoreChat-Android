@@ -45,7 +45,9 @@ object ThemeManager {
     private var favoriteIDs = emptySet<Long>()
     private var builtIn = emptyList<ThemeSummary>()
     // Pink first: it is the default theme, so it leads the gallery.
-    private val presets = mapOf(AmorePink.PRESET_ID to AmorePink.CATEGORY, -1L to "christmas", -2L to "spring")
+    // 御姐 · 玫瑰夜幕与蜜桃云朵并列可选，默认仍蜜桃（defaultConfig 不变）。
+    private val presets = mapOf(AmorePink.PRESET_ID to AmorePink.CATEGORY,
+        AmoreYujie.PRESET_ID to AmoreYujie.CATEGORY, -1L to "christmas", -2L to "spring")
     private val prefs get() = context?.getSharedPreferences("standalone.theme", Context.MODE_PRIVATE)
     private val operations = Mutex()
 

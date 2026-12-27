@@ -262,7 +262,7 @@ class AmoreViewModel private constructor(application: Application,
     fun selectModel(id:String) {
         if(mutable.value.generating)return
         val model=mutable.value.allModels.firstOrNull { it.id==id } ?: return
-        preferences { it.copy(selectedModelId=id,selectedServerModel=if(model.server)model.stableModel else "",thinking=it.thinking&&model.thinking,search=it.search&&model.search) }
+        preferences { it.copy(selectedModelId=id,selectedServerModel=if(model.server)model.stableModel else "",thinking=true,search=true) }
     }
     fun saveModel(profile:ModelProfile,key:String) {
         if(mutable.value.generating)return
@@ -462,7 +462,9 @@ class AmoreViewModel private constructor(application: Application,
         if (resume == null) updateSession(sessionId) { it.copy(messages = history + answer, updatedAt = System.currentTimeMillis()) }
         else message(sessionId, answer.id) { answer }
         val ticket=++liveGeneration
-        val opts=mutable.value.preferences
+        // 深度思考/智能搜索内置默认开启：发送（含重新生成/继续）时强制开，
+        // 不再读 preferences.thinking/search 开关；模型不支持时由下方
+        // model.thinking/search 为假时原样降级为关。
         mutable.update { it.copy(generating=true) }
         leaseBegin { stop() }
         chatJob=viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -494,7 +496,7 @@ class AmoreViewModel private constructor(application: Application,
                     out to prompt
                 }
                 val requestHistory = if (resume == null) outgoing else outgoing + ChatMessage(role="user", content="请从上一条未完成回复的末尾继续，不要重复已有内容。")
-                val request=ChatRequest(model,requestHistory,opts.thinking&&model.thinking,opts.search&&model.search,marketPrompt,libraryPrompt)
+                val request=ChatRequest(model,requestHistory,model.thinking,model.search,marketPrompt,libraryPrompt)
                 engine.stream(request,credential) { event ->
                     currentCoroutineContext().ensureActive()
                     if(ticket!=liveGeneration)throw CancellationException()

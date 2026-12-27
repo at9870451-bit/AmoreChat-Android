@@ -174,8 +174,11 @@ internal fun ThemeBackground(style: ThemeStyle, modifier: Modifier, fallback: Co
     // app root (edge-to-edge, under the system bars). Repainting it here inside
     // the safe-drawing area would restart the gradient and seam against the
     // status/navigation bar strips, so only studio draft previews paint locally.
-    if (AmorePink.isActive(config)) {
-        if (config !== ThemeManager.config) AmorePinkBackground(modifier)
+    if (AmorePink.isActive(config) || AmoreYujie.isActive(config)) {
+        if (config !== ThemeManager.config) {
+            if (AmoreYujie.isActive(config)) AmoreYujieBackground(modifier)
+            else AmorePinkBackground(modifier)
+        }
         return
     }
     val alpha = style.alpha ?: 1f
@@ -222,7 +225,8 @@ internal fun ThemeSurface(style: ThemeStyle, modifier: Modifier, fallback: Color
         .then(if (shadow > 0f) Modifier.shadow(shadow.dp, shape, clip = false, ambientColor = shadowColor, spotColor = shadowColor) else Modifier)
         .clip(shape)
         .then(when {
-            dashed -> Modifier.amorePinkDashed((style.radius ?: radius).dp)
+            dashed -> if (amoreYujieActive()) Modifier.amoreYujieDashed((style.radius ?: radius).dp)
+                else Modifier.amorePinkDashed((style.radius ?: radius).dp)
             drawBorder && stroke > 0f -> Modifier.border(stroke.dp, style.color("borderColor", border), shape)
             else -> Modifier
         })) {

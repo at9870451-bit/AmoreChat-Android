@@ -63,6 +63,30 @@ private fun paletteFor(t: ThemeConfig, dark: Boolean): androidx.compose.material
             outlineVariant = Color(0xFFFFD3E4),
         )
     }
+    if (AmoreYujie.isActive(t)) {
+        // 御姐 · 玫瑰夜幕强制深色：深酒红/墨紫底、奶白字、金虚线。
+        // primary 取金色，开关/滑杆/单选默认 tint 即金；酒红作 secondary 与
+        // JSON buttons.primaryBg（accent），选中态/发送键走酒红。
+        return DarkPalette.copy(
+            primary = AmoreYujie.gold, onPrimary = Color(0xFF2A1408),
+            primaryContainer = Color(0xFF4A1E33), onPrimaryContainer = AmoreYujie.text,
+            secondary = c(t.accent, AmoreYujie.primary), onSecondary = AmoreYujie.text,
+            secondaryContainer = Color(0xFF4B2A5A), onSecondaryContainer = AmoreYujie.text,
+            tertiary = AmoreYujie.iconPurple, onTertiary = AmoreYujie.text,
+            tertiaryContainer = Color(0xFF2E2140), onTertiaryContainer = AmoreYujie.text,
+            background = c(t.background, AmoreYujie.sheetBackground),
+            onBackground = t.typography.color("fg", AmoreYujie.text),
+            surface = c(t.cardBg, AmoreYujie.card),
+            onSurface = t.typography.color("fg", AmoreYujie.text),
+            surfaceVariant = Color(0xFF3A1A2E),
+            onSurfaceVariant = t.typography.color("muted", AmoreYujie.muted),
+            surfaceContainer = c(t.cardBg, AmoreYujie.card),
+            surfaceContainerLow = AmoreYujie.sheetBackground,
+            surfaceContainerHigh = Color(0xFF3A1A2E),
+            outline = c(t.divider, AmoreYujie.dash),
+            outlineVariant = Color(0xFF5A3A2E),
+        )
+    }
     val base = if (dark) DarkPalette else LightPalette
     if (t.isDefault) return base
     val o=t.operit
@@ -97,8 +121,9 @@ fun AmoreTheme(preferences: Preferences, content: @Composable () -> Unit) {
     val o = theme.operit
     val mode = theme.appearanceMode(preferences.appearance)
     // Read Configuration on every composition so system mode follows uiMode changes.
-    // The pink default theme is forced light: system dark must not pollute it.
-    val dark = !AmorePink.isActive(theme) && appearanceIsDark(mode, isSystemInDarkTheme())
+    // 蜜桃云朵强制浅色、御姐 · 玫瑰夜幕强制深色，都不跟随系统/外观偏好。
+    val dark = AmoreYujie.isActive(theme) ||
+        (!AmorePink.isActive(theme) && appearanceIsDark(mode, isSystemInDarkTheme()))
     val density = LocalDensity.current
     // The app preference multiplies, rather than replaces, Android's accessibility size.
     CompositionLocalProvider(LocalDensity provides Density(
@@ -118,7 +143,7 @@ fun AmoreTheme(preferences: Preferences, content: @Composable () -> Unit) {
             labelLarge=base.labelLarge.copy(fontFamily=family),labelMedium=base.labelMedium.copy(fontFamily=family),labelSmall=base.labelSmall.copy(fontFamily=family)) }
         // 蜜桃云朵弹窗/菜单圆角：DropdownMenu 用 extraSmall、AlertDialog 用
         // large，粉主题时统一大圆角，不再是纯白直角矩形。
-        val shapes=if(AmorePink.isActive(theme)) androidx.compose.material3.Shapes(
+        val shapes=if(AmorePink.isActive(theme) || AmoreYujie.isActive(theme)) androidx.compose.material3.Shapes(
             extraSmall=androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
             small=androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
             medium=androidx.compose.foundation.shape.RoundedCornerShape(24.dp),

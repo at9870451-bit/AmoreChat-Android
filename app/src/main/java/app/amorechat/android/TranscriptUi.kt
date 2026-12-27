@@ -130,7 +130,26 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
     }) {
         if (messages.isEmpty()) Column(Modifier.align(Alignment.Center).padding(bottom = 74.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(22.dp)) {
-            if (amorePinkActive()) {
+            if (amoreYujieActive()) {
+                // 聊天空状态（御姐）：主图居中，玫瑰/皇冠/黑猫/口红/珍珠/蝴蝶结环绕，
+                // 全部收进 320x300 容器不靠溢出摆放。
+                Box(Modifier.size(width = 320.dp, height = 300.dp)) {
+                    AmoreSticker(R.drawable.yujie_woman, 190.dp,
+                        Modifier.align(Alignment.Center).offset(y = 10.dp))
+                    AmoreSticker(R.drawable.yujie_crown, 64.dp,
+                        Modifier.align(Alignment.Center).offset(x = (-108).dp, y = (-108).dp))
+                    AmoreSticker(R.drawable.yujie_rose, 46.dp,
+                        Modifier.align(Alignment.Center).offset(x = 116.dp, y = (-92).dp))
+                    AmoreSticker(R.drawable.yujie_cat, 52.dp,
+                        Modifier.align(Alignment.Center).offset(x = (-122).dp, y = 44.dp))
+                    AmoreSticker(R.drawable.yujie_lipstick, 40.dp,
+                        Modifier.align(Alignment.Center).offset(x = 124.dp, y = 52.dp))
+                    AmoreSticker(R.drawable.yujie_pearl, 36.dp,
+                        Modifier.align(Alignment.Center).offset(x = (-72).dp, y = 118.dp))
+                    AmoreSticker(R.drawable.yujie_bow, 48.dp,
+                        Modifier.align(Alignment.Center).offset(x = 84.dp, y = 116.dp))
+                }
+            } else if (amorePinkActive()) {
                 // 聊天空状态：云朵女孩 + 贴纸环绕（对照 iOS 320x248 固定容器，
                 // 贴纸 offset 全部收进容器内，不靠溢出摆放）。
                 Box(Modifier.size(width = 320.dp, height = 248.dp)) {
@@ -157,8 +176,16 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
             } else WhaleMark(38.dp)
             Text(tr("你好，有什么我能帮你的吗？"), fontSize = 20.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
                 textAlign = TextAlign.Center,
-                color = if (amorePinkActive()) AmorePink.text else MaterialTheme.colorScheme.onSurface)
-            if (amorePinkActive()) Row(Modifier.fillMaxWidth().padding(start = 24.dp),
+                color = when {
+                    amoreYujieActive() -> AmoreYujie.text
+                    amorePinkActive() -> AmorePink.text
+                    else -> MaterialTheme.colorScheme.onSurface
+                })
+            if (amoreYujieActive()) Row(Modifier.fillMaxWidth().padding(start = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                AmoreSticker(R.drawable.yujie_rose, 30.dp)
+                AmoreSticker(R.drawable.yujie_lipstick, 24.dp)
+            } else if (amorePinkActive()) Row(Modifier.fillMaxWidth().padding(start = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 AmoreSticker(R.drawable.amore_bow_pink, 40.dp)
                 AmoreSticker(R.drawable.amore_strawberry_input, 26.dp)

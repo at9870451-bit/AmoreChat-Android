@@ -123,7 +123,7 @@ internal fun ThemeModeChip(label: String, icon: ImageVector, on: Boolean, enable
     val pressed by interactions.collectIsPressedAsState()
     // Pink theme: 深度思考粉胶囊紫字 / 智能搜索蓝胶囊蓝字 must stay coloured
     // even when the model lacks the capability; only dim, do not repaint.
-    val pink = amorePinkActive()
+    val pink = amorePinkActive() || amoreYujieActive()
     val look = when { !enabled && !pink -> button.child("disabled"); pressed -> button.child("pressed"); else -> ThemeStyle() }
     val selectedBg = if (dark) Color(0xFF222C42) else Color(0xFFD1E3FF)
     val selectedOutline = if (dark) Color(0xFF33456E) else Color(0xFF8CABED)

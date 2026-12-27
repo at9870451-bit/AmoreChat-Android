@@ -84,7 +84,7 @@ fun ModelsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
             if (state.serverModels.isEmpty()) item(key = "server-empty") { MutedNote(if (state.account == null) tr("请在设置 → 账号管理中登录；也可以无需登录添加自己的 API。") else tr("暂无服务端模型，请在账号管理中刷新。")) }
             items(state.serverModels, key = { "server-${it.id}" }) { profile ->
                 Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface,
-                    modifier = if (amorePinkActive()) Modifier.amorePinkDashed(16.dp) else Modifier) {
+                    modifier = when { amoreYujieActive() -> Modifier.amoreYujieDashed(16.dp); amorePinkActive() -> Modifier.amorePinkDashed(16.dp); else -> Modifier }) {
                     ModelChoice(profile, state.preferences.selectedModelId == profile.id, !state.generating) { vm.selectModel(profile.id) }
                 }
             }
@@ -92,7 +92,7 @@ fun ModelsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
             if (state.models.isEmpty()) item(key = "local-empty") { MutedNote(tr("点击右上角 + 添加。可手填模型 ID，不依赖自动发现。")) }
             items(state.models, key = { "local-${it.id}" }) { profile ->
                 Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface,
-                    modifier = if (amorePinkActive()) Modifier.amorePinkDashed(16.dp) else Modifier) {
+                    modifier = when { amoreYujieActive() -> Modifier.amoreYujieDashed(16.dp); amorePinkActive() -> Modifier.amorePinkDashed(16.dp); else -> Modifier }) {
                     Column {
                         ModelChoice(profile, state.preferences.selectedModelId == profile.id, !state.generating) { vm.selectModel(profile.id) }
                         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {

@@ -48,18 +48,19 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     var attachments by remember { mutableStateOf(false) }
     var voiceMode by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    var searchConsent by remember { mutableStateOf(false) }
-    var feeConsent by remember { mutableStateOf(false) }
-    var approvedTarget by rememberSaveable { mutableStateOf("") }
     var cameraPath by rememberSaveable { mutableStateOf("") }
     var cameraBusy by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    // Pink theme is forced light (see AmoreTheme); do not paint a dark composer under it.
-    val dark = if (AmorePink.isActive) false else when (state.preferences.appearance) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
+    // 蜜桃强制浅色、御姐强制深色（见 AmoreTheme），输入栏跟随不串色。
+    val dark = when {
+        AmorePink.isActive -> false
+        AmoreYujie.isActive -> true
+        else -> when (state.preferences.appearance) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
+    }
     // Always keep the input container visible; a theme may override it, but its
     // absence must not make the composer disappear in light or dark mode.
-    val composerBg = if (dark) Color(0xFF1A1A1A) else Color(0xFFFFFFFF)
-    val composerLine = if (dark) Color(0xFF303030) else Color(0xFFE4E4E4)
+    val composerBg = when { AmoreYujie.isActive -> AmoreYujie.card; dark -> Color(0xFF1A1A1A); else -> Color(0xFFFFFFFF) }
+    val composerLine = when { AmoreYujie.isActive -> AmoreYujie.dash; dark -> Color(0xFF303030); else -> Color(0xFFE4E4E4) }
     var focused by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
     var lines by remember { mutableIntStateOf(1) }
@@ -116,14 +117,10 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     }
     val model = state.selectedModel
     val ready = !state.loading && !state.generating && !cameraBusy
-    val canSend = ready && model != null && (draft.isNotBlank() || state.pendingAttachments.isNotEmpty())
-    val costTarget = "${model?.id}:${state.account?.id}:${state.preferences.search}:${state.preferences.thinking}"
     var previewAttachment by remember { mutableStateOf<Attachment?>(null) }
-    LaunchedEffect(state.currentSessionId, model?.id, state.account?.id) { searchConsent = false; error = "" }
+    LaunchedEffect(state.currentSessionId, model?.id, state.account?.id) { error = "" }
     val cfg = renderTheme()
     val o=cfg.operit
-    val classic=o.inputLayout==OperitInputLayout.CLASSIC
-    val agent=o.inputLayout==OperitInputLayout.AGENT
     // cfg.input() merges JSON documents field by field; recomputing it on every
     // keystroke/stream tick is wasted work. Only the state flags below change it.
     val expanded = attachments || lines > 1
@@ -136,17 +133,18 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
         ).toTypedArray())
     }
     val controls = remember(style) { style.child("buttons") }
-    val labels = remember(style) { style.child("labels") }
     val pink = AmorePink.isActive(cfg)
-    val padX = (style.number("paddingX", 0f..64f) ?: 16f).coerceAtMost(32f).dp
+    val yujie = AmoreYujie.isActive(cfg)
+    val padX = (style.number("paddingX", 0f..64f) ?: 8f).coerceAtMost(32f).dp
     val padY = style.number("paddingY", 0f..64f)?.coerceAtMost(24f)?.dp
     val outer=o.inputOuterInset.dp
     Box(Modifier.fillMaxWidth()) {
     ThemeSurface(style, Modifier.testTag("composer.surface").fillMaxWidth().padding(start = outer, end = outer,
         bottom = (style.number("bottomInset", 0f..64f) ?: 12f).dp),
-        composerBg,28f,composerLine,0.65f, dashed = pink) {
+        composerBg,28f,composerLine,0.65f, dashed = pink || yujie) {
+      // 单行胶囊高约 56dp（44 触控行 + 上下 6）；多行输入时随行数长高（上限见 ThemeInputField）。
       Column(Modifier.fillMaxWidth().heightIn(min = (style.number("height", 32f..220f) ?: 0f).dp)
-          .padding(start = padX, end = padX, top = padY ?: 12.dp, bottom = padY ?: 8.dp)) {
+          .padding(start = padX, end = padX, top = padY ?: 6.dp, bottom = padY ?: 6.dp)) {
         if (error.isNotBlank()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(error, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -185,9 +183,9 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
                 onClick={voiceMode=!voiceMode},paint=Color.Transparent,tint=MaterialTheme.colorScheme.onSurface,glyphSize=25f)
         }
         @Composable fun SendButton() {
-            if(state.generating||canSend)ThemeControlButton(controls.child("send"),
+            ThemeControlButton(controls.child("send"),
                 if(state.generating)Icons.Filled.Stop else Icons.Outlined.ArrowUpward,
-                tr(if(state.generating)"停止生成" else "发送消息"),true,onClick={
+                tr(if(state.generating)"停止生成" else "发送消息"),state.generating||ready,onClick={
                     if(state.generating)vm.stop() else {focus.clearFocus();keyboard?.hide();vm.send()}
                 },paint=style.color("sendBg",Color(0xFF3B63D6)),tint=style.color("sendFg",Color.White),stroke=0f,glyphSize=if(state.generating)14f else 17f)
         }
@@ -196,28 +194,16 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
             else ThemeInputField(draft,vm::updateDraft,style,modifier.testTag("composer.draft").semantics { contentDescription=tr("消息草稿") },
                 focusChanged={focused=it},linesChanged={lines=it},drawInnerBackground=false)
         }
-        if(agent)Row(Modifier.testTag("composer.agent.model").fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            TextButton(onClick=onModels,modifier=Modifier.weight(1f)) {
-                Text(model?.name?:"选择模型",maxLines=1)
-                Icon(Icons.Outlined.ExpandMore,null,Modifier.size(18.dp))
-            }
-            IconButton(onClick=onModels) { Icon(Icons.Outlined.Tune,"模型设置") }
-        }
-        if(classic)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            AttachButton();Box(Modifier.weight(1f)){DraftField()};VoiceButton();SendButton()
-        } else DraftField()
-        Row(Modifier.testTag("composer.actions").fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).heightIn(min = 44.dp).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                ThemeModeChip(tr("深度思考"), Icons.Outlined.AutoAwesome, state.preferences.thinking && model?.thinking == true,
-                    enabled = !state.loading && model?.thinking == true, theme = labels.child("thinking"), button = controls.child("thinking")) { vm.preferences { it.copy(thinking = !it.thinking) } }
-                ThemeModeChip(tr("智能搜索"), Icons.Outlined.Language, state.preferences.search && model?.search == true,
-                    enabled = !state.loading && model?.search == true, theme = labels.child("search"), button = controls.child("search")) {
-                        if (state.preferences.search) vm.preferences { it.copy(search = false) } else searchConsent = true
-                    }
-            }
-            if(!classic) { AttachButton();VoiceButton();SendButton() }
-            else IconButton(onClick=onModels) { Icon(Icons.Outlined.Tune,"模型设置") }
+        // 单行胶囊：左 +、中间输入、右麦克风（有字/有附件变发送，生成中变停止）。
+        // 深度思考/智能搜索已内置默认开启（发送时强制，见 AmoreViewModel.generate），
+        // 不再放胶囊按钮；模型入口在底部「设置」tab。
+        Row(Modifier.testTag("composer.actions").fillMaxWidth().heightIn(min = 44.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            AttachButton()
+            Box(Modifier.weight(1f)) { DraftField() }
+            if (!voiceMode && (state.generating || draft.isNotBlank() || state.pendingAttachments.isNotEmpty()))
+                SendButton()
+            else VoiceButton()
         }
         if (attachments) {
             Spacer(Modifier.height(15.dp))
@@ -259,18 +245,24 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
       }
     }
     if (pink) {
-        // 输入卡贴纸（对照 iOS）：蝴蝶结在卡片上沿之外，不挡 placeholder；
-        // 草莓右上、猫脸左下，均不拦截触摸。
-        AmoreSticker(R.drawable.amore_bow_input, 56.dp,
-            Modifier.align(Alignment.TopStart).offset(x = outer + 2.dp, y = (-38).dp))
-        AmoreSticker(R.drawable.amore_strawberry_input, 36.dp,
-            Modifier.align(Alignment.TopEnd).offset(x = -(outer + 2.dp), y = (-24).dp))
-        AmoreSticker(R.drawable.amore_cat_input, 38.dp,
-            Modifier.align(Alignment.BottomStart).offset(x = outer - 6.dp, y = (-14).dp))
+        // 输入卡小贴纸：都在胶囊角落之外，不挡输入文字、不拦截触摸。
+        AmoreSticker(R.drawable.amore_bow_input, 44.dp,
+            Modifier.align(Alignment.TopStart).offset(x = outer + 2.dp, y = (-30).dp))
+        AmoreSticker(R.drawable.amore_strawberry_input, 28.dp,
+            Modifier.align(Alignment.TopEnd).offset(x = -(outer + 2.dp), y = (-18).dp))
+        AmoreSticker(R.drawable.amore_cat_input, 30.dp,
+            Modifier.align(Alignment.BottomStart).offset(x = outer - 10.dp, y = (-8).dp))
+    }
+    if (yujie) {
+        // 御姐输入栏角落小贴纸：皇冠左上、玫瑰右上、珍珠左下，均在胶囊外。
+        AmoreSticker(R.drawable.yujie_crown, 40.dp,
+            Modifier.align(Alignment.TopStart).offset(x = outer + 2.dp, y = (-26).dp))
+        AmoreSticker(R.drawable.yujie_rose, 30.dp,
+            Modifier.align(Alignment.TopEnd).offset(x = -(outer + 2.dp), y = (-22).dp))
+        AmoreSticker(R.drawable.yujie_pearl, 24.dp,
+            Modifier.align(Alignment.BottomStart).offset(x = outer - 8.dp, y = (-6).dp))
     }
     }
-    if (searchConsent) ConfirmAction(tr("开启智能搜索？"), tr("搜索会随消息发送给当前模型接口，可能额外计费。服务商需实际支持搜索；可随时关闭。"), tr("开启"),
-        onDismiss = { searchConsent = false }) { searchConsent = false; vm.preferences { it.copy(search = true) } }
 }
 
 @Composable

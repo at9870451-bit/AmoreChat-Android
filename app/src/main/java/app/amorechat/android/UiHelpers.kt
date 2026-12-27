@@ -64,15 +64,17 @@ internal fun PageHeader(title: String, onBack: () -> Unit, trailing: @Composable
 @Composable
 internal fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
     val pink = amorePinkActive()
+    val yujie = amoreYujieActive()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (pink) Icon(Icons.Filled.Favorite, null, Modifier.size(13.dp), tint = AmorePink.primary)
+            if (pink || yujie) Icon(Icons.Filled.Favorite, null, Modifier.size(13.dp),
+                tint = if (yujie) AmoreYujie.gold else AmorePink.primary)
             Text(title, style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         ThemeSurface(ThemeManager.config.cards, Modifier.fillMaxWidth(), MaterialTheme.colorScheme.surfaceContainer, 22f,
-            dashed = pink) {
+            dashed = pink || yujie) {
             Column(Modifier.fillMaxWidth(), content = content)
         }
     }

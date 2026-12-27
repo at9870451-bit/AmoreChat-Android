@@ -32,6 +32,12 @@ import androidx.compose.ui.unit.dp
 internal fun HeaderGlassSurface(backdrop: OperitBackdrop, dark: Boolean, tint: Color,
                                 modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     val shape = RoundedCornerShape(22.dp)
+    if (amoreYujieActive()) {
+        // 顶部深色胶囊：御姐用深卡底 + 金边，不采样/模糊背景。
+        Box(modifier.clip(shape).background(AmoreYujie.card.copy(alpha = 0.92f), shape)
+            .border(1.dp, AmoreYujie.dash, shape), content = content)
+        return
+    }
     if (amorePinkActive()) {
         // 顶部白色胶囊：粉主题用实心白 + 粉边，不采样/模糊背景（也省 GPU）。
         Box(modifier.clip(shape).background(Color.White.copy(alpha = 0.94f), shape)

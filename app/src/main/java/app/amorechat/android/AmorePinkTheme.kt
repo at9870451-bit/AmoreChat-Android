@@ -222,6 +222,13 @@ private val stickerAspect = mapOf(
     R.drawable.amore_paw_chat to 336f / 288f,
     R.drawable.amore_strawberry to 372f / 420f,
     R.drawable.amore_strawberry_input to 273f / 306f,
+    R.drawable.yujie_woman to 907f / 1100f,
+    R.drawable.yujie_rose to 428f / 648f,
+    R.drawable.yujie_crown to 511f / 409f,
+    R.drawable.yujie_cat to 424f / 676f,
+    R.drawable.yujie_lipstick to 504f / 661f,
+    R.drawable.yujie_pearl to 442f / 605f,
+    R.drawable.yujie_bow to 502f / 500f,
 )
 
 /**
@@ -277,13 +284,15 @@ internal fun AmoreDropdownMenu(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (amorePinkActive()) {
+    val yujie = amoreYujieActive()
+    if (yujie || amorePinkActive()) {
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = onDismissRequest,
-            modifier = modifier.widthIn(min = 216.dp).amorePinkDashed(20.dp),
+            modifier = modifier.widthIn(min = 216.dp)
+                .then(if (yujie) Modifier.amoreYujieDashed(20.dp) else Modifier.amorePinkDashed(20.dp)),
             shape = RoundedCornerShape(20.dp),
-            containerColor = AmorePink.card,
+            containerColor = if (yujie) AmoreYujie.card else AmorePink.card,
             tonalElevation = 0.dp,
             shadowElevation = 10.dp,
             content = content,
@@ -303,15 +312,17 @@ internal fun AmorePinkMenuItem(
     danger: Boolean = false,
     onClick: () -> Unit,
 ) {
-    if (amorePinkActive()) {
+    val yujie = amoreYujieActive()
+    if (yujie || amorePinkActive()) {
+        val cycle = if (yujie) AmoreYujie.iconCycle else AmorePink.iconCycle
         DropdownMenuItem(
             text = {
                 Text(
                     text, fontSize = 15.sp,
                     color = when {
-                        !enabled -> AmorePink.muted.copy(alpha = 0.55f)
+                        !enabled -> (if (yujie) AmoreYujie.muted else AmorePink.muted).copy(alpha = 0.55f)
                         danger -> MaterialTheme.colorScheme.error
-                        else -> AmorePink.text
+                        else -> if (yujie) AmoreYujie.text else AmorePink.text
                     },
                 )
             },
@@ -320,11 +331,12 @@ internal fun AmorePinkMenuItem(
             leadingIcon = {
                 Box(
                     Modifier.size(30.dp).clip(CircleShape)
-                        .background(AmorePink.iconCycle[kotlin.math.abs(index) % AmorePink.iconCycle.size])
+                        .background(cycle[kotlin.math.abs(index) % cycle.size])
                         .semantics { hideFromAccessibility() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(icon, null, Modifier.size(16.dp), tint = Color.White)
+                    Icon(icon, null, Modifier.size(16.dp),
+                        tint = if (yujie && kotlin.math.abs(index) % cycle.size == 1) Color(0xFF2A1408) else Color.White)
                 }
             },
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp),
@@ -340,8 +352,4 @@ internal fun AmorePinkMenuItem(
 
 /** 粉菜单行间分隔虚线；非粉主题不画（保持原菜单无分隔）。 */
 @Composable
-internal fun AmorePinkMenuDivider() {
-    if (amorePinkActive()) {
-        AmorePinkDashedLine(Modifier.fillMaxWidth().padding(horizontal = 14.dp))
-    }
-}
+internal fun AmorePinkMenuDivider() = AmoreThemedMenuDivider()

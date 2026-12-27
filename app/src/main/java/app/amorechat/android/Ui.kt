@@ -48,7 +48,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -86,59 +89,66 @@ fun AmoreApp(vm: AmoreViewModel) {
             while (true) { delay(60_000); ThemeManager.expire() }
         }
     }
-    var settings by rememberSaveable { mutableStateOf(false) }
+    // 底部 3 tab：0 会话 / 1 人设世界市场 / 2 设置。聊天层常驻组合，
+    // 市场/设置只是覆盖层，切 tab 不销毁会话状态（草稿/滚动/抽屉都在）。
+    var tab by rememberSaveable { mutableIntStateOf(0) }
     var models by rememberSaveable { mutableStateOf(false) }
     var picker by remember { mutableStateOf(false) }
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
-    var market by rememberSaveable { mutableStateOf(false) }
     var contextPage by rememberSaveable { mutableStateOf("") }
     val keyboard=LocalSoftwareKeyboardController.current
     val focus=LocalFocusManager.current
     val density=LocalDensity.current
     val scope = rememberCoroutineScope()
     val width = minOf(352.dp, LocalConfiguration.current.screenWidthDp.dp * 0.88f)
-    BackHandler(enabled = market || models || contextPage.isNotBlank() || (!settings && drawerOpen)) {
-        when { market -> market = false; models -> models = false; contextPage.isNotBlank() -> contextPage = ""; else -> drawerOpen = false }
+    // 设置 tab 的返回由 SettingsUi/IosSettingsSheet 自己处理（子页→首页→会话）；
+    // 模型/人设/世界书覆盖层各有 BackHandler。这里只管市场 tab 与侧栏抽屉。
+    BackHandler(enabled = tab == 1 || (tab == 0 && !models && contextPage.isBlank() && drawerOpen)) {
+        if (tab == 1) tab = 0 else drawerOpen = false
     }
-    LaunchedEffect(drawerOpen,settings,models,market,contextPage) { if(drawerOpen||settings||models||market||contextPage.isNotBlank()) { keyboard?.hide();focus.clearFocus() } }
+    LaunchedEffect(drawerOpen,tab,models,contextPage) { if(drawerOpen||tab!=0||models||contextPage.isNotBlank()) { keyboard?.hide();focus.clearFocus() } }
     AmoreTheme(state.preferences) {
       OperitSystemBars(ThemeManager.config)
       AppLanguage(state.preferences.language) {
        val speech=rememberSpeechController(state.preferences,state.currentSessionId)
-       LaunchedEffect(drawerOpen,settings,models,market,contextPage) { if(drawerOpen||settings||models||market||contextPage.isNotBlank())speech.stop() }
+       LaunchedEffect(drawerOpen,tab,models,contextPage) { if(drawerOpen||tab!=0||models||contextPage.isNotBlank())speech.stop() }
        CompositionLocalProvider(LocalSpeechController provides speech) {
         val backdrop=rememberOperitBackdrop()
         CompositionLocalProvider(LocalOperitBackdrop provides backdrop) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize()) {
-            // 蜜桃云朵 edge-to-edge：粉渐变+波点画满全屏（含状态栏/导航栏区域），
-            // 内容仍在 safeDrawingPadding 内，不再出现上下白色横条断层。
+            // 蜜桃/御姐 edge-to-edge：渐变画满全屏（含状态栏/导航栏区域，系统栏
+            // 透明见 OperitSystemBars），内容仍在 safeDrawingPadding 内。
             if (amorePinkActive()) AmorePinkBackground(Modifier.fillMaxSize())
+            if (amoreYujieActive()) AmoreYujieBackground(Modifier.fillMaxSize())
             OperitStatusBarPaint(ThemeManager.config)
             var openedMiniApp by remember { mutableStateOf<MiniAppLaunch?>(null) }
             CompositionLocalProvider(LocalMiniAppLauncher provides { openedMiniApp = it }) {
-            Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-                when {
-                    contextPage == "persona" -> PersonaScreen(vm) { contextPage = "" }
-                    contextPage == "worldbook" -> WorldBookScreen(vm) { contextPage = "" }
-                    market -> MarketScreen(vm, state) { market = false }
-                    models -> ModelsUi(vm, state) { models = false }
-                    settings -> SettingsUi(vm, state, onClose = { settings = false })
-                    else -> Box(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            // imePadding 只加在内容区：键盘升起时输入栏贴键盘上沿，
+            // 底部 tab 栏留在原位被键盘盖住，不被顶起。
+            Box(Modifier.weight(1f).fillMaxWidth().imePadding()) {
+                    // 聊天主页常驻组合：切到市场/设置 tab 时只被覆盖层盖住，
+                    // 不销毁组合，会话草稿/滚动位置/抽屉状态全部保留。
+                    Box(Modifier.fillMaxSize()
+                        .then(if (tab != 0 || models || contextPage.isNotBlank())
+                            Modifier.clearAndSetSemantics { } else Modifier)) {
+                        val pinkTheme = amorePinkActive()
+                        val yujieTheme = amoreYujieActive()
+                        val themedTheme = pinkTheme || yujieTheme
                         val drawerProgress = animateFloatAsState(
                             targetValue = if (drawerOpen) 1f else 0f,
                             animationSpec = tween(220),
                             label = "drawer",
                         )
                         val drawerPx = with(density) { width.toPx() }
-                        val drawerPink = amorePinkActive()
                         // True from the first opening frame until the closing
                         // animation fully settles; flips only twice per toggle.
                         val drawerVisible by remember {
                             derivedStateOf { drawerProgress.value > 0.001f }
                         }
                         Box(Modifier.width(width).fillMaxHeight()
-                            .background(if (drawerPink) Color.Transparent else MaterialTheme.colorScheme.background)
+                            .background(if (themedTheme) Color.Transparent else MaterialTheme.colorScheme.background)
                             // Pink chat layer is transparent (root gradient shows
                             // through), so the always-composed drawer must not
                             // bleed through it: hide the drawer layer entirely
@@ -146,20 +156,21 @@ fun AmoreApp(vm: AmoreViewModel) {
                             // while animating so the card reveals it progressively
                             // instead of drawer text overlapping the chat.
                             .graphicsLayer {
-                                alpha = if (drawerPink && drawerProgress.value <= 0.001f) 0f else 1f
+                                alpha = if (themedTheme && drawerProgress.value <= 0.001f) 0f else 1f
                             }
-                            .zIndex(if (!drawerPink && drawerOpen) 2f else 0f)) {
+                            .zIndex(if (!themedTheme && drawerOpen) 2f else 0f)) {
                             // Drawer paints its own opaque pink gradient+dots;
                             // it must not rely on the root background showing
                             // through, or chat content overlaps its text.
-                            if (amorePinkActive()) AmorePinkBackground(Modifier.matchParentSize())
+                            if (pinkTheme) AmorePinkBackground(Modifier.matchParentSize())
+                            if (yujieTheme) AmoreYujieBackground(Modifier.matchParentSize())
                             val drawer = ThemeManager.config.navigation.child("drawer")
                             ThemeBackground(ThemeManager.config.page("sidebar"), Modifier.matchParentSize(),
                                 drawer.color("bg", MaterialTheme.colorScheme.background))
                             CompositionLocalProvider(LocalContentColor provides drawer.color("fg", MaterialTheme.colorScheme.onBackground)) {
                                 if(ThemeManager.config.operit.b("navigation_drawer_water_glass")&&android.os.Build.VERSION.SDK_INT>=33)
                                     OperitGlassLayer("water",Modifier.matchParentSize(),0f)
-                                HistoryDrawer(vm,state,onSelect={drawerOpen=false},onSettings={settings=true;drawerOpen=false})
+                                HistoryDrawer(vm,state,onSelect={drawerOpen=false},onSettings={tab=2;drawerOpen=false})
                             }
                         }
                         var drag by remember { mutableFloatStateOf(0f) }
@@ -168,13 +179,17 @@ fun AmoreApp(vm: AmoreViewModel) {
                         // 粉主题：聊天 Surface 必须透明，透出根部全屏粉渐变+波点，
                         // 否则不透明 background 色把主背景洗淡成近白、只剩状态栏一条粉。
                         val previewColor = when {
-                            amorePinkActive() -> Color.Transparent
+                            themedTheme -> Color.Transparent
                             darkCanvas -> Color(0xFF1E1E1E)
                             else -> Color(0xFFF5F5F5)
                         }
-                        val previewLine = if (amorePinkActive()) AmorePink.dash
-                            else if (darkCanvas) Color(0xFF424242) else Color(0xFFD9D9D9)
-                        Surface(color=if(drawerOpen || amorePinkActive()) previewColor else MaterialTheme.colorScheme.background,
+                        val previewLine = when {
+                            yujieTheme -> AmoreYujie.dash
+                            pinkTheme -> AmorePink.dash
+                            darkCanvas -> Color(0xFF424242)
+                            else -> Color(0xFFD9D9D9)
+                        }
+                        Surface(color=if(drawerOpen || themedTheme) previewColor else MaterialTheme.colorScheme.background,
                             shape=RoundedCornerShape(if(drawerOpen)38.dp else 0.dp),
                             modifier=Modifier.fillMaxSize()
                                 .graphicsLayer {
@@ -198,15 +213,17 @@ fun AmoreApp(vm: AmoreViewModel) {
                             // Capture wallpaper and content, excluding the header itself.
                             // Both local glass controls sample this layer without recursion.
                             // Pink header is a solid white capsule: skip backdrop capture entirely.
-                            Box(Modifier.fillMaxSize().then(if (amorePinkActive()) Modifier else Modifier.operitCapture(headerBackdrop))) {
+                            Box(Modifier.fillMaxSize().then(if (themedTheme) Modifier else Modifier.operitCapture(headerBackdrop))) {
                             // While the drawer is open or animating, the shifted
                             // chat preview card must be opaque: paint the pink
                             // gradient+dots inside the card so drawer text
                             // cannot show through it. Fully closed, this layer
                             // is absent and the root full-screen gradient (incl.
                             // system-bar strips) shows through as before.
-                            if (amorePinkActive() && drawerVisible)
+                            if (pinkTheme && drawerVisible)
                                 AmorePinkBackground(Modifier.matchParentSize())
+                            if (yujieTheme && drawerVisible)
+                                AmoreYujieBackground(Modifier.matchParentSize())
                             ThemeBackground(cfg.page("chat"), Modifier.matchParentSize(), MaterialTheme.colorScheme.background,
                                 cfg.assets.text("background"))
                             ThemeAmbient(Modifier.matchParentSize())
@@ -230,20 +247,30 @@ fun AmoreApp(vm: AmoreViewModel) {
                             }
                             }
                             ChatHeader(state,backdrop=headerBackdrop,onHistory={drawerOpen=true},onNew=vm::newSession,
-                                onMarket={market=true}, onPersona={contextPage="persona"}, onWorldBook={contextPage="worldbook"},
+                                onMarket={tab=1}, onPersona={contextPage="persona"}, onWorldBook={contextPage="worldbook"},
                                 onMute={vm.preferences { it.copy(muted=!it.muted) }})
                             // Pink scrim over the exposed chat preview: the
                             // preview reads as a dimmed card, not readable
                             // text competing with the drawer.
                             if(drawerOpen)Box(Modifier.fillMaxSize()
-                                .then(if (amorePinkActive())
-                                    Modifier.background(Color(0xFFFFDCE9).copy(alpha = 0.38f))
-                                    else Modifier)
+                                .then(when {
+                                    pinkTheme -> Modifier.background(Color(0xFFFFDCE9).copy(alpha = 0.38f))
+                                    yujieTheme -> Modifier.background(Color(0xFF140A1E).copy(alpha = 0.45f))
+                                    else -> Modifier
+                                })
                                 .clickable { drawerOpen=false })
                             }
                         }
                     }
-                }
+                    // 覆盖层（市场/设置 tab 与二级页）：盖住常驻聊天层并吞掉
+                    // 空白处触摸，聊天组合不销毁。二级页优先于 tab 页。
+                    when {
+                        contextPage == "persona" -> OverlayPage { PersonaScreen(vm) { contextPage = "" } }
+                        contextPage == "worldbook" -> OverlayPage { WorldBookScreen(vm) { contextPage = "" } }
+                        models -> OverlayPage { ModelsUi(vm, state) { models = false } }
+                        tab == 1 -> OverlayPage { MarketScreen(vm, state) { tab = 0 } }
+                        tab == 2 -> OverlayPage { SettingsUi(vm, state, onClose = { tab = 0 }) }
+                    }
                 if (picker) ModelPicker(state, onDismiss = { picker = false }, onSelect = {
                     vm.selectModel(it); picker = false
                 }, onManage = { picker = false; models = true })
@@ -271,6 +298,11 @@ fun AmoreApp(vm: AmoreViewModel) {
                         })
                 }
             }
+            AmoreBottomTabs(tab) { selected ->
+                tab = selected
+                if (selected != 0) drawerOpen = false
+            }
+            }
             }
             openedMiniApp?.let { launch ->
                 MiniAppActivity.open(LocalContext.current, launch)
@@ -281,6 +313,78 @@ fun AmoreApp(vm: AmoreViewModel) {
         }
        }
       }
+    }
+}
+
+/** 覆盖页容器：铺满内容区并吞掉空白处触摸，避免点穿到常驻聊天层。 */
+@Composable
+private fun OverlayPage(content: @Composable () -> Unit) {
+    val interactions = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Box(Modifier.fillMaxSize()
+        .clickable(interactionSource = interactions, indication = null) { }) {
+        content()
+    }
+}
+
+/**
+ * 底部 3 tab 胶囊栏：会话 / 人设世界市场 / 设置。
+ * 蜜桃：白粉底粉虚线边，选中主粉底白图标，未选粉图标；
+ * 御姐：深色底金虚线边，选中酒红底奶白图标，未选金图标；
+ * 其它主题：surface 底实线边，选中 primary 底。
+ */
+@Composable
+private fun AmoreBottomTabs(tab: Int, onSelect: (Int) -> Unit) {
+    val pink = amorePinkActive()
+    val yujie = amoreYujieActive()
+    val items = listOf(
+        Triple(Icons.Outlined.ChatBubbleOutline, "会话", "bottom.tab.chat"),
+        Triple(Icons.Outlined.Storefront, "人设世界市场", "bottom.tab.market"),
+        Triple(Icons.Outlined.Settings, "设置", "bottom.tab.settings"),
+    )
+    val barBg = when {
+        yujie -> AmoreYujie.card.copy(alpha = 0.92f)
+        pink -> AmorePink.card.copy(alpha = 0.96f)
+        else -> MaterialTheme.colorScheme.surfaceContainer
+    }
+    Row(
+        Modifier.fillMaxWidth().testTag("bottom.tabs")
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .height(60.dp).clip(RoundedCornerShape(30.dp)).background(barBg)
+            .then(when {
+                yujie -> Modifier.amoreYujieDashed(30.dp)
+                pink -> Modifier.amorePinkDashed(30.dp)
+                else -> Modifier.border(0.65.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(30.dp))
+            })
+            .padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items.forEachIndexed { index, (icon, label, tag) ->
+            val selected = tab == index
+            val pillBg = when {
+                !selected -> Color.Transparent
+                yujie -> AmoreYujie.primary
+                pink -> AmorePink.primary
+                else -> MaterialTheme.colorScheme.primary
+            }
+            val fg = when {
+                selected -> if (yujie) AmoreYujie.text else Color.White
+                yujie -> AmoreYujie.gold
+                pink -> AmorePink.accentText
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Column(
+                Modifier.weight(1f).fillMaxHeight().testTag(tag)
+                    .clip(RoundedCornerShape(26.dp)).background(pillBg)
+                    .semantics { this.selected = selected; contentDescription = tr(label) }
+                    .clickable(role = Role.Tab) { onSelect(index) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(icon, null, Modifier.size(22.dp), tint = fg)
+                Text(tr(label), fontSize = 11.sp, maxLines = 1,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = fg)
+            }
+        }
     }
 }
 
@@ -370,7 +474,9 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
     val firstGroup = groups.keys.firstOrNull()
     val drawerDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val drawerPink = amorePinkActive()
+    val drawerYujie = amoreYujieActive()
     val selectedColor = when {
+        drawerYujie -> Color(0xFF4A1E33)
         drawerPink -> Color(0xFFFFE0EE)
         drawerDark -> Color(0xFF272E3F)
         else -> Color(0xFFE8F2FF)
@@ -380,9 +486,16 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
         // not an always-focused text field inside the drawer.
         Box(Modifier.fillMaxWidth().padding(start = 18.dp, end = 22.dp, top = 4.dp)
             .height(44.dp).clip(RoundedCornerShape(50))
-            .background(if (drawerPink) AmorePink.card.copy(alpha = 0.85f) else MaterialTheme.colorScheme.surfaceVariant)
-            .then(if (drawerPink) Modifier.amorePinkDashed(22.dp)
-                  else Modifier.border(0.55.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), RoundedCornerShape(50)))
+            .background(when {
+                drawerYujie -> AmoreYujie.card.copy(alpha = 0.88f)
+                drawerPink -> AmorePink.card.copy(alpha = 0.85f)
+                else -> MaterialTheme.colorScheme.surfaceVariant
+            })
+            .then(when {
+                drawerYujie -> Modifier.amoreYujieDashed(22.dp)
+                drawerPink -> Modifier.amorePinkDashed(22.dp)
+                else -> Modifier.border(0.55.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), RoundedCornerShape(50))
+            })
             .clickable { searchOpen = true }.padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Outlined.Search, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -449,6 +562,7 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                     }
                 }
             }
+        if (drawerYujie) AmoreYujieDashedLine(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
         if (drawerPink) AmorePinkDashedLine(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
         Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(start = 16.dp, end = 18.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -507,6 +621,7 @@ private fun HistorySearchDialog(vm: AmoreViewModel, state: AppState, onClose: ()
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
           Box(Modifier.fillMaxSize()) {
             if (amorePinkActive()) AmorePinkBackground(Modifier.fillMaxSize())
+            if (amoreYujieActive()) AmoreYujieBackground(Modifier.fillMaxSize())
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

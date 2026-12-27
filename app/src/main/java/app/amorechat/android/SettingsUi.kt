@@ -43,7 +43,7 @@ fun SettingsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
         return
     }
     IosSettingsSheet(title=tr(page.title),onClose=onClose,onBack=if(page==SettingsPage.Home)null else back,
-        showPinkStickers = page == SettingsPage.Home) {
+        showPinkStickers = page == SettingsPage.Home, embedded = true) {
         when (page) {
             SettingsPage.Home -> SettingsHome(vm, state) { page = it }
             SettingsPage.Account -> AccountUi(vm, state)
@@ -111,6 +111,11 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
         // 小猫左侧小贴纸（对照 iOS cat_left 52pt 在 AI 模型组左侧），随内容区定位不占行高。
         AmoreSticker(R.drawable.amore_cat_left, 52.dp,
             Modifier.align(Alignment.TopStart).offset(x = (-14).dp, y = 318.dp))
+    }
+    if (amoreYujieActive()) {
+        // 御姐黑猫左侧小贴纸，同位置不占行高。
+        AmoreSticker(R.drawable.yujie_cat, 40.dp,
+            Modifier.align(Alignment.TopStart).offset(x = (-10).dp, y = 318.dp))
     }
     }
 }

@@ -76,7 +76,7 @@ internal fun LegacyThemeGallery(vm: AmoreViewModel, onClose: () -> Unit) {
                     if (models.isEmpty()) item { MutedNote(tr(if (tab == 2) "尚无收藏，可保存自己的主题草稿。" else "暂无可用在线主题。")) }
                     items(models, key = { it.id }) { theme ->
                         ThemeSurface(current.cards, Modifier.fillMaxWidth(), MaterialTheme.colorScheme.surfaceContainer, 16f,
-                            dashed = AmorePink.isActive(current)) {
+                            dashed = AmorePink.isActive(current) || AmoreYujie.isActive(current)) {
                             Column(Modifier.fillMaxWidth()) {
                                 theme.previewUrl?.let { reference ->
                                     ThemeImage(reference, Modifier.fillMaxWidth().height(116.dp))
@@ -107,10 +107,7 @@ internal fun ThemeChatPreview(config: ThemeConfig, mode: String) {
     val palette = MaterialTheme.colorScheme
     val input = config.input(mode)
     var draft by remember { mutableStateOf("") }
-    var think by remember { mutableStateOf(true) }
-    var search by remember { mutableStateOf(false) }
     val buttons = input.child("buttons")
-    val labels = input.child("labels")
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))) {
         ThemeBackground(config.page("chat"), Modifier.matchParentSize(), palette.background, config.assets.text("background"), config)
         ThemeAmbient(Modifier.matchParentSize(), config)
@@ -125,14 +122,15 @@ internal fun ThemeChatPreview(config: ThemeConfig, mode: String) {
             ThemeSurface(input, Modifier.fillMaxWidth(), palette.surface, 23f, palette.outline, 0.7f) {
                 Column(Modifier.padding(horizontal = (input.number("paddingX", 0f..64f) ?: 10f).coerceAtMost(22f).dp,
                     vertical = (input.number("paddingY", 0f..64f) ?: 6f).coerceAtMost(20f).dp)) {
-                    ThemeInputField(draft, { draft = it }, input)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                        ThemeModeChip(tr("深度思考"), Icons.Outlined.AutoAwesome, think, true, labels.child("thinking"), buttons.child("thinking")) { think = !think }
-                        ThemeModeChip(tr("智能搜索"), Icons.Outlined.Language, search, true, labels.child("search"), buttons.child("search")) { search = !search }
+                    // 单行胶囊预览：左 +、中间输入、右麦克风/发送（深度思考/智能搜索已内置，无胶囊按钮）。
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         ThemeControlButton(buttons.child("attach"), Icons.Outlined.Add, tr("附件预览"), true, {})
-                        ThemeControlButton(buttons.child("voice"), Icons.Outlined.Mic, tr("语音预览"), true, {})
-                        ThemeControlButton(buttons.child("send"), Icons.Outlined.ArrowUpward, tr("发送外观预览"), true, {},
-                            input.color("sendBg", palette.primary), input.color("sendFg", palette.onPrimary), 0f)
+                        Box(Modifier.weight(1f)) { ThemeInputField(draft, { draft = it }, input) }
+                        if (draft.isBlank())
+                            ThemeControlButton(buttons.child("voice"), Icons.Outlined.Mic, tr("语音预览"), true, {})
+                        else
+                            ThemeControlButton(buttons.child("send"), Icons.Outlined.ArrowUpward, tr("发送外观预览"), true, {},
+                                input.color("sendBg", palette.primary), input.color("sendFg", palette.onPrimary), 0f)
                     }
                 }
             }
@@ -152,5 +150,5 @@ private fun PreviewBubble(style: ThemeStyle, content: String, modifier: Modifier
 
 private fun categoryLabel(code: String) = tr(when (code) {
     "official" -> "官方"; "christmas" -> "圣诞节"; "spring" -> "春节"; "valentine" -> "情人节"
-    "summer" -> "夏日"; "festival" -> "节日限定"; "diy" -> "用户 DIY"; "amore-pink" -> "粉蓝梦境"; else -> code
+    "summer" -> "夏日"; "festival" -> "节日限定"; "diy" -> "用户 DIY"; "amore-pink" -> "粉蓝梦境"; "amore-yujie" -> "玫瑰夜幕"; else -> code
 })

@@ -30,10 +30,11 @@ internal val LocalOperitConfig=compositionLocalOf<ThemeConfig?>{null}
     val activity=view.context as? Activity ?: return
     val foreground=MaterialTheme.colorScheme.onSurface
     val pink=AmorePink.isActive(config)
-    DisposableEffect(activity,o,pink) {
-        if(pink) {
-            // 蜜桃云朵 edge-to-edge：状态栏/导航栏全透明，根部粉渐变透出来，
-            // 系统图标用深色（light bars）。切走主题时恢复原值。
+    val yujie=AmoreYujie.isActive(config)
+    DisposableEffect(activity,o,pink,yujie) {
+        if(pink || yujie) {
+            // 蜜桃/御姐 edge-to-edge：状态栏/导航栏全透明，根部渐变透出来；
+            // 蜜桃系统图标深色（light bars），御姐浅色。切走主题时恢复原值。
             val window=activity.window
             val controls=WindowCompat.getInsetsController(window,view)
             val oldStatus=window.statusBarColor;val oldNav=window.navigationBarColor
@@ -41,8 +42,8 @@ internal val LocalOperitConfig=compositionLocalOf<ThemeConfig?>{null}
             val oldLightNav=controls.isAppearanceLightNavigationBars
             window.statusBarColor=android.graphics.Color.TRANSPARENT
             window.navigationBarColor=android.graphics.Color.TRANSPARENT
-            controls.isAppearanceLightStatusBars=true
-            controls.isAppearanceLightNavigationBars=true
+            controls.isAppearanceLightStatusBars=pink
+            controls.isAppearanceLightNavigationBars=pink
             controls.show(WindowInsetsCompat.Type.statusBars())
             controls.show(WindowInsetsCompat.Type.navigationBars())
             return@DisposableEffect onDispose {

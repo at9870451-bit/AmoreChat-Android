@@ -6,7 +6,7 @@ import java.util.UUID
 const val BACKEND_ORIGIN = "https://ww.uc0.cn"
 const val BACKUP_BACKEND_ORIGIN = "https://www.daykai.asia"
 const val API_BACKEND_ORIGIN = "https://api.daykai.asia"
-const val APP_VERSION = "0.1.78"
+const val APP_VERSION = "0.1.79"
 fun newId(): String = UUID.randomUUID().toString()
 
 data class Attachment(
@@ -83,8 +83,10 @@ data class MarketItem(
 )
 data class Preferences(
     val appearance: String = "system", val fontScale: Float = 1f,
-    val foldReasoning: Boolean = true, val thinking: Boolean = false,
-    val search: Boolean = false, val selectedModelId: String = "",
+    // thinking/search 内置默认开启且发送时强制（见 AmoreViewModel.generate），
+    // 字段保留兼容旧存档，不再有 UI 开关。
+    val foldReasoning: Boolean = true, val thinking: Boolean = true,
+    val search: Boolean = true, val selectedModelId: String = "",
     val avatarPath: String = "", val language: String = "zh-Hans",
     val voiceName: String = "", val muted: Boolean = true, val backgroundRefresh: Boolean = false,
     val selectedServerModel: String = "",
