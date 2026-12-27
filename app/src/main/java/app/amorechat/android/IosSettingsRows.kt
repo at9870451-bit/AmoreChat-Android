@@ -51,13 +51,14 @@ internal fun IosSettingsGroup(title: String? = null, rows: @Composable ColumnSco
  *  Pink theme: 44dp alternating icon circle, dashed separator from 76dp. */
 @Composable
 internal fun IosSettingsRow(icon: ImageVector, title: String, value: String = "", last: Boolean = false,
-    disclosure: String = "›", index: Int = 0, onClick: () -> Unit) {
+    disclosure: String = "›", index: Int = 0, pinkLabel: String? = null, onClick: () -> Unit) {
     val pink = amorePinkActive()
     Column {
         Row(Modifier.fillMaxWidth().heightIn(min = if (pink) 64.dp else 56.dp).clickable(onClick = onClick)
             .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (pink) 16.dp else 12.dp)) {
-            if (pink) AmorePinkIconCircle(icon, index)
+            if (pink && pinkLabel != null) AmorePinkIconCircleText(pinkLabel, index)
+            else if (pink) AmorePinkIconCircle(icon, index)
             else Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface)
             Text(tr(title), Modifier.weight(1f), fontSize = 17.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

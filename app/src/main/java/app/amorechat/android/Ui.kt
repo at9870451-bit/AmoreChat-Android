@@ -146,6 +146,8 @@ fun AmoreApp(vm: AmoreViewModel) {
                         var drag by remember { mutableFloatStateOf(0f) }
                         var allowed by remember { mutableStateOf(false) }
                         val darkCanvas = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                        // 粉主题：聊天 Surface 必须透明，透出根部全屏粉渐变+波点，
+                        // 否则不透明 background 色把主背景洗淡成近白、只剩状态栏一条粉。
                         val previewColor = when {
                             amorePinkActive() -> Color.Transparent
                             darkCanvas -> Color(0xFF1E1E1E)
@@ -153,7 +155,7 @@ fun AmoreApp(vm: AmoreViewModel) {
                         }
                         val previewLine = if (amorePinkActive()) AmorePink.dash
                             else if (darkCanvas) Color(0xFF424242) else Color(0xFFD9D9D9)
-                        Surface(color=if(drawerOpen) previewColor else MaterialTheme.colorScheme.background,
+                        Surface(color=if(drawerOpen || amorePinkActive()) previewColor else MaterialTheme.colorScheme.background,
                             shape=RoundedCornerShape(if(drawerOpen)38.dp else 0.dp),
                             modifier=Modifier.fillMaxSize()
                                 .graphicsLayer {

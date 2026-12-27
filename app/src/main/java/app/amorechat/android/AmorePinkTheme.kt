@@ -190,6 +190,20 @@ internal fun AmorePinkIconCircle(icon: ImageVector, index: Int) {
     }
 }
 
+/** 设置页文字图标圆（对照 iOS 字体大小行「格式」字）：44dp 粉底白字。 */
+@Composable
+internal fun AmorePinkIconCircleText(label: String, index: Int) {
+    Box(
+        Modifier.size(44.dp).clip(CircleShape)
+            .background(AmorePink.iconCycle[kotlin.math.abs(index) % AmorePink.iconCycle.size])
+            .semantics { hideFromAccessibility() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = Color.White, fontSize = 15.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+    }
+}
+
 /** Sticker aspect ratios (w/h) so the placeholder box never shifts layout. */
 private val stickerAspect = mapOf(
     R.drawable.amore_bow_big to 636f / 540f,
