@@ -137,9 +137,9 @@ internal fun openHttps(context: Context, url: String) {
         .onFailure { Toast.makeText(context, tr("无法打开链接"), Toast.LENGTH_SHORT).show() }
 }
 
-@Composable
 private val avatarCache = android.util.LruCache<String, ImageBitmap>(4)
 
+@Composable
 internal fun LocalAvatar(path: String, size: Dp = 34.dp, shape: androidx.compose.ui.graphics.Shape? = null) {
     val image by produceState<ImageBitmap?>(initialValue = avatarCache.get(path), key1 = path) {
         value = withContext(Dispatchers.IO) {

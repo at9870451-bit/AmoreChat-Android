@@ -103,20 +103,20 @@ class AmoreViewModel private constructor(application: Application,
     fun dismissNotice() { mutable.update { it.copy(notice = "") } }
     private fun archive(): Archive = mutable.value.let { Archive(it.sessions,it.models,it.currentSessionId,it.preferences) }
     private fun persist() { if (archiveReady) saves.trySend(archive()) }
-    private fun updateSession(id: String, change: (ChatSession) -> ChatSession, persistNow: Boolean = true) {
+    private fun updateSession(id: String, persistNow: Boolean = true, change: (ChatSession) -> ChatSession) {
         mutable.update { s -> s.copy(sessions = s.sessions.map { if (it.id == id) change(it) else it }) }
         if (persistNow) persist()
     }
     private fun message(session: String,id: String,persistNow: Boolean = true,change:(ChatMessage)->ChatMessage) =
-        updateSession(session, { s ->
+        updateSession(session, persistNow) { s ->
             s.copy(messages=s.messages.map { if (it.id==id) change(it) else it },updatedAt=System.currentTimeMillis())
-        }, persistNow)
+        }
     private var draftSaveJob: Job? = null
     fun updateDraft(text: String) {
         // Every keystroke used to schedule a full-archive JSON encode+write.
         // The draft still lands on disk, just debounced; send/select/new persist
         // immediately and capture the current draft as before.
-        mutable.value.current?.let { c -> updateSession(c.id, { it.copy(draft=text) }, persistNow = false) }
+        mutable.value.current?.let { c -> updateSession(c.id, persistNow = false) { it.copy(draft=text) } }
         draftSaveJob?.cancel()
         draftSaveJob = viewModelScope.launch { delay(500); persist() }
     }
