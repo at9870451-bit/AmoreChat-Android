@@ -210,6 +210,7 @@ internal fun LegacyThemeGallery(vm: AmoreViewModel, onClose: () -> Unit,
       }
     }
 }
+}
 
 @Composable
 private fun ThemeSectionTitle(title: String, subtitle: String = "", trailing: String? = null) {
