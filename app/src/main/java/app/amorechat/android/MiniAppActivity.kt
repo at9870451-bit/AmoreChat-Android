@@ -22,7 +22,9 @@ import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,7 +62,9 @@ internal class MiniAppActivity : ComponentActivity() {
             if (active == null) {
                 finish()
             } else {
-                val preferences = vm.state.collectAsState().value.preferences
+                val preferences by remember {
+                    vm.state.map { it.preferences }.distinctUntilChanged()
+                }.collectAsStateWithLifecycle(initialValue = vm.state.value.preferences)
                 AmoreTheme(preferences) {
                     Box(Modifier.fillMaxSize().background(Color.Black)) {
                         MiniAppWeb(

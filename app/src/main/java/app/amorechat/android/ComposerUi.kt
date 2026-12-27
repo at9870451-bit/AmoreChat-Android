@@ -54,7 +54,8 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     var cameraPath by rememberSaveable { mutableStateOf("") }
     var cameraBusy by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val dark = when (state.preferences.appearance) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
+    // Pink theme is forced light (see AmoreTheme); do not paint a dark composer under it.
+    val dark = if (AmorePink.isActive) false else when (state.preferences.appearance) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
     // Always keep the input container visible; a theme may override it, but its
     // absence must not make the composer disappear in light or dark mode.
     val composerBg = if (dark) Color(0xFF1A1A1A) else Color(0xFFFFFFFF)
@@ -123,19 +124,27 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     val o=cfg.operit
     val classic=o.inputLayout==OperitInputLayout.CLASSIC
     val agent=o.inputLayout==OperitInputLayout.AGENT
-    val style = cfg.input(*listOfNotNull(
-        "recording".takeIf { recording && voiceMode }, "sending".takeIf { state.generating },
-        "expanded".takeIf { attachments || lines > 1 }, "typing".takeIf { draft.isNotBlank() },
-        "focus".takeIf { focused }, "keyboard".takeIf { keyboardOpen },
-    ).toTypedArray())
-    val controls = style.child("buttons")
-    val labels = style.child("labels")
+    // cfg.input() merges JSON documents field by field; recomputing it on every
+    // keystroke/stream tick is wasted work. Only the state flags below change it.
+    val expanded = attachments || lines > 1
+    val typing = draft.isNotBlank()
+    val style = remember(cfg, recording, voiceMode, state.generating, expanded, typing, focused, keyboardOpen) {
+        cfg.input(*listOfNotNull(
+            "recording".takeIf { recording && voiceMode }, "sending".takeIf { state.generating },
+            "expanded".takeIf { expanded }, "typing".takeIf { typing },
+            "focus".takeIf { focused }, "keyboard".takeIf { keyboardOpen },
+        ).toTypedArray())
+    }
+    val controls = remember(style) { style.child("buttons") }
+    val labels = remember(style) { style.child("labels") }
+    val pink = AmorePink.isActive(cfg)
     val padX = (style.number("paddingX", 0f..64f) ?: 16f).coerceAtMost(32f).dp
     val padY = style.number("paddingY", 0f..64f)?.coerceAtMost(24f)?.dp
     val outer=o.inputOuterInset.dp
+    Box(Modifier.fillMaxWidth()) {
     ThemeSurface(style, Modifier.testTag("composer.surface").fillMaxWidth().padding(start = outer, end = outer,
         bottom = (style.number("bottomInset", 0f..64f) ?: 12f).dp),
-        composerBg,28f,composerLine,0.65f) {
+        composerBg,28f,composerLine,0.65f, dashed = pink) {
       Column(Modifier.fillMaxWidth().heightIn(min = (style.number("height", 32f..220f) ?: 0f).dp)
           .padding(start = padX, end = padX, top = padY ?: 12.dp, bottom = padY ?: 8.dp)) {
         if (error.isNotBlank()) {
@@ -248,6 +257,17 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
             }
         }
       }
+    }
+    if (pink) {
+        // 输入卡贴纸（对照 iOS）：蝴蝶结在卡片上沿之外，不挡 placeholder；
+        // 草莓右上、猫脸左下，均不拦截触摸。
+        AmoreSticker(R.drawable.amore_bow_input, 56.dp,
+            Modifier.align(Alignment.TopStart).offset(x = outer + 2.dp, y = (-38).dp))
+        AmoreSticker(R.drawable.amore_strawberry_input, 36.dp,
+            Modifier.align(Alignment.TopEnd).offset(x = -(outer + 2.dp), y = (-24).dp))
+        AmoreSticker(R.drawable.amore_cat_input, 38.dp,
+            Modifier.align(Alignment.BottomStart).offset(x = outer - 10.dp, y = 4.dp))
+    }
     }
     if (searchConsent) ConfirmAction(tr("开启智能搜索？"), tr("搜索会随消息发送给当前模型接口，可能额外计费。服务商需实际支持搜索；可随时关闭。"), tr("开启"),
         onDismiss = { searchConsent = false }) { searchConsent = false; vm.preferences { it.copy(search = true) } }

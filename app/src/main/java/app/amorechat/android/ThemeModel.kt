@@ -14,7 +14,7 @@ data class ThemeConfig internal constructor(private val document: String = "{}")
     private val root by lazy { operitProjection(JSONObject(document)) }
     val operit by lazy { OperitValues(JSONObject(document).optJSONObject("operit")) }
     val schemaVersion get() = root.integer("schema_version")?.coerceIn(1, 1000) ?: 1
-    val themeId get() = root.integer("theme_id")?.takeIf { it > 0 || it == -1L || it == -2L }
+    val themeId get() = root.integer("theme_id")?.takeIf { it > 0 || it in -3L..-1L }
     val themeName get() = root.string("theme_name")
     val themeVersion get() = root.integer("theme_version")?.toInt()
     val themeCategory get() = root.string("theme_category")

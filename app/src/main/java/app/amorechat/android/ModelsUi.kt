@@ -9,6 +9,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -82,14 +83,16 @@ fun ModelsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
             item(key = "server-title") { Text(tr("服务端模型"), style = MaterialTheme.typography.titleSmall) }
             if (state.serverModels.isEmpty()) item(key = "server-empty") { MutedNote(if (state.account == null) tr("请在设置 → 账号管理中登录；也可以无需登录添加自己的 API。") else tr("暂无服务端模型，请在账号管理中刷新。")) }
             items(state.serverModels, key = { "server-${it.id}" }) { profile ->
-                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface,
+                    modifier = if (amorePinkActive()) Modifier.amorePinkDashed(16.dp) else Modifier) {
                     ModelChoice(profile, state.preferences.selectedModelId == profile.id, !state.generating) { vm.selectModel(profile.id) }
                 }
             }
             item(key = "local-title") { Text(tr("本机 API 配置"), style = MaterialTheme.typography.titleSmall) }
             if (state.models.isEmpty()) item(key = "local-empty") { MutedNote(tr("点击右上角 + 添加。可手填模型 ID，不依赖自动发现。")) }
             items(state.models, key = { "local-${it.id}" }) { profile ->
-                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface,
+                    modifier = if (amorePinkActive()) Modifier.amorePinkDashed(16.dp) else Modifier) {
                     Column {
                         ModelChoice(profile, state.preferences.selectedModelId == profile.id, !state.generating) { vm.selectModel(profile.id) }
                         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
@@ -268,7 +271,7 @@ private fun ModelEditor(vm: AmoreViewModel, original: ModelProfile?, onClose: ()
     }
     if (pickModels) AlertDialog(onDismissRequest = { pickModels = false },
         title = { Text(tr("选择已获取的模型")) },
-        text = { LazyColumn(Modifier.heightIn(max = 380.dp)) { items(discovered) { found ->
+        text = { LazyColumn(Modifier.heightIn(max = 380.dp)) { itemsIndexed(discovered, key = { index, found -> "$index:$found" }) { _, found ->
             Row(Modifier.fillMaxWidth().clickable { model = found; pickModels = false }.heightIn(min = 48.dp).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(found, Modifier.weight(1f)); if (found == model) Icon(Icons.Outlined.Check, tr("已选"))

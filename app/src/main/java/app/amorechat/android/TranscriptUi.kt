@@ -69,7 +69,8 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
     val messages = state.current?.messages.orEmpty()
     val session = state.currentSessionId
     val expanded = remember(session) { mutableStateMapOf<String, Boolean>() }
-    val expansion = expanded.toMap()
+    // toMap() on every recomposition also re-keyed the rows producer below.
+    val expansion by remember(session) { derivedStateOf { expanded.toMap() } }
     val o=renderTheme().operit
     OperitObserveGeneration(state)
     val rows by produceState<List<TranscriptRow>>(emptyList(), messages, expansion, state.preferences.foldReasoning, state.generating,o) {
@@ -82,7 +83,9 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
     val windowStart = start.coerceIn(0, (rows.size - 1).coerceAtLeast(0))
     val end = minOf(windowStart + TRANSCRIPT_WINDOW_ROWS, rows.size)
     val visible = rows.subList(windowStart, end)
-    val latest = end == rows.size && !list.canScrollForward
+    // canScrollForward changes while scrolling; derivedStateOf keeps that
+    // from recomposing the whole transcript on every scroll frame.
+    val latest by remember(rows.size, end) { derivedStateOf { end == rows.size && !list.canScrollForward } }
     val scope = rememberCoroutineScope()
     val speech = LocalSpeechController.current
     val last = messages.lastOrNull()
@@ -126,10 +129,37 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
         detectTapGestures { keyboard?.hide(); focus.clearFocus() }
     }) {
         if (messages.isEmpty()) Column(Modifier.align(Alignment.Center).padding(bottom = 74.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            WhaleMark(38.dp)
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(22.dp)) {
+            if (amorePinkActive()) {
+                // 聊天空状态：云朵女孩 + 贴纸环绕（对照 iOS 320x248 固定容器，
+                // 贴纸 offset 全部收进容器内，不靠溢出摆放）。
+                Box(Modifier.size(width = 320.dp, height = 248.dp)) {
+                    AmoreSticker(R.drawable.amore_girl_cloud, 232.dp,
+                        Modifier.align(Alignment.Center).offset(y = 20.dp))
+                    AmoreSticker(R.drawable.amore_bow_big, 76.dp,
+                        Modifier.align(Alignment.Center).offset(x = (-108).dp, y = (-78).dp))
+                    AmoreSticker(R.drawable.amore_cat_face, 54.dp,
+                        Modifier.align(Alignment.Center).offset(x = 112.dp, y = (-72).dp))
+                    AmoreSticker(R.drawable.amore_strawberry, 42.dp,
+                        Modifier.align(Alignment.Center).offset(x = (-124).dp, y = 14.dp))
+                    AmoreSticker(R.drawable.amore_heart_blue, 28.dp,
+                        Modifier.align(Alignment.Center).offset(x = 66.dp, y = (-98).dp))
+                    AmoreSticker(R.drawable.amore_butterfly_pink, 36.dp,
+                        Modifier.align(Alignment.Center).offset(x = 126.dp, y = 30.dp))
+                    AmoreSticker(R.drawable.amore_bow_blue, 36.dp,
+                        Modifier.align(Alignment.Center).offset(x = 120.dp, y = (-26).dp))
+                    AmoreSticker(R.drawable.amore_paw_chat, 30.dp,
+                        Modifier.align(Alignment.Center).offset(x = (-120).dp, y = (-58).dp))
+                }
+            } else WhaleMark(38.dp)
             Text(tr("你好，有什么我能帮你的吗？"), fontSize = 20.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-                textAlign = TextAlign.Center)
+                textAlign = TextAlign.Center,
+                color = if (amorePinkActive()) AmorePink.text else MaterialTheme.colorScheme.onSurface)
+            if (amorePinkActive()) Row(Modifier.fillMaxWidth().padding(start = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                AmoreSticker(R.drawable.amore_bow_pink, 40.dp)
+                AmoreSticker(R.drawable.amore_strawberry_input, 26.dp)
+            }
             if (state.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
         } else LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(scroll),
             contentPadding = PaddingValues(start = 23.dp, end = 20.dp, top = 28.dp, bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {

@@ -44,7 +44,8 @@ object ThemeManager {
     private var details = emptyMap<Long, ThemeConfig>()
     private var favoriteIDs = emptySet<Long>()
     private var builtIn = emptyList<ThemeSummary>()
-    private val presets = mapOf(-1L to "christmas", -2L to "spring")
+    // Pink first: it is the default theme, so it leads the gallery.
+    private val presets = mapOf(AmorePink.PRESET_ID to AmorePink.CATEGORY, -1L to "christmas", -2L to "spring")
     private val prefs get() = context?.getSharedPreferences("standalone.theme", Context.MODE_PRIVATE)
     private val operations = Mutex()
 
@@ -223,9 +224,15 @@ object ThemeManager {
 
     private var activeTarget = ""
     private fun targetKey(id: String) = themeTargetKey(id)
+    /** Default theme: 蜜桃云朵 · 粉蓝梦境. Only used when the user has not
+     *  chosen anything for this target; any stored document (including the
+     *  empty native document written by clearLocal) wins and is never
+     *  overwritten by the default. */
+    internal fun defaultConfig(): ThemeConfig = bundled(AmorePink.PRESET_ID) ?: ThemeConfig()
+
     internal fun targetConfig(id: String): ThemeConfig {
         load(targetKey(id))?.let { return it }
-        val global=load(SELECTION) ?: return ThemeConfig()
+        val global=load(SELECTION) ?: return defaultConfig()
         if(id.isBlank())return global
         // Existing legacy theme is the adapter base; persona Operit values do not cascade.
         return ThemeCodec.parseObject(global.toJson().also { it.remove("operit") })
@@ -250,8 +257,20 @@ object ThemeManager {
         config = checked; true
     } catch (_: Exception) { lastError = "本机主题保存失败；原来主题保持不变。"; false }
 
-    /** Empty persona documents deliberately block the legacy global-palette fallback. */
+    /** Reset returns to the default theme (蜜桃云朵 · 粉蓝梦境), per target. */
     internal fun resetLocal(id: String = activeTarget): Boolean = try {
+        val pink = defaultConfig()
+        check(requireNotNull(prefs).edit()
+            .putString(targetKey(id), if (pink.isDefault) "{}" else pink.toJson().toString())
+            .remove(themeDraftKey(id)).putBoolean("explicit", true).commit())
+        if (id == activeTarget) config = pink
+        lastError = null; true
+    } catch (_: Exception) { lastError = "本机主题重置失败；原来主题保持不变。"; false }
+
+    /** The user explicitly switched to a native appearance mode: persist the
+     *  empty document so the pink default never re-applies over their choice.
+     *  Empty persona documents also block the legacy global-palette fallback. */
+    internal fun clearLocal(id: String = activeTarget): Boolean = try {
         check(requireNotNull(prefs).edit().putString(targetKey(id), "{}")
             .remove(themeDraftKey(id)).putBoolean("explicit", true).commit())
         if (id == activeTarget) config = ThemeConfig()

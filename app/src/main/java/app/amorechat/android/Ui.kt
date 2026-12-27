@@ -72,7 +72,11 @@ import java.util.Locale
 fun AmoreApp(vm: AmoreViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val themeTarget=ContextLibrary.decode(state.preferences.contextJson).selectedPersonaId
+    // JSON decode on every recomposition (each keystroke/stream tick) is waste;
+    // it only depends on the stored context document.
+    val themeTarget=remember(state.preferences.contextJson) {
+        ContextLibrary.decode(state.preferences.contextJson).selectedPersonaId
+    }
     LaunchedEffect(themeTarget,state.loading) { if(!state.loading)ThemeManager.selectTarget(themeTarget) }
     LaunchedEffect(state.account?.id, state.loading, lifecycle) {
         if (!state.loading) ThemeManager.selectAccount(state.account?.id)
@@ -162,7 +166,8 @@ fun AmoreApp(vm: AmoreViewModel) {
                             val overlayHeader = cfg.operit.b("chat_header_overlay_mode") && cfg.operit.b("chat_header_transparent")
                             // Capture wallpaper and content, excluding the header itself.
                             // Both local glass controls sample this layer without recursion.
-                            Box(Modifier.fillMaxSize().operitCapture(headerBackdrop)) {
+                            // Pink header is a solid white capsule: skip backdrop capture entirely.
+                            Box(Modifier.fillMaxSize().then(if (amorePinkActive()) Modifier else Modifier.operitCapture(headerBackdrop))) {
                             ThemeBackground(cfg.page("chat"), Modifier.matchParentSize(), MaterialTheme.colorScheme.background,
                                 cfg.assets.text("background"))
                             ThemeAmbient(Modifier.matchParentSize())
@@ -313,6 +318,14 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
         state.sessions.sortedWith(compareByDescending<ChatSession> { it.pinned }.thenByDescending { it.updatedAt })
     }
     val groups = remember(sessions) { sessions.groupBy { sessionGroup(it) } }
+    val firstGroup = groups.keys.firstOrNull()
+    val drawerDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val drawerPink = amorePinkActive()
+    val selectedColor = when {
+        drawerPink -> Color(0xFFFFE0EE)
+        drawerDark -> Color(0xFF272E3F)
+        else -> Color(0xFFE8F2FF)
+    }
     Column(Modifier.fillMaxSize()) {
         // iOS search is a capsule button that pushes a full-screen search view,
         // not an always-focused text field inside the drawer.
@@ -333,12 +346,12 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
             }
             groups.forEach { (group, members) ->
                 item(key = "group-$group") {
-                    Row(Modifier.fillMaxWidth().heightIn(min = if (group == groups.keys.first()) 40.dp else 30.dp)
-                        .padding(top = if (group == groups.keys.first()) 0.dp else 14.dp),
+                    Row(Modifier.fillMaxWidth().heightIn(min = if (group == firstGroup) 40.dp else 30.dp)
+                        .padding(top = if (group == firstGroup) 0.dp else 14.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(tr(group), Modifier.weight(1f).padding(start = 8.dp), fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (group == groups.keys.first()) IconButton(onClick = { managing = !managing },
+                        if (group == firstGroup) IconButton(onClick = { managing = !managing },
                             modifier = Modifier.size(44.dp)) {
                             Icon(if (managing) Icons.Outlined.CheckCircle else Icons.Outlined.Tune,
                                 tr(if (managing) "完成管理" else "管理对话"), Modifier.size(17.dp),
@@ -349,8 +362,6 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
                 items(members, key = { it.id }) { session ->
                     var menu by remember { mutableStateOf(false) }
                     val active = session.id == state.currentSessionId
-                    val darkCanvas = MaterialTheme.colorScheme.background.luminance() < 0.5f
-                    val selectedColor = if (darkCanvas) Color(0xFF272E3F) else Color(0xFFE8F2FF)
                     // Deliberately no SwipeToDismissBox/Surface wrapper: an unselected
                     // conversation must not paint any background layer at all. Delete
                     // remains available from the row's overflow menu.

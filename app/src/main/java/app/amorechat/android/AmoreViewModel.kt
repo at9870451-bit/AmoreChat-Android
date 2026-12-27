@@ -103,13 +103,23 @@ class AmoreViewModel private constructor(application: Application,
     fun dismissNotice() { mutable.update { it.copy(notice = "") } }
     private fun archive(): Archive = mutable.value.let { Archive(it.sessions,it.models,it.currentSessionId,it.preferences) }
     private fun persist() { if (archiveReady) saves.trySend(archive()) }
-    private fun updateSession(id: String, change: (ChatSession) -> ChatSession) {
-        mutable.update { s -> s.copy(sessions = s.sessions.map { if (it.id == id) change(it) else it }) }; persist()
+    private fun updateSession(id: String, change: (ChatSession) -> ChatSession, persistNow: Boolean = true) {
+        mutable.update { s -> s.copy(sessions = s.sessions.map { if (it.id == id) change(it) else it }) }
+        if (persistNow) persist()
     }
-    private fun message(session: String,id: String,change:(ChatMessage)->ChatMessage) = updateSession(session) { s ->
-        s.copy(messages=s.messages.map { if (it.id==id) change(it) else it },updatedAt=System.currentTimeMillis())
+    private fun message(session: String,id: String,persistNow: Boolean = true,change:(ChatMessage)->ChatMessage) =
+        updateSession(session, { s ->
+            s.copy(messages=s.messages.map { if (it.id==id) change(it) else it },updatedAt=System.currentTimeMillis())
+        }, persistNow)
+    private var draftSaveJob: Job? = null
+    fun updateDraft(text: String) {
+        // Every keystroke used to schedule a full-archive JSON encode+write.
+        // The draft still lands on disk, just debounced; send/select/new persist
+        // immediately and capture the current draft as before.
+        mutable.value.current?.let { c -> updateSession(c.id, { it.copy(draft=text) }, persistNow = false) }
+        draftSaveJob?.cancel()
+        draftSaveJob = viewModelScope.launch { delay(500); persist() }
     }
-    fun updateDraft(text: String) { mutable.value.current?.let { c -> updateSession(c.id) { it.copy(draft=text) } } }
 
     suspend fun membershipPlans(): List<MembershipPlan> = withContext(io) { api.membershipPlans() }
     suspend fun membershipProviders(): List<MembershipProvider> = withContext(io) { api.membershipProviders() }
@@ -224,7 +234,7 @@ class AmoreViewModel private constructor(application: Application,
         if (mode !in setOf("system", "light", "dark")) return
         val target = contextLibrary().selectedPersonaId
         ThemeManager.selectTarget(target)
-        if (!ThemeManager.resetLocal(target)) {
+        if (!ThemeManager.clearLocal(target)) {
             notice(ThemeManager.lastError.orEmpty()); return
         }
         preferences { it.copy(appearance = mode) }
@@ -444,12 +454,9 @@ class AmoreViewModel private constructor(application: Application,
         if(mutable.value.generating)return
         val marketPrompt = mutable.value.sessions.firstOrNull { it.id == sessionId }?.marketPrompt
         val stateNow = mutable.value
-        val library = ContextLibrary.decode(stateNow.preferences.contextJson)
-        val lastUser = history.lastOrNull { it.role == "user" }?.content.orEmpty()
-        val libraryPrompt = library.injectionText(lastUser, stateNow.sessions, sessionId, System.currentTimeMillis())
-        val summarySettings=SummaryPreferences.settings(stateNow.preferences.summaryJson,model)
-        val outgoing=ChatPolicy.outgoing(ContextCompactor.runtime(history,
-            stateNow.sessions.firstOrNull { it.id==sessionId }?.compaction,summarySettings))
+        // Prompt assembly (context-library JSON decode + injection scan +
+        // compaction) runs on the compute dispatcher inside the job below,
+        // not on the main thread in the send click path.
         val answer = replacement ?: resume?.copy(status = "streaming", failure = "")
             ?: ChatMessage(role = "assistant", status = "streaming")
         if (resume == null) updateSession(sessionId) { it.copy(messages = history + answer, updatedAt = System.currentTimeMillis()) }
@@ -460,18 +467,32 @@ class AmoreViewModel private constructor(application: Application,
         leaseBegin { stop() }
         chatJob=viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             val content=StringBuilder(answer.content);val reasoning=StringBuilder(answer.reasoning)
-            var completed=false;var lastPublish=0L;var sources=answer.sources
+            var completed=false;var lastPublish=0L;var lastPersist=0L;var sources=answer.sources
             var thinkingStarted=0L;var thinkingElapsed=answer.reasoningMillis
             fun publish(force:Boolean=false) {
                 val now=System.currentTimeMillis()
                 if(ticket==liveGeneration && (force||now-lastPublish>=60)) {
                     lastPublish=now
-                    message(sessionId,answer.id) { it.copy(content=content.toString(),reasoning=reasoning.toString(),sources=sources,reasoningMillis=thinkingElapsed+if(thinkingStarted>0)now-thinkingStarted else 0L) }
+                    // UI refresh stays at ~60ms, but persisting the whole archive
+                    // that often (JSON encode + atomic write) is throttled to 2s;
+                    // the final done/failed write below always persists.
+                    val persistNow = force || now-lastPersist>=2_000
+                    if (persistNow) lastPersist=now
+                    message(sessionId,answer.id,persistNow) { it.copy(content=content.toString(),reasoning=reasoning.toString(),sources=sources,reasoningMillis=thinkingElapsed+if(thinkingStarted>0)now-thinkingStarted else 0L) }
                 }
             }
             try {
                 val credential=if(model.server)token() else withContext(io) { secrets.modelKey(model.id) }.orEmpty()
                 if(credential.isBlank())throw AppFailure("config","此模型没有已保存的 API Key，请在设置中填写。")
+                val (outgoing, libraryPrompt) = withContext(compute) {
+                    val library = ContextLibrary.decode(stateNow.preferences.contextJson)
+                    val lastUser = history.lastOrNull { it.role == "user" }?.content.orEmpty()
+                    val prompt = library.injectionText(lastUser, stateNow.sessions, sessionId, System.currentTimeMillis())
+                    val summarySettings=SummaryPreferences.settings(stateNow.preferences.summaryJson,model)
+                    val out=ChatPolicy.outgoing(ContextCompactor.runtime(history,
+                        stateNow.sessions.firstOrNull { it.id==sessionId }?.compaction,summarySettings))
+                    out to prompt
+                }
                 val requestHistory = if (resume == null) outgoing else outgoing + ChatMessage(role="user", content="请从上一条未完成回复的末尾继续，不要重复已有内容。")
                 val request=ChatRequest(model,requestHistory,opts.thinking&&model.thinking,opts.search&&model.search,marketPrompt,libraryPrompt)
                 engine.stream(request,credential) { event ->

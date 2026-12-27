@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -62,10 +63,16 @@ internal fun PageHeader(title: String, onBack: () -> Unit, trailing: @Composable
 
 @Composable
 internal fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val pink = amorePinkActive()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        ThemeSurface(ThemeManager.config.cards, Modifier.fillMaxWidth(), MaterialTheme.colorScheme.surfaceContainer, 22f) {
+        Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (pink) Icon(Icons.Filled.Favorite, null, Modifier.size(13.dp), tint = AmorePink.primary)
+            Text(title, style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        ThemeSurface(ThemeManager.config.cards, Modifier.fillMaxWidth(), MaterialTheme.colorScheme.surfaceContainer, 22f,
+            dashed = pink) {
             Column(Modifier.fillMaxWidth(), content = content)
         }
     }
@@ -131,16 +138,23 @@ internal fun openHttps(context: Context, url: String) {
 }
 
 @Composable
+private val avatarCache = android.util.LruCache<String, ImageBitmap>(4)
+
 internal fun LocalAvatar(path: String, size: Dp = 34.dp, shape: androidx.compose.ui.graphics.Shape? = null) {
-    val image by produceState<ImageBitmap?>(initialValue = null, key1 = path) {
+    val image by produceState<ImageBitmap?>(initialValue = avatarCache.get(path), key1 = path) {
         value = withContext(Dispatchers.IO) {
             runCatching {
                 if (path.isBlank() || !File(path).isFile) return@runCatching null
+                // Key includes mtime+length so a replaced avatar is not served stale.
+                val file = File(path)
+                val key = "$path:${file.lastModified()}:${file.length()}"
+                avatarCache.get(key)?.let { return@runCatching it }
                 val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(path, options)
                 var sample = 1
                 while (options.outWidth / sample > 256 || options.outHeight / sample > 256) sample *= 2
-                BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+                BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+                    ?.asImageBitmap()?.also { avatarCache.put(key, it) }
             }.getOrNull()
         }
     }

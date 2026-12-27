@@ -9,6 +9,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -20,10 +21,10 @@ internal val LocalThemeExit = compositionLocalOf<(() -> Boolean)?> { null }
 
 @Composable
 fun ThemeStudioSheet(vm: AmoreViewModel, onClose: () -> Unit) {
-    val state by vm.state.collectAsState()
+    val state by vm.state.collectAsStateWithLifecycle()
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
-    val library=ContextLibrary.decode(state.preferences.contextJson)
+    val library=remember(state.preferences.contextJson) { ContextLibrary.decode(state.preferences.contextJson) }
     var target by rememberSaveable { mutableStateOf(library.selectedPersonaId) }
     val session=remember(target) { OperitThemeSession(target,ThemeManager.targetConfig(target)) }
     var revision by remember { mutableIntStateOf(0) }

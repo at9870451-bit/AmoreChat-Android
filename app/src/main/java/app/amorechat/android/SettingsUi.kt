@@ -42,7 +42,8 @@ fun SettingsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
         ModelsUi(vm, state) { page = SettingsPage.Home }
         return
     }
-    IosSettingsSheet(title=tr(page.title),onClose=onClose,onBack=if(page==SettingsPage.Home)null else back) {
+    IosSettingsSheet(title=tr(page.title),onClose=onClose,onBack=if(page==SettingsPage.Home)null else back,
+        showPinkStickers = page == SettingsPage.Home) {
         when (page) {
             SettingsPage.Home -> SettingsHome(vm, state) { page = it }
             SettingsPage.Account -> AccountUi(vm, state)
@@ -66,37 +67,46 @@ fun SettingsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
 internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPage) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        if (amorePinkActive()) {
+            // 设置页贴纸：云朵女孩 + 猫（对照 iOS girl_settings / cat_left）。
+            Box(Modifier.fillMaxWidth().height(108.dp)) {
+                AmoreSticker(R.drawable.amore_cat_left, 52.dp,
+                    Modifier.align(Alignment.BottomStart).offset(x = (-6).dp, y = 6.dp))
+                AmoreSticker(R.drawable.amore_girl_settings, 130.dp,
+                    Modifier.align(Alignment.BottomEnd).offset(x = 6.dp, y = 10.dp))
+            }
+        }
         IosSettingsGroup("账户") {
             IosSettingsRow(Icons.Outlined.Person, "账号管理", state.account?.username ?: tr("访客"),
-                onClick = { open(SettingsPage.Account) })
-            IosSettingsRow(Icons.Outlined.Storage, "数据管理", last = true, onClick = { open(SettingsPage.Data) })
+                index = 0, onClick = { open(SettingsPage.Account) })
+            IosSettingsRow(Icons.Outlined.Storage, "数据管理", last = true, index = 1, onClick = { open(SettingsPage.Data) })
         }
         IosSettingsGroup("AI 模型") {
             IosSettingsRow(Icons.Outlined.AddCircleOutline, "添加模型 / 服务商",
-                state.selectedModel?.name ?: "", onClick = { open(SettingsPage.Models) })
+                state.selectedModel?.name ?: "", index = 2, onClick = { open(SettingsPage.Models) })
             IosSettingsRow(Icons.Outlined.Summarize, "会话压缩", last = true,
-                onClick = { open(SettingsPage.Summary) })
+                index = 3, onClick = { open(SettingsPage.Summary) })
         }
         IosSettingsGroup("应用") {
-            IosSettingsRow(Icons.Outlined.Language, "语言", languageName(state.preferences.language), onClick = { open(SettingsPage.Language) })
-            IosSettingsRow(Icons.Outlined.DarkMode, "外观", tr(appearanceName(ThemeManager.config.appearanceMode(state.preferences.appearance))), onClick = { open(SettingsPage.Theme) })
-            IosSettingsRow(Icons.Outlined.TextFields, "字体大小", disclosure = "›", onClick = { open(SettingsPage.Font) })
-            IosSettingsRow(Icons.Outlined.AutoAwesome, "个性化", last = true, onClick = { open(SettingsPage.Personalization) })
+            IosSettingsRow(Icons.Outlined.Language, "语言", languageName(state.preferences.language), index = 4, onClick = { open(SettingsPage.Language) })
+            IosSettingsRow(Icons.Outlined.DarkMode, "外观", tr(appearanceName(ThemeManager.config.appearanceMode(state.preferences.appearance))), index = 5, onClick = { open(SettingsPage.Theme) })
+            IosSettingsRow(Icons.Outlined.TextFields, "字体大小", disclosure = "›", index = 6, onClick = { open(SettingsPage.Font) })
+            IosSettingsRow(Icons.Outlined.AutoAwesome, "个性化", last = true, index = 7, onClick = { open(SettingsPage.Personalization) })
         }
         IosSettingsGroup("语音") {
-            IosSettingsRow(Icons.Outlined.VolumeUp, "朗读音色", last = true, onClick = { open(SettingsPage.Voice) })
+            IosSettingsRow(Icons.Outlined.VolumeUp, "朗读音色", last = true, index = 8, onClick = { open(SettingsPage.Voice) })
         }
         IosSettingsGroup("关于") {
-            IosSettingsRow(Icons.Outlined.Info, "检查更新", APP_VERSION, onClick = { open(SettingsPage.Update) })
-            IosSettingsRow(Icons.Outlined.Description, "服务协议", last = true, onClick = { open(SettingsPage.Privacy) })
+            IosSettingsRow(Icons.Outlined.Info, "检查更新", APP_VERSION, index = 9, onClick = { open(SettingsPage.Update) })
+            IosSettingsRow(Icons.Outlined.Description, "服务协议", last = true, index = 10, onClick = { open(SettingsPage.Privacy) })
         }
         IosSettingsGroup {
-            IosSettingsRow(Icons.Outlined.HelpOutline, "帮助与反馈", last = true, onClick = { open(SettingsPage.Help) })
+            IosSettingsRow(Icons.Outlined.HelpOutline, "帮助与反馈", last = true, index = 11, onClick = { open(SettingsPage.Help) })
         }
         Spacer(Modifier.height(20.dp))
         IosSettingsGroup {
             IosSettingsRow(Icons.Outlined.Logout, "退出登录", last = true, disclosure = "",
-                onClick = { vm.logout() })
+                index = 12, onClick = { vm.logout() })
         }
     }
 }
@@ -128,6 +138,10 @@ private fun AppearanceUi(vm: AmoreViewModel, state: AppState) {
             Row(Modifier.fillMaxWidth().clickable { studio = true }
                 .heightIn(min = 58.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("主题中心"), Modifier.weight(1f))
+                ThemeManager.config.themeName?.let {
+                    Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium)
+                }
                 Text(tr("›"), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

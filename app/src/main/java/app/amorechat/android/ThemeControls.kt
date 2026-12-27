@@ -121,7 +121,10 @@ internal fun ThemeModeChip(label: String, icon: ImageVector, on: Boolean, enable
     val dark = palette.background.luminance() < 0.5f
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
-    val look = when { !enabled -> button.child("disabled"); pressed -> button.child("pressed"); else -> ThemeStyle() }
+    // Pink theme: 深度思考粉胶囊紫字 / 智能搜索蓝胶囊蓝字 must stay coloured
+    // even when the model lacks the capability; only dim, do not repaint.
+    val pink = amorePinkActive()
+    val look = when { !enabled && !pink -> button.child("disabled"); pressed -> button.child("pressed"); else -> ThemeStyle() }
     val selectedBg = if (dark) Color(0xFF222C42) else Color(0xFFD1E3FF)
     val selectedOutline = if (dark) Color(0xFF33456E) else Color(0xFF8CABED)
     val fg = theme.color(if (on) "onFg" else "fg", if (on) palette.primary else palette.onSurface)
@@ -129,7 +132,7 @@ internal fun ThemeModeChip(label: String, icon: ImageVector, on: Boolean, enable
     val bg = look.color("bg", theme.color(if (on) "onBg" else "bg", button.color("bg", if (on) selectedBg else Color.Transparent)))
     val stroke = theme.number("borderWidth", 0f..8f) ?: button.number("borderWidth", 0f..8f) ?: 0.8f
     val shape = RoundedCornerShape((theme.radius ?: button.radius ?: 50f).dp)
-    val alpha = look.alpha ?: (if (!enabled) button.number("disabledAlpha", 0f..1f) ?: 0.42f
+    val alpha = look.alpha ?: (if (!enabled) button.number("disabledAlpha", 0f..1f) ?: if (pink) 0.75f else 0.42f
         else if (pressed) button.number("pressedAlpha", 0f..1f) ?: 0.85f else 1f)
     Box(Modifier.heightIn(min = (button.number("minSize", 36f..64f) ?: 44f).coerceAtLeast(44f).dp)
         .semantics { selected = on }.clickable(interactions, null, enabled, role = Role.Button, onClick = onClick),

@@ -19,13 +19,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
 internal fun LegacyThemeGallery(vm: AmoreViewModel, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val account = vm.state.collectAsState().value.account?.id
+    val account = vm.state.collectAsStateWithLifecycle().value.account?.id
     var draft by remember(account) { mutableStateOf<ThemeConfig?>(null) }
     var tab by remember { mutableIntStateOf(0) }
     var notice by remember(account) { mutableStateOf<String?>(null) }
@@ -74,7 +75,8 @@ internal fun LegacyThemeGallery(vm: AmoreViewModel, onClose: () -> Unit) {
                     }
                     if (models.isEmpty()) item { MutedNote(tr(if (tab == 2) "尚无收藏，可保存自己的主题草稿。" else "暂无可用在线主题。")) }
                     items(models, key = { it.id }) { theme ->
-                        ThemeSurface(current.cards, Modifier.fillMaxWidth(), MaterialTheme.colorScheme.surfaceContainer, 16f) {
+                        ThemeSurface(current.cards, Modifier.fillMaxWidth(), MaterialTheme.colorScheme.surfaceContainer, 16f,
+                            dashed = AmorePink.isActive(current)) {
                             Column(Modifier.fillMaxWidth()) {
                                 theme.previewUrl?.let { reference ->
                                     ThemeImage(reference, Modifier.fillMaxWidth().height(116.dp))
@@ -110,7 +112,7 @@ internal fun ThemeChatPreview(config: ThemeConfig, mode: String) {
     val buttons = input.child("buttons")
     val labels = input.child("labels")
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))) {
-        ThemeBackground(config.page("chat"), Modifier.matchParentSize(), palette.background, config.assets.text("background"))
+        ThemeBackground(config.page("chat"), Modifier.matchParentSize(), palette.background, config.assets.text("background"), config)
         ThemeAmbient(Modifier.matchParentSize(), config)
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             val nav = config.navigation
@@ -150,5 +152,5 @@ private fun PreviewBubble(style: ThemeStyle, content: String, modifier: Modifier
 
 private fun categoryLabel(code: String) = tr(when (code) {
     "official" -> "官方"; "christmas" -> "圣诞节"; "spring" -> "春节"; "valentine" -> "情人节"
-    "summer" -> "夏日"; "festival" -> "节日限定"; "diy" -> "用户 DIY"; else -> code
+    "summer" -> "夏日"; "festival" -> "节日限定"; "diy" -> "用户 DIY"; "amore-pink" -> "粉蓝梦境"; else -> code
 })

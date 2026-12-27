@@ -6,6 +6,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -31,13 +32,38 @@ private val DarkPalette = darkColorScheme(
     outlineVariant = Color(0xFF242424), error = Color(0xFFFFB4AB),
 )
 
-/** Theme tokens override the stock palette; absent fields keep the original colours. */
-@Composable
-private fun basePalette(dark: Boolean): androidx.compose.material3.ColorScheme {
-    val base = if (dark) DarkPalette else LightPalette
-    val t = renderTheme()
-    if (t.isDefault) return base
+/** Theme tokens override the stock palette; absent fields keep the original colours.
+ *  Pure function of (theme, dark) so callers can remember() the scheme: a new
+ *  ColorScheme identity on every recomposition would invalidate the whole tree. */
+private fun paletteFor(t: ThemeConfig, dark: Boolean): androidx.compose.material3.ColorScheme {
     fun c(hex: String?, fallback: Color) = parseThemeColor(hex) ?: fallback
+    if (AmorePink.isActive(t)) {
+        // 蜜桃云朵 is a light theme by design: never follow system dark mode,
+        // which would paint dark surfaces under the pink gradient. JSON fields
+        // still win where present; containers/tints come from the pink tokens.
+        // primary drives switches, sliders, radios and links (tint #FF5C9A).
+        return LightPalette.copy(
+            primary = c(t.accent, AmorePink.primary), onPrimary = Color.White,
+            primaryContainer = Color(0xFFFFE0EE), onPrimaryContainer = AmorePink.text,
+            secondary = AmorePink.iconPurple, onSecondary = AmorePink.text,
+            secondaryContainer = Color(0xFFEDE9FE), onSecondaryContainer = AmorePink.text,
+            tertiary = AmorePink.iconBlue, onTertiary = Color.White,
+            tertiaryContainer = Color(0xFFDCEBFF), onTertiaryContainer = Color(0xFF4A6FE3),
+            background = c(t.background, AmorePink.sheetBackground),
+            onBackground = t.typography.color("fg", AmorePink.text),
+            surface = c(t.cardBg, AmorePink.card),
+            onSurface = t.typography.color("fg", AmorePink.text),
+            surfaceVariant = Color(0xFFFFE3EF),
+            onSurfaceVariant = t.typography.color("muted", AmorePink.muted),
+            surfaceContainer = c(t.cardBg, AmorePink.card),
+            surfaceContainerLow = AmorePink.sheetBackground,
+            surfaceContainerHigh = Color(0xFFFFE3EF),
+            outline = c(t.divider, AmorePink.dash),
+            outlineVariant = Color(0xFFFFD3E4),
+        )
+    }
+    val base = if (dark) DarkPalette else LightPalette
+    if (t.isDefault) return base
     val o=t.operit
     val primary=c(t.accent,base.primary)
     val secondary=if(o.enabled&&o.b("use_custom_colors"))c(o.color("custom_secondary_color"),base.secondary) else base.secondary
@@ -70,7 +96,8 @@ fun AmoreTheme(preferences: Preferences, content: @Composable () -> Unit) {
     val o = theme.operit
     val mode = theme.appearanceMode(preferences.appearance)
     // Read Configuration on every composition so system mode follows uiMode changes.
-    val dark = appearanceIsDark(mode, isSystemInDarkTheme())
+    // The pink default theme is forced light: system dark must not pollute it.
+    val dark = !AmorePink.isActive(theme) && appearanceIsDark(mode, isSystemInDarkTheme())
     val density = LocalDensity.current
     // The app preference multiplies, rather than replaces, Android's accessibility size.
     CompositionLocalProvider(LocalDensity provides Density(
@@ -79,14 +106,15 @@ fun AmoreTheme(preferences: Preferences, content: @Composable () -> Unit) {
         val context=androidx.compose.ui.platform.LocalContext.current
         val typeface=androidx.compose.runtime.remember(o,context) { operitTypeface(context,o) }
         val family=typeface?.let { androidx.compose.ui.text.font.FontFamily(it) }
-        val base=androidx.compose.material3.Typography()
-        MaterialTheme(colorScheme = basePalette(dark), typography=if(family==null)base else base.copy(
+        val scheme=remember(theme,dark) { paletteFor(theme,dark) }
+        val typography=remember(family) { val base=androidx.compose.material3.Typography(); if(family==null)base else base.copy(
             displayLarge=base.displayLarge.copy(fontFamily=family),displayMedium=base.displayMedium.copy(fontFamily=family),
             displaySmall=base.displaySmall.copy(fontFamily=family),headlineLarge=base.headlineLarge.copy(fontFamily=family),
             headlineMedium=base.headlineMedium.copy(fontFamily=family),headlineSmall=base.headlineSmall.copy(fontFamily=family),
             bodyLarge=base.bodyLarge.copy(fontFamily=family),bodyMedium=base.bodyMedium.copy(fontFamily=family),
             bodySmall=base.bodySmall.copy(fontFamily=family),titleLarge=base.titleLarge.copy(fontFamily=family),
             titleMedium=base.titleMedium.copy(fontFamily=family),titleSmall=base.titleSmall.copy(fontFamily=family),
-            labelLarge=base.labelLarge.copy(fontFamily=family),labelMedium=base.labelMedium.copy(fontFamily=family),labelSmall=base.labelSmall.copy(fontFamily=family)),content = content)
+            labelLarge=base.labelLarge.copy(fontFamily=family),labelMedium=base.labelMedium.copy(fontFamily=family),labelSmall=base.labelSmall.copy(fontFamily=family)) }
+        MaterialTheme(colorScheme = scheme, typography=typography, content = content)
     }
 }

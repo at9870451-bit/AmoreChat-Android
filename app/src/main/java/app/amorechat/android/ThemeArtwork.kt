@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +18,7 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -114,6 +114,9 @@ internal fun prepareThemeUpload(context: Context, uri: Uri, output: File) {
 @Composable
 internal fun ThemeImage(url: String?, modifier: Modifier, fit: String? = null,
                         scale: Float = 1f, x: Float = 0.5f, y: Float = 0.5f) {
+    // Most bubbles/cards have no theme image: do not spin up a produceState
+    // coroutine for every one of them just to discover the url is absent.
+    if (url.isNullOrBlank()) return
     val context = LocalContext.current.applicationContext
     val image by produceState<ImageBitmap?>(null, context, url) {
         value = null
@@ -165,40 +168,65 @@ internal fun ThemeImage(url: String?, modifier: Modifier, fit: String? = null,
 }
 
 @Composable
-internal fun ThemeBackground(style: ThemeStyle, modifier: Modifier, fallback: Color, imageFallback: String? = null) {
+internal fun ThemeBackground(style: ThemeStyle, modifier: Modifier, fallback: Color, imageFallback: String? = null,
+                             config: ThemeConfig = renderTheme()) {
+    // 蜜桃云朵: gradient + white polka dots (cached in AmorePinkBackground).
+    if (AmorePink.isActive(config)) {
+        AmorePinkBackground(modifier)
+        return
+    }
     val alpha = style.alpha ?: 1f
     val blur = style.number("blur", 0f..64f) ?: 0f
     val angle = (style.number("angle", 0f..360f) ?: 90f) * Math.PI / 180
     val colors = style.colors()
+    val overlay = style.number("overlayAlpha", 0f..1f) ?: 0f
     Box(modifier.clip(RoundedCornerShape(0.dp)).semantics { hideFromAccessibility() }.background(fallback)) {
-        val layer = Modifier.matchParentSize().blur(blur.dp).graphicsLayer { this.alpha = alpha }
+        // blur(0.dp) still installs a render-effect layer; only pay for it when asked.
+        val layer = Modifier.matchParentSize()
+            .then(if (blur > 0f) Modifier.blur(blur.dp) else Modifier)
+            .graphicsLayer { this.alpha = alpha }
         when (style.text("type")) {
-            "gradient" -> if (colors.size >= 2) Canvas(layer) {
+            // Brush is built once per size in drawWithCache, not on every draw.
+            "gradient" -> if (colors.size >= 2) Box(layer.drawWithCache {
                 val vector = Offset(sin(angle).toFloat() * size.width, -cos(angle).toFloat() * size.height) * 0.5f
-                drawRect(Brush.linearGradient(colors, center - vector, center + vector))
-            }
+                val mid = Offset(size.width / 2f, size.height / 2f)
+                val brush = Brush.linearGradient(colors, mid - vector, mid + vector)
+                onDrawBehind { drawRect(brush) }
+            })
             "video" -> OperitVideo(style.text("imageUrl").orEmpty(),renderTheme().operit.b("video_background_muted"),renderTheme().operit.b("video_background_loop"),layer)
             "image" -> ThemeImage(style.imageUrl ?: imageFallback, layer, style.text("fit"), style.number("scale", 1f..3f) ?: 1f,
                 style.number("cropX", 0f..1f) ?: 0.5f, style.number("cropY", 0f..1f) ?: 0.5f)
             else -> Box(layer.background(style.color("color", fallback)))
         }
-        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = style.number("overlayAlpha", 0f..1f) ?: 0f)))
+        if (overlay > 0f) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = overlay)))
     }
 }
 
 @Composable
 internal fun ThemeSurface(style: ThemeStyle, modifier: Modifier, fallback: Color, radius: Float,
                           border: Color = Color.Transparent, width: Float = 0f, drawBorder: Boolean = true,
+                          dashed: Boolean = false,
                           content: @Composable BoxScope.() -> Unit) {
     val shape = RoundedCornerShape((style.radius ?: radius).dp)
     val shadow = style.number("shadow", 0f..64f) ?: 0f
     val shadowColor = style.color("shadowColor", Color.Black)
     val stroke = style.number("borderWidth", 0f..8f) ?: width
     val paint = style.color("bg", fallback)
-    Box(modifier.shadow(shadow.dp, shape, clip = false, ambientColor = shadowColor, spotColor = shadowColor)
-        .clip(shape).then(if (drawBorder && stroke > 0f) Modifier.border(stroke.dp, style.color("borderColor", border), shape) else Modifier)) {
+    // shadow(0.dp)/blur(0.dp) still create layers; skip them when the theme
+    // asks for none (the common case for bubbles). Dashed replaces the solid
+    // border for the pink theme's cards and composer.
+    Box(modifier
+        .then(if (shadow > 0f) Modifier.shadow(shadow.dp, shape, clip = false, ambientColor = shadowColor, spotColor = shadowColor) else Modifier)
+        .clip(shape)
+        .then(when {
+            dashed -> Modifier.amorePinkDashed((style.radius ?: radius).dp)
+            drawBorder && stroke > 0f -> Modifier.border(stroke.dp, style.color("borderColor", border), shape)
+            else -> Modifier
+        })) {
         val alpha = (style.alpha ?: 1f) * (style.number("glassAlpha", 0f..1f) ?: 1f)
-        val layer = Modifier.matchParentSize().blur((style.number("blur", 0f..64f) ?: 0f).dp)
+        val blur = style.number("blur", 0f..64f) ?: 0f
+        val layer = Modifier.matchParentSize()
+            .then(if (blur > 0f) Modifier.blur(blur.dp) else Modifier)
             .graphicsLayer { this.alpha = alpha }
         val side=style.text("operitSide")
         val o=renderTheme().operit
