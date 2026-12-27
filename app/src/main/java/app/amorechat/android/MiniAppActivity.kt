@@ -57,6 +57,7 @@ internal class MiniAppActivity : ComponentActivity() {
             finish()
             return
         }
+        val initialPreferences = vm.state.value.preferences
         setContent {
             val active = launch
             if (active == null) {
@@ -64,7 +65,7 @@ internal class MiniAppActivity : ComponentActivity() {
             } else {
                 val preferences by remember {
                     vm.state.map { it.preferences }.distinctUntilChanged()
-                }.collectAsStateWithLifecycle(initialValue = vm.state.value.preferences)
+                }.collectAsStateWithLifecycle(initialValue = initialPreferences)
                 AmoreTheme(preferences) {
                     Box(Modifier.fillMaxSize().background(Color.Black)) {
                         MiniAppWeb(
