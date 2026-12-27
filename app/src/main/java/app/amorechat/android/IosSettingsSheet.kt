@@ -51,22 +51,24 @@ private fun IosSettingsSheetBody(title: String, onClose: () -> Unit, guardedBack
             if (style != null) AmoreThemedBackground(style, Modifier.matchParentSize())
             Column(Modifier.fillMaxSize().then(if (embedded) Modifier else Modifier.safeDrawingPadding())) {
                 if (style != null && showPinkStickers) {
-                    // 设置首页对照 iOS：标题居中 28 粗体、左右粉/蓝蝴蝶结、右上白色关闭圆，
-                    // 不再左上角返回箭头 + 顶部大面积空白。
+                    // 设置首页对照 iOS：标题居中 28 粗体；标题两侧不再贴主图
+                    // 贴纸，横幅图在列表首行独占一行（见 SettingsHome），
+                    // 不挡账号行。embedded（底部 tab）隐藏关闭圆，与 iOS 一致。
                     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Spacer(Modifier.width(42.dp))
-                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center) {
-                            AmoreSticker(style.titleResA, style.titleWidthA)
-                            Spacer(Modifier.width(8.dp))
-                            Text(tr(title), fontSize = 28.sp, fontWeight = FontWeight.Bold,
-                                color = style.text,
-                                textAlign = TextAlign.Center)
-                            Spacer(Modifier.width(8.dp))
-                            AmoreSticker(style.titleResB, style.titleWidthB)
+                        // 与 iOS 一致：标题两侧各一个小贴纸。
+                        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            if (style.category == AmorePink.CATEGORY) AmoreSticker(R.drawable.amore_bow_pink, 36.dp)
+                            else if (style.category == "amore-yujie") AmoreSticker(R.drawable.yujie_crown, 34.dp)
+                            Text(tr(title), Modifier.padding(horizontal = 6.dp), fontSize = 28.sp,
+                                fontWeight = FontWeight.Bold, color = style.text)
+                            if (style.category == AmorePink.CATEGORY) AmoreSticker(R.drawable.amore_bow_blue, 28.dp)
+                            else if (style.category == "amore-yujie") AmoreSticker(R.drawable.yujie_rose, 26.dp)
                         }
-                        Surface(shape = androidx.compose.foundation.shape.CircleShape,
+                        if (embedded) Spacer(Modifier.width(42.dp))
+                        else Surface(shape = androidx.compose.foundation.shape.CircleShape,
                             color = if (style.dark) style.card else androidx.compose.ui.graphics.Color.White,
                             modifier = Modifier.size(42.dp)
                                 .then(Modifier.amoreThemedDashed(style, 21.dp))) {
@@ -99,11 +101,6 @@ private fun IosSettingsSheetBody(title: String, onClose: () -> Unit, guardedBack
                 }
                 }
                 Column(Modifier.fillMaxWidth().weight(1f), content = content)
-            }
-            if (style != null && showPinkStickers) {
-                // 设置横幅图右上：主题主图，不占一整行大图。
-                AmoreSticker(style.bannerRes, if (style.category == AmoreYujie.CATEGORY) 72.dp else 76.dp,
-                    Modifier.align(Alignment.TopEnd).offset(x = (-4).dp, y = 48.dp))
             }
           }
         }

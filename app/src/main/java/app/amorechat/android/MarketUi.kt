@@ -280,8 +280,8 @@ internal fun MarketScreen(vm: AmoreViewModel, state: AppState, onClose: () -> Un
             MarketUploadForm(vm, state, kind, colors,
                 onClose = { uploadFormKind = null },
                 onOpenSettings = { uploadFormKind = null; onOpenSettings() },
-                onUploaded = {
-                    uploadFormKind = null; notice = tr("已上传到市场。"); reloadTick++
+                onUploaded = { message ->
+                    uploadFormKind = null; notice = message; reloadTick++
                 })
         }
         detail?.let { item ->
@@ -344,6 +344,13 @@ private fun MarketCoverCard(item: MarketItem, colors: MarketColors, onClick: () 
         .background(colors.card).clickable(onClick = onClick)
         .semantics { contentDescription = item.title }) {
         MarketCover(item, colors, Modifier.fillMaxSize())
+        // 左上类型标签：人设 / 世界书 / 其他。
+        Box(Modifier.align(Alignment.TopStart).padding(10.dp).clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.45f))
+            .padding(horizontal = 8.dp, vertical = 3.dp)) {
+            Text(tr(item.kind.label), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                color = Color.White, maxLines = 1)
+        }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
             0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f))))
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp),
@@ -358,10 +365,6 @@ private fun MarketCoverCard(item: MarketItem, colors: MarketColors, onClick: () 
             }
             Text(item.title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val intro = item.intro.ifBlank { item.description }
-            if (intro.isNotBlank()) Text(intro, fontSize = 12.sp,
-                color = Color.White.copy(alpha = 0.85f), maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -378,16 +381,13 @@ private fun MarketCover(item: MarketItem, colors: MarketColors, modifier: Modifi
         val brush = if (style != null) Brush.linearGradient(
             listOf(style.iconBackground(item.id.toInt()), style.primary, style.accentText))
         else Brush.linearGradient(listOf(colors.primary, colors.accent))
+        // 无封面占位只用类型图标，不再把主题主图贴到每张卡上。
         Box(modifier.background(brush), contentAlignment = Alignment.Center) {
-            if (style != null) {
-                AmoreSticker(style.heroRes, 110.dp)
-            } else {
-                Icon(when (item.kind) {
-                    MarketKind.PERSONA -> Icons.Outlined.Face
-                    MarketKind.WORLDBOOK -> Icons.Outlined.MenuBook
-                    MarketKind.OTHER -> Icons.Outlined.Folder
-                }, null, Modifier.size(52.dp), tint = Color.White.copy(alpha = 0.9f))
-            }
+            Icon(when (item.kind) {
+                MarketKind.PERSONA -> Icons.Outlined.Face
+                MarketKind.WORLDBOOK -> Icons.Outlined.MenuBook
+                MarketKind.OTHER -> Icons.Outlined.Folder
+            }, null, Modifier.size(52.dp), tint = Color.White.copy(alpha = 0.9f))
         }
     }
 }
@@ -405,6 +405,8 @@ private val marketCoverClient by lazy { isolatedClient() }
 @Composable
 private fun rememberMarketCover(raw: String): ImageBitmap? {
     val image by produceState<ImageBitmap?>(marketCoverCache.get(raw), raw) {
+        // Keys change on recycle: drop the previous item's cover first.
+        value = marketCoverCache.get(raw)
         if (value != null) return@produceState
         value = withContext(Dispatchers.IO) {
             try {
@@ -645,13 +647,25 @@ private fun MarketTagEditor(tags: List<String>, colors: MarketColors,
     }
 }
 
-/** 封面选择：相册 Photo Picker，3:4 预览框居中裁剪（上传时真裁）。 */
+/**
+ * 封面选择：优先系统 Photo Picker（免权限）；设备不支持时降级文件选择器；
+ * 选后校验类型与可解码性，失败给明确中文提示并清掉选择（不静默丢图）。
+ * 3:4 预览框居中裁剪，上传时真裁（见 AmoreViewModel.prepareMarketCover）。
+ */
 @Composable
-private fun MarketCoverPicker(coverUri: Uri?, colors: MarketColors, onPick: (Uri) -> Unit) {
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) onPick(uri)
-    }
+private fun MarketCoverPicker(coverUri: Uri?, colors: MarketColors,
+                              onPick: (Uri?) -> Unit, onError: (String) -> Unit) {
     val context = LocalContext.current
+    fun accept(uri: Uri?) {
+        if (uri == null) return
+        val type = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        if (type != null && !type.startsWith("image/")) {
+            onError(tr("所选文件不是图片，请选择 JPG、PNG 或 WebP 封面。")); return
+        }
+        onError(""); onPick(uri)
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { accept(it) }
+    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { accept(it) }
     val preview by produceState<ImageBitmap?>(null, coverUri) {
         value = if (coverUri == null) null else withContext(Dispatchers.IO) {
             runCatching {
@@ -659,13 +673,20 @@ private fun MarketCoverPicker(coverUri: Uri?, colors: MarketColors, onPick: (Uri
                 context.contentResolver.openInputStream(coverUri)?.use {
                     BitmapFactory.decodeStream(it, null, bounds)
                 }
-                var sample = 1
-                while (bounds.outWidth / (sample * 2) >= 450) sample *= 2
-                context.contentResolver.openInputStream(coverUri)?.use {
-                    BitmapFactory.decodeStream(it, null,
-                        BitmapFactory.Options().apply { inSampleSize = sample })
-                }?.asImageBitmap()
+                if (bounds.outWidth !in 1..16384 || bounds.outHeight !in 1..16384) null
+                else {
+                    var sample = 1
+                    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 450) sample *= 2
+                    context.contentResolver.openInputStream(coverUri)?.use {
+                        BitmapFactory.decodeStream(it, null,
+                            BitmapFactory.Options().apply { inSampleSize = sample })
+                    }?.asImageBitmap()
+                }
             }.getOrNull()
+        }
+        // 选了图却解不出来（HEIC/损坏等）：明确提示并清掉，避免发布时才失败。
+        if (coverUri != null && value == null) {
+            onError(tr("封面图片无法识别，请换一张 JPG、PNG 或 WebP 图片。")); onPick(null)
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -676,6 +697,9 @@ private fun MarketCoverPicker(coverUri: Uri?, colors: MarketColors, onPick: (Uri
             .clickable {
                 runCatching {
                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }.onFailure {
+                    runCatching { documentPicker.launch("image/*") }
+                        .onFailure { onError(tr("无法打开相册或文件选择器，请检查系统相册应用。")) }
                 }
             }
             .semantics { contentDescription = tr("选择封面") },
@@ -691,7 +715,12 @@ private fun MarketCoverPicker(coverUri: Uri?, colors: MarketColors, onPick: (Uri
                 }
             }
         }
-        Text(tr("3:4 居中裁剪"), fontSize = 12.sp, color = colors.muted)
+        Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(tr("3:4 居中裁剪"), fontSize = 12.sp, color = colors.muted)
+            if (coverUri != null) Text(tr("移除封面"), fontSize = 12.sp, color = colors.accent,
+                modifier = Modifier.clickable { onPick(null); onError("") }.padding(4.dp))
+        }
     }
 }
 
@@ -699,7 +728,7 @@ private fun MarketCoverPicker(coverUri: Uri?, colors: MarketColors, onPick: (Uri
 @Composable
 private fun MarketUploadForm(vm: AmoreViewModel, state: AppState, kind: MarketKind,
                              colors: MarketColors, onClose: () -> Unit,
-                             onOpenSettings: () -> Unit, onUploaded: () -> Unit) {
+                             onOpenSettings: () -> Unit, onUploaded: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var coverUri by remember { mutableStateOf<Uri?>(null) }
     var name by rememberSaveable { mutableStateOf("") }
@@ -759,9 +788,11 @@ private fun MarketUploadForm(vm: AmoreViewModel, state: AppState, kind: MarketKi
         busy = true; error = ""
         scope.launch {
             try {
-                vm.marketUploadForm(kind, name.trim(), intro.trim(), assembledText(),
+                val result = vm.marketUploadForm(kind, name.trim(), intro.trim(), assembledText(),
                     coverUri, tags, if (kind == MarketKind.PERSONA) gender else "", intro.trim())
-                onUploaded()
+                onUploaded(if (result.coverDropped)
+                    tr("已上传到市场，但后端未保存封面（封面字段暂未支持）。")
+                    else tr("已上传到市场。"))
             } catch (e: Exception) {
                 error = e.message ?: tr("上传失败。")
             }
@@ -800,7 +831,7 @@ private fun MarketUploadForm(vm: AmoreViewModel, state: AppState, kind: MarketKi
                         fontSize = 14.sp, color = colors.text)
                     TextButton(onClick = onOpenSettings) { Text(tr("去设置登录")) }
                 }
-                MarketCoverPicker(coverUri, colors) { coverUri = it }
+                MarketCoverPicker(coverUri, colors, onPick = { coverUri = it }, onError = { error = it })
                 MarketField(tr("名字"), name, { name = it }, colors, maxLength = 120,
                     placeholder = if (kind == MarketKind.PERSONA) tr("给TA起个名字") else tr("世界书名字"))
                 if (kind == MarketKind.PERSONA) {
@@ -926,6 +957,7 @@ private fun MarketDetailPage(vm: AmoreViewModel, state: AppState, item: MarketIt
     val signedIn = state.account != null
     LaunchedEffect(item.id) {
         runCatching { vm.marketText(item) }.onSuccess { preview = it.take(4000) }
+            .onFailure { error = it.message ?: tr("设定预览加载失败，可点开始聊天重试。") }
     }
     fun run(after: () -> Unit = {}, block: suspend () -> String) {
         if (busy) return
@@ -988,15 +1020,35 @@ private fun MarketDetailPage(vm: AmoreViewModel, state: AppState, item: MarketIt
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Button(onClick = {
                     run(after = onStartChat) {
-                        val text = preview.ifBlank { vm.marketText(item) }
-                        vm.newSessionWithMarket(text, item.title); "已新建会话并注入。"
+                        val text = vm.marketText(item)
+                        // 人设/世界书只写入本地库（发送时由库注入），不再重复塞进会话背景。
+                        if (vm.state.value.generating || vm.state.value.loading) throw AppFailure("busy", "请先停止生成或等待载入完成。")
+                        if (item.kind == MarketKind.OTHER) {
+                            vm.newSessionWithMarket(text, item.title); "已新建会话并注入。"
+                        } else {
+                            val message = vm.importMarketToLibrary(item, text)
+                            vm.newSession(); message
+                        }
                     }
                 }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                    Text(tr("开始聊天"))
+                    Text(tr(when (item.kind) {
+                        MarketKind.PERSONA -> "导入到人设库并开始聊天"
+                        MarketKind.WORLDBOOK -> "导入到世界书库并开始聊天"
+                        MarketKind.OTHER -> "开始聊天"
+                    }))
                 }
+                if (item.kind != MarketKind.OTHER) OutlinedButton(onClick = {
+                    run {
+                        val text = vm.marketText(item)
+                        vm.importMarketToLibrary(item, text)
+                    }
+                }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text(tr(if (item.kind == MarketKind.PERSONA) "导入到人设库" else "导入到世界书库"))
+                }
+                if (item.kind == MarketKind.OTHER) {
                 OutlinedButton(onClick = {
                     run {
-                        val text = preview.ifBlank { vm.marketText(item) }
+                        val text = vm.marketText(item)
                         vm.injectMarketContext(text, item.title); "已导入当前会话。"
                     }
                 }, enabled = !busy && state.currentSessionId.isNotBlank(),
@@ -1006,6 +1058,7 @@ private fun MarketDetailPage(vm: AmoreViewModel, state: AppState, item: MarketIt
                 OutlinedButton(onClick = { history = true }, enabled = !busy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(tr("选择历史会话导入"))
+                }
                 }
                 OutlinedButton(onClick = {
                     pendingAction = { uri ->
@@ -1033,7 +1086,7 @@ private fun MarketDetailPage(vm: AmoreViewModel, state: AppState, item: MarketIt
                         Column(Modifier.fillMaxWidth().clickable {
                             history = false
                             run {
-                                val text = preview.ifBlank { vm.marketText(item) }
+                                val text = vm.marketText(item)
                                 vm.injectMarketContext(text, item.title, session.id)
                                 "已导入所选会话。"
                             }

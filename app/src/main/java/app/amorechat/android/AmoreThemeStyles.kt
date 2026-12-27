@@ -1,5 +1,13 @@
 package app.amorechat.android
 
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -619,26 +627,36 @@ internal fun amoreStyle(): AmoreStyle? = AmoreStyles.forConfig(renderTheme())
  * drawWithCache 里按尺寸构建一次并缓存，滚动/重组只重放绘制。
  */
 @Composable
-internal fun AmoreThemedBackground(style: AmoreStyle, modifier: Modifier = Modifier) {
-    Box(modifier.semantics { hideFromAccessibility() }.drawWithCache {
+internal fun AmoreThemedBackground(style: AmoreStyle, modifier: Modifier = Modifier,
+                                   windowAligned: Boolean = true) {
+    // Draw in window coordinates: every page shows the same slice of one gradient, so
+    // overlays leave no seam and the keyboard does not rescale the wallpaper.
+    val root = androidx.compose.ui.platform.LocalView.current.rootView
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    Box(modifier.semantics { hideFromAccessibility() }
+        .onGloballyPositioned { if (windowAligned) origin = it.positionInWindow() }
+        .clipToBounds()
+        .drawWithCache {
+        val full = if (windowAligned) Size(maxOf(root.width.toFloat(), size.width),
+            maxOf(root.height.toFloat(), size.height)) else size
         val gradient = Brush.linearGradient(
             colorStops = style.gradientStops.toTypedArray(),
             start = Offset.Zero,
-            end = Offset(size.width, size.height),
+            end = Offset(full.width, full.height),
         )
         val glow = Brush.radialGradient(
             colors = listOf(style.glow, Color.Transparent),
-            center = Offset(size.width * style.glowCenterX, size.height * style.glowCenterY),
-            radius = maxOf(size.width, size.height) * style.glowRadius,
+            center = Offset(full.width * style.glowCenterX, full.height * style.glowCenterY),
+            radius = maxOf(full.width, full.height) * style.glowRadius,
         )
         val spacing = style.dotSpacing.toPx()
         val dots = Path()
         var row = 0
         var y = spacing / 2f
-        while (y < size.height + spacing) {
+        while (y < full.height + spacing) {
             var x = if (row % 2 == 0) spacing / 2f else spacing
             var col = 0
-            while (x < size.width + spacing) {
+            while (x < full.width + spacing) {
                 val diameter = (if ((row + col) % 3 == 0) style.dotLarge else style.dotSmall).toPx()
                 dots.addOval(Rect(Offset(x - diameter / 2f, y - diameter / 2f), Size(diameter, diameter)))
                 x += spacing
@@ -648,9 +666,11 @@ internal fun AmoreThemedBackground(style: AmoreStyle, modifier: Modifier = Modif
             row++
         }
         onDrawBehind {
-            drawRect(gradient)
-            drawRect(glow)
-            drawPath(dots, style.dotColor)
+            translate(-origin.x, -origin.y) {
+                drawRect(gradient, size = full)
+                drawRect(glow, size = full)
+                drawPath(dots, style.dotColor)
+            }
         }
     })
 }

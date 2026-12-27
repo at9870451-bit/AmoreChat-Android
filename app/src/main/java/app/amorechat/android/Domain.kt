@@ -94,6 +94,8 @@ data class MarketItem(
     val gender: String = "", val intro: String = "",
 )
 /** 上传可选字段：封面图文件（image/jpeg）+ 标签/性别/简介。 */
+/** 表单上传结果：coverDropped=true 表示后端未保存封面（拒绝或忽略 cover 字段）。 */
+data class MarketUploadResult(val item: MarketItem, val coverDropped: Boolean = false)
 data class MarketUploadMeta(
     val coverFile: File? = null, val tags: List<String> = emptyList(),
     val gender: String = "", val intro: String = "",
@@ -109,6 +111,8 @@ data class Preferences(
     val voiceName: String = "", val muted: Boolean = true, val backgroundRefresh: Boolean = false,
     val selectedServerModel: String = "",
     val contextJson: String = "", val summaryJson: String = "",
+    /** 主题动态背景（粒子）开关，默认开，设置-外观里可关。 */
+    val themeAmbient: Boolean = true,
 )
 data class Archive(
     val sessions: List<ChatSession> = emptyList(), val models: List<ModelProfile> = emptyList(),

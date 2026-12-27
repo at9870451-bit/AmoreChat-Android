@@ -13,7 +13,7 @@ import kotlin.math.abs
 @RunWith(AndroidJUnit4::class)
 class InterfaceAppearanceTest : AppearanceHarness() {
     private fun headerPixel():Color {
-        val icon=compose.onNodeWithContentDescription("新建对话或打开市场").fetchSemanticsNode().boundsInRoot
+        val icon=compose.onNodeWithContentDescription("新建对话").fetchSemanticsNode().boundsInRoot
         val image=compose.onRoot().captureToImage().toPixelMap()
         return image[image.width/2,icon.center.y.toInt().coerceIn(0,image.height-1)]
     }
@@ -45,7 +45,7 @@ class InterfaceAppearanceTest : AppearanceHarness() {
             .operitSet("app_bar_content_color_mode","light").operitSet("chat_header_history_icon_color",0xFFBA2354.toInt())
         apply(cfg);route(Screen.APP)
         assertEquals("#223344FF",cfg.page("sidebar").text("color"))
-        val icon=compose.onNodeWithContentDescription("新建对话或打开市场").fetchSemanticsNode().boundsInRoot
+        val icon=compose.onNodeWithContentDescription("新建对话").fetchSemanticsNode().boundsInRoot
         // The history icon is a Canvas without semantics. Tap its stable 40dp production hit area.
         val density=context.resources.displayMetrics.density
         compose.onRoot().performTouchInput { click(Offset(32*density,icon.center.y)) }

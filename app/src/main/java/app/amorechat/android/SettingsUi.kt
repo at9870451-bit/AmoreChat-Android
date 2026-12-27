@@ -24,6 +24,7 @@ internal enum class SettingsPage(val title: String) {
     Home("设置"), Account("账号与 Token"), Data("数据管理"), Models("模型与服务商"),
     Theme("外观"), Font("字体大小"), Personalization("个性化"), Help("帮助与反馈"), Privacy("隐私与服务说明"),
     Language("语言"), Voice("系统语音"), Background("后台刷新"), Update("检查更新"), Summary("会话压缩"),
+    ThemeCenter("主题中心"), ThemeEditor("自定义主题"),
 }
 
 internal fun tokenText(value: Long): String = NumberFormat.getIntegerInstance().format(value)
@@ -43,6 +44,16 @@ fun SettingsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
         ModelsUi(vm, state) { page = SettingsPage.Home }
         return
     }
+    if (page == SettingsPage.ThemeCenter) {
+        // 主题中心与 iOS 一致：内置网格 + 自定义区（见 LegacyThemeGallery）。
+        LegacyThemeGallery(vm, onClose = { page = SettingsPage.Home },
+            onEditCustom = { page = SettingsPage.ThemeEditor })
+        return
+    }
+    if (page == SettingsPage.ThemeEditor) {
+        ThemeStudioSheet(vm) { page = SettingsPage.ThemeCenter }
+        return
+    }
     IosSettingsSheet(title=tr(page.title),onClose=onClose,onBack=if(page==SettingsPage.Home)null else back,
         showPinkStickers = page == SettingsPage.Home, embedded = true) {
         when (page) {
@@ -59,7 +70,7 @@ fun SettingsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
             SettingsPage.Background -> BackgroundRefreshUi(vm, state)
             SettingsPage.Update -> UpdateUi()
             SettingsPage.Summary -> OperitSummarySettingsUi(vm, state)
-            SettingsPage.Models -> Unit
+            SettingsPage.Models, SettingsPage.ThemeCenter, SettingsPage.ThemeEditor -> Unit
         }
     }
 }
@@ -68,10 +79,19 @@ fun SettingsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
 internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPage) -> Unit) {
     // 图标圆颜色顺序与 iOS SettingsView.iconIndex 对齐（粉0/紫1/蓝2）：
     // 账号粉 Token紫 数据蓝 / 添加粉 压缩紫 / 语言蓝 外观紫 字体粉 个性化蓝 / 朗读粉 / 更新蓝 协议紫 / 帮助粉。
+    val bannerStyle = amoreStyle()
     Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)) {
+      // 设置横幅：主题主图独占一行右对齐，不再悬浮挡账号行/卡片。
+      bannerStyle?.let { style ->
+        item(key = "banner") {
+          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            AmoreSticker(style.bannerRes, stickerWidth(style.bannerRes, 110.dp, 104.dp))
+          }
+        }
+      }
       item(key = "account") {
         IosSettingsGroup("账户") {
             IosSettingsRow(Icons.Outlined.Person, "账号管理", state.account?.username ?: tr("访客"),
@@ -91,10 +111,28 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
       }
       item { IosSettingsGroup("应用") {
             IosSettingsRow(Icons.Outlined.Language, "语言", languageName(state.preferences.language), index = 2, onClick = { open(SettingsPage.Language) })
-            IosSettingsRow(Icons.Outlined.DarkMode, "外观", tr(appearanceName(ThemeManager.config.appearanceMode(state.preferences.appearance))), index = 1, onClick = { open(SettingsPage.Theme) })
-            IosSettingsRow(Icons.Outlined.TextFields, "字体大小", disclosure = "›", index = 0,
-                pinkLabel = "格式", onClick = { open(SettingsPage.Font) })
-            IosSettingsRow(Icons.Outlined.AutoAwesome, "个性化", last = true, index = 2, onClick = { open(SettingsPage.Personalization) })
+            // 与 iOS 一致：外观在本行弹出菜单里直接选，不进二级页。
+            var appearanceMenu by remember { mutableStateOf(false) }
+            val mode = ThemeManager.config.appearanceMode(state.preferences.appearance)
+            Box {
+                IosSettingsRow(Icons.Outlined.DarkMode, "外观", tr(appearanceName(mode)), index = 1,
+                    onClick = { appearanceMenu = true })
+                AmoreDropdownMenu(appearanceMenu, { appearanceMenu = false }) {
+                    listOf("system", "dark", "light").forEach { option ->
+                        DropdownMenuItem(text = { Text(tr(appearanceName(option))) },
+                            trailingIcon = { if (option == mode) Icon(Icons.Outlined.Check, null) },
+                            onClick = { appearanceMenu = false
+                                // 点已选中的项不动作：selectAppearance 会卸下当前主题。
+                                if (option != mode) vm.selectAppearance(option) })
+                    }
+                }
+            }
+            IosSettingsRow(Icons.Outlined.TextFields, "字体大小", index = 0, onClick = { open(SettingsPage.Font) })
+            IosSettingsRow(Icons.Outlined.Palette, "主题中心",
+                ThemeManager.config.themeName ?: "", index = 0, onClick = { open(SettingsPage.ThemeCenter) })
+            IosSettingsRow(Icons.Outlined.AutoAwesome, "个性化", index = 2, onClick = { open(SettingsPage.Personalization) })
+            IosSettingsRow(Icons.Outlined.Refresh, "后台 App 刷新", tr("系统控制"), last = true,
+                index = 1, onClick = { open(SettingsPage.Background) })
         }
       }
       item { IosSettingsGroup("语音") {
@@ -110,17 +148,6 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
             IosSettingsRow(Icons.Outlined.HelpOutline, "帮助与反馈", last = true, index = 0, onClick = { open(SettingsPage.Help) })
         }
       }
-      item { Spacer(Modifier.height(6.dp)) }
-      item { IosSettingsGroup {
-            IosSettingsRow(Icons.Outlined.Logout, "退出登录", last = true, disclosure = "",
-                index = 0, onClick = { vm.logout() })
-        }
-      }
-    }
-    amoreStyle()?.let { style ->
-        // 主题侧贴纸（蜜桃小猫/御姐黑猫/新主题主图），同位置不占行高。
-        AmoreSticker(style.sideRes, style.sideWidth,
-            Modifier.align(Alignment.TopStart).offset(x = style.sideOffsetX, y = 318.dp))
     }
     }
 }
@@ -129,13 +156,6 @@ private fun appearanceName(mode: String) = when (mode) { "light" -> "浅色"; "d
 
 @Composable
 private fun AppearanceUi(vm: AmoreViewModel, state: AppState) {
-    var studio by remember { mutableStateOf(false) }
-    if (studio) {
-        // Do not open a second Dialog inside the full-screen settings sheet: nested
-        // windows lose the available height and intercept horizontal gestures.
-        ThemeStudioSheet(vm) { studio = false }
-        return
-    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         SectionCard(tr("主题")) {
@@ -147,16 +167,18 @@ private fun AppearanceUi(vm: AmoreViewModel, state: AppState) {
                 }
             }
         }
-        MutedNote(tr("跟随系统时，外观随 Android 的深色模式设置变化。"))
-        SectionCard(tr("在线主题")) {
-            Row(Modifier.fillMaxWidth().clickable { studio = true }
-                .heightIn(min = 58.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("主题中心"), Modifier.weight(1f))
-                ThemeManager.config.themeName?.let {
-                    Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium)
+        MutedNote(tr("跟随系统时，外观随 Android 的深色模式设置变化。角色主题会强制自己的浅/深色。"))
+        SectionCard(tr("主题动态背景")) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("粒子动画"))
+                    Text(tr("按主题飘落/闪烁的轻量背景，关闭后只留渐变。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text(tr("›"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Switch(checked = state.preferences.themeAmbient,
+                    onCheckedChange = { vm.preferences { p -> p.copy(themeAmbient = it) } })
             }
         }
     }

@@ -256,35 +256,14 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     }
 }
 
-/** Corner stickers with only stable params: skipped on composer recomposition. */
+/**
+ * 输入栏小挂件：只在胶囊右上外侧放一个 12dp 主题小图形（瓣/叶/泡/线/星），
+ * 不再把主题主图当贴纸贴在左右挡 + 与麦克风；不拦截触摸、不挡文字。
+ */
 @Composable
 private fun BoxScope.ComposerStickers(style: AmoreStyle?, outer: androidx.compose.ui.unit.Dp) {
-    if (style?.category == AmorePink.CATEGORY) {
-        // 输入卡小贴纸：都在胶囊角落之外，不挡输入文字、不拦截触摸。
-        AmoreSticker(R.drawable.amore_bow_input, 32.dp,
-            Modifier.align(Alignment.TopStart).offset(x = outer + 2.dp, y = (-22).dp))
-        AmoreSticker(R.drawable.amore_strawberry_input, 22.dp,
-            Modifier.align(Alignment.TopEnd).offset(x = -(outer + 2.dp), y = (-14).dp))
-        AmoreSticker(R.drawable.amore_cat_input, 24.dp,
-            Modifier.align(Alignment.BottomStart).offset(x = outer - 10.dp, y = (-8).dp))
-    }
-    if (style?.category == AmoreYujie.CATEGORY) {
-        // 御姐输入栏角落小贴纸：皇冠左上、玫瑰右上、珍珠左下，均在胶囊外。
-        AmoreSticker(R.drawable.yujie_crown, 30.dp,
-            Modifier.align(Alignment.TopStart).offset(x = outer + 2.dp, y = (-20).dp))
-        AmoreSticker(R.drawable.yujie_rose, 24.dp,
-            Modifier.align(Alignment.TopEnd).offset(x = -(outer + 2.dp), y = (-18).dp))
-        AmoreSticker(R.drawable.yujie_pearl, 20.dp,
-            Modifier.align(Alignment.BottomStart).offset(x = outer - 8.dp, y = (-6).dp))
-    }
-    if (style != null && style.category != AmorePink.CATEGORY &&
-        style.category != AmoreYujie.CATEGORY) {
-        // 新主题输入栏角落主图小贴纸，均在胶囊外不挡文字。
-        AmoreSticker(style.heroRes, 34.dp,
-            Modifier.align(Alignment.TopStart).offset(x = outer + 2.dp, y = (-24).dp))
-        AmoreSticker(style.heroRes, 26.dp,
-            Modifier.align(Alignment.TopEnd).offset(x = -(outer + 2.dp), y = (-18).dp))
-    }
+    if (style != null) AmoreThemeOrnament(style,
+        Modifier.align(Alignment.TopEnd).offset(x = -(outer + 6.dp), y = (-7).dp))
 }
 
 @Composable

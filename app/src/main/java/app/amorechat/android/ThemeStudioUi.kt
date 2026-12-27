@@ -1,5 +1,6 @@
 package app.amorechat.android
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,12 +33,15 @@ import kotlinx.coroutines.launch
  * 内置网格无选中，反之自定义区无选中；默认仍蜜桃云朵。
  */
 @Composable
-internal fun LegacyThemeGallery(vm: AmoreViewModel, onClose: () -> Unit) {
+internal fun LegacyThemeGallery(vm: AmoreViewModel, onClose: () -> Unit,
+                                onEditCustom: (() -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     val account = vm.state.collectAsStateWithLifecycle().value.account?.id
     var draft by remember(account) { mutableStateOf<ThemeConfig?>(null) }
     var notice by remember(account) { mutableStateOf<String?>(null) }
     var refreshGeneration by remember { mutableIntStateOf(0) }
+    var showCloud by remember { mutableStateOf(false) }
+    BackHandler(enabled = showCloud) { showCloud = false }
     val current = ThemeManager.config
     LaunchedEffect(account, refreshGeneration) { vm.refreshThemes(force = refreshGeneration > 0) }
     // 自定义判定：DIY 编辑器保存为 category=diy；Operit 工作室保存带 operit 叠加。
@@ -47,11 +51,22 @@ internal fun LegacyThemeGallery(vm: AmoreViewModel, onClose: () -> Unit) {
     val savedDraft = remember(account, draft == null) { ThemeManager.draft() }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+      Box(Modifier.fillMaxSize()) {
+        amoreStyle()?.let { AmoreThemedBackground(it, Modifier.matchParentSize()) }
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("主题中心"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = { refreshGeneration++ }, enabled = !ThemeManager.busy) { Text(tr("刷新云端目录")) }
-                TextButton(onClick = onClose) { Text(tr("关闭")) }
+            // iOS 工具栏：左「关闭」、中「主题中心」、右「恢复默认」。
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { if (showCloud) showCloud = false else onClose() }) {
+                    Text(tr(if (showCloud) "返回" else "关闭"))
+                }
+                Text(tr("主题中心"), Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    color = amoreStyle()?.text ?: MaterialTheme.colorScheme.onSurface)
+                TextButton(enabled = !ThemeManager.busy, onClick = {
+                    scope.launch { if (vm.resetTheme()) notice = tr("已恢复默认主题") }
+                }) { Text(tr("恢复默认")) }
             }
             if (ThemeManager.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             (ThemeManager.lastError ?: notice)?.let {
@@ -59,23 +74,32 @@ internal fun LegacyThemeGallery(vm: AmoreViewModel, onClose: () -> Unit) {
             }
             val editor = draft
             if (editor != null) ThemeEditor(vm, editor, { draft = it }, { draft = null }, account != null)
+            else if (showCloud) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item { ThemeSectionTitle(tr("云主题与收藏"), tr("云端 / 节日限定")) }
+                if (cloudThemes.isEmpty()) item { MutedNote(tr("暂无云主题。")) }
+                items(cloudThemes, key = { "cloud-" + it.id }) { theme ->
+                    ThemeSummaryCard(theme,
+                        selected = !customActive && current.themeId == theme.id,
+                        favorite = ThemeManager.favorites.any { it.id == theme.id },
+                        onApply = { scope.launch { if (vm.applyTheme(theme.id)) notice = tr("已应用：") + theme.name } },
+                        onFavorite = { scope.launch { vm.favoriteTheme(theme) } })
+                }
+            }
             else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
-                    SectionCard(tr("当前主题")) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text(current.themeName ?: tr("默认主题"), style = MaterialTheme.typography.titleMedium)
-                            Text(tr(if (customActive) "自定义主题" else "主题"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            TextButton(enabled = !ThemeManager.busy, onClick = {
-                                scope.launch { if (vm.resetTheme()) notice = tr("已恢复默认主题") }
-                            }) { Text(tr("恢复默认")) }
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Outlined.Palette, null, Modifier.size(20.dp),
+                            tint = amoreStyle()?.accentText ?: MaterialTheme.colorScheme.primary)
+                        Text(current.themeName ?: tr("默认主题"),
+                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                            color = amoreStyle()?.text ?: MaterialTheme.colorScheme.onSurface)
                     }
                 }
                 // ---- 一区：主题（内置十四套网格） ----
-                item { ThemeSectionTitle(tr("主题")) }
+                item { ThemeSectionTitle(tr("主题"), tr("内置主题"), "${AmoreStyles.all.size} 个") }
                 items(AmoreStyles.all.chunked(2), key = { row -> row.first().category }) { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         row.forEach { style ->
@@ -84,84 +108,149 @@ internal fun LegacyThemeGallery(vm: AmoreViewModel, onClose: () -> Unit) {
                             val selected = !customActive && current.themeCategory == style.category
                             Column(
                                 Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
-                                    .background(Brush.linearGradient(style.gradientStops.map { it.second }))
-                                    .border(if (selected) 2.5.dp else 1.dp,
-                                        if (selected) style.primary else style.dash.copy(alpha = 0.6f),
-                                        RoundedCornerShape(20.dp))
+                                    .background(style.card.copy(alpha = style.cardAlpha))
+                                    .then(if (selected) Modifier.border(2.5.dp, style.dash, RoundedCornerShape(20.dp))
+                                          else Modifier.amoreThemedDashed(style, 20.dp))
                                     .clickable(enabled = !ThemeManager.busy && !selected) {
                                         scope.launch {
                                             if (vm.applyTheme(style.presetId)) notice = tr("已应用：") + name
                                         }
                                     }
-                                    .padding(12.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                AmoreSticker(style.heroRes, 72.dp)
-                                Text(name, color = style.text, fontWeight = FontWeight.SemiBold,
-                                    style = MaterialTheme.typography.bodyMedium)
-                                Text(tr(if (selected) "使用中 ✓" else "使用"),
-                                    color = if (selected) style.accentText else style.muted,
-                                    style = MaterialTheme.typography.bodySmall)
+                                // iOS 预览区：主题渐变底高 110、主图高 96、圆角 14。
+                                Box(Modifier.fillMaxWidth().height(110.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Brush.linearGradient(style.gradientStops.map { it.second })),
+                                    contentAlignment = Alignment.Center) {
+                                    AmoreSticker(style.heroRes, stickerWidth(style.heroRes, 150.dp, 96.dp))
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(name, color = style.text, fontWeight = FontWeight.SemiBold,
+                                        style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                                        modifier = Modifier.weight(1f, fill = false))
+                                    if (style.category == AmorePink.CATEGORY) Box(
+                                        Modifier.clip(RoundedCornerShape(50))
+                                            .background(style.primaryContainer)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)) {
+                                        Text(tr("默认"), fontSize = 11.sp, color = style.text)
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    if (selected) Row(verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Icon(Icons.Outlined.CheckCircle, null, Modifier.size(15.dp),
+                                            tint = style.accentText)
+                                        Text(tr("使用中"), color = style.accentText,
+                                            fontWeight = FontWeight.SemiBold,
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+                // ---- 二区：自定义主题（与 iOS 同序：新建 / 编辑导入+云主题 / 当前 / 草稿 / 收藏网格） ----
+                item { ThemeSectionTitle(tr("自定义主题"), tr("自己建的主题")) }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = {
+                                if (onEditCustom != null) onEditCustom() else { draft = savedDraft ?: current; notice = null }
+                            }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                            Icon(Icons.Outlined.AddCircle, null, Modifier.size(20.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr("新建自定义主题"), fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            OutlinedButton(onClick = {
+                                    if (onEditCustom != null) onEditCustom() else { draft = savedDraft ?: current; notice = null }
+                                }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                                Icon(Icons.Outlined.Tune, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp)); Text(tr("编辑 / 导入"))
+                            }
+                            OutlinedButton(onClick = { showCloud = true; refreshGeneration++ },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                                Icon(Icons.Outlined.Cloud, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp)); Text(tr("云主题与收藏"))
+                            }
+                        }
+                        if (customActive) CustomThemeRow(
+                            current.themeName ?: tr("自定义主题"), tr("使用中"), selected = true) {
+                            if (onEditCustom != null) onEditCustom() else { draft = current; notice = null }
+                        }
+                        if (savedDraft != null) CustomThemeRow(tr("本机草稿"), tr("继续编辑"), selected = false) {
+                            if (onEditCustom != null) onEditCustom() else { draft = savedDraft; notice = null }
+                        }
+                        val customFavorites = ThemeManager.favorites.filter { it.id !in builtinIds }
+                        if (!customActive && savedDraft == null && customFavorites.isEmpty())
+                            Text(tr("还没有自定义主题，点「新建自定义主题」创建，或从「云主题与收藏」里挑。"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = amoreStyle()?.muted ?: MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                // 自定义收藏：2 列网格（内置收藏只在上方网格呈现，选中跨区唯一）。
+                val customFavorites = ThemeManager.favorites.filter { it.id !in builtinIds }
+                items(customFavorites.chunked(2), key = { row -> "fav-" + row.first().id }) { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        row.forEach { theme ->
+                            Box(Modifier.weight(1f)) {
+                                ThemeSummaryCard(theme,
+                                    selected = !customActive && current.themeId == theme.id,
+                                    favorite = true,
+                                    onApply = { scope.launch { if (vm.applyTheme(theme.id)) notice = tr("已应用：") + theme.name } },
+                                    onFavorite = { scope.launch { vm.favoriteTheme(theme) } })
                             }
                         }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
-                if (cloudThemes.isNotEmpty()) {
-                    item { ThemeSectionTitle(tr("云端 / 节日限定")) }
-                    items(cloudThemes, key = { it.id }) { theme ->
-                        ThemeSummaryCard(theme,
-                            selected = !customActive && current.themeId == theme.id,
-                            favorite = ThemeManager.favorites.any { it.id == theme.id },
-                            onApply = { scope.launch { if (vm.applyTheme(theme.id)) notice = tr("已应用：") + theme.name } },
-                            onFavorite = { scope.launch { vm.favoriteTheme(theme) } })
-                    }
-                }
-                // ---- 二区：自定义主题（用户自己建的） ----
-                item { ThemeSectionTitle(tr("自定义主题")) }
-                item {
-                    SectionCard(tr("我的自定义")) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (customActive) Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text((current.themeName ?: tr("我的主题")) + " · " + tr("使用中 ✓"),
-                                    Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                                TextButton(onClick = { draft = current; notice = null }) { Text(tr("编辑")) }
-                            }
-                            Button(onClick = { draft = savedDraft ?: current; notice = null },
-                                modifier = Modifier.fillMaxWidth()) {
-                                Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp)); Text(tr("新建主题"))
-                            }
-                            if (savedDraft != null) OutlinedButton(
-                                onClick = { draft = savedDraft; notice = null },
-                                modifier = Modifier.fillMaxWidth()) { Text(tr("继续编辑草稿")) }
-                            Text(tr("DIY 编辑器可改颜色、气泡、输入栏并导入图片，保存后在本机应用。"),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-                item { ThemeSectionTitle(tr("我的收藏")) }
-                if (ThemeManager.favorites.isEmpty())
-                    item { MutedNote(tr("尚无收藏，可保存自己的主题草稿。")) }
-                // 收藏里的内置主题选中态只在上方网格显示，保证跨区唯一。
-                items(ThemeManager.favorites, key = { it.id }) { theme ->
-                    ThemeSummaryCard(theme,
-                        selected = !customActive && theme.id !in builtinIds && current.themeId == theme.id,
-                        favorite = true,
-                        onApply = { scope.launch { if (vm.applyTheme(theme.id)) notice = tr("已应用：") + theme.name } },
-                        onFavorite = { scope.launch { vm.favoriteTheme(theme) } })
-                }
             }
         }
+      }
     }
 }
 
 @Composable
-private fun ThemeSectionTitle(title: String) {
-    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(top = 8.dp))
+private fun ThemeSectionTitle(title: String, subtitle: String = "", trailing: String? = null) {
+    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+            color = amoreStyle()?.text ?: MaterialTheme.colorScheme.onSurface)
+        if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodySmall,
+            color = amoreStyle()?.muted ?: MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.weight(1f))
+        if (trailing != null) Text(trailing, style = MaterialTheme.typography.bodySmall,
+            color = amoreStyle()?.muted ?: MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** iOS customRow：图标 + 名字/说明 + 右箭头，选中 2.5 实线、未选虚线。 */
+@Composable
+private fun CustomThemeRow(name: String, detail: String, selected: Boolean, onClick: () -> Unit) {
+    val style = amoreStyle()
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+        .background(style?.card?.copy(alpha = style.cardAlpha) ?: MaterialTheme.colorScheme.surface)
+        .then(when {
+            style == null -> Modifier.border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+            selected -> Modifier.border(2.5.dp, style.dash, RoundedCornerShape(16.dp))
+            else -> Modifier.amoreThemedDashed(style, 16.dp)
+        })
+        .clickable(onClick = onClick).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(if (selected) Icons.Outlined.CheckCircle else Icons.Outlined.Brush, null,
+            Modifier.size(22.dp), tint = style?.accentText ?: MaterialTheme.colorScheme.primary)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(name, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                style = MaterialTheme.typography.bodyMedium,
+                color = style?.text ?: MaterialTheme.colorScheme.onSurface)
+            Text(detail, style = MaterialTheme.typography.bodySmall,
+                color = style?.muted ?: MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp),
+            tint = style?.muted ?: MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @Composable

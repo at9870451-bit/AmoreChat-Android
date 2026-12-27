@@ -739,7 +739,7 @@ class AmoreViewModel private constructor(application: Application,
      */
     suspend fun marketUploadForm(kind: MarketKind, title: String, description: String,
                                  text: String, coverUri: Uri?, tags: List<String>,
-                                 gender: String, intro: String): MarketItem {
+                                 gender: String, intro: String): MarketUploadResult {
         if (title.trim().isEmpty() || title.length > 120 || description.length > 1000)
             throw AppFailure("validation", "标题需为 1–120 字，说明不能超过 1000 字。")
         val body = text.trim()
@@ -759,42 +759,86 @@ class AmoreViewModel private constructor(application: Application,
                 .take(80).ifBlank { "市场内容" } + ".txt"
             val meta = MarketUploadMeta(coverFile = cover, tags = tags, gender = gender, intro = intro)
             return writeOnce { token -> withContext(io) {
-                api.marketUpload(token, temp, name, kind, title.trim(), description.trim(), meta)
+                try {
+                    val item = api.marketUpload(token, temp, name, kind, title.trim(), description.trim(), meta)
+                    // 后端若忽略 cover 字段，返回里不会有 coverUrl：如实标记未保存。
+                    MarketUploadResult(item, coverDropped = cover != null && item.coverUrl.isNullOrBlank())
+                } catch (e: AppFailure) {
+                    // 旧后端可能拒绝未知 cover/tags/gender/intro 字段（400/422 ->
+                    // protocol/validation）：降级为只带基础字段重传一次，
+                    // 整单不失败，封面未保存由 UI 明确提示。其它错误原样抛。
+                    if (cover == null || e.kind !in setOf("protocol", "validation")) throw e
+                    val item = api.marketUpload(token, temp, name, kind, title.trim(),
+                        description.trim(), MarketUploadMeta())
+                    MarketUploadResult(item, coverDropped = true)
+                }
             } }
         } finally { temp.delete(); cover?.delete() }
     }
-    /** 封面居中裁剪 3:4、宽上限 900px、JPEG 88；读不了直接报错不静默丢图。 */
+    /**
+     * 封面处理：按 EXIF 方向转正、居中裁剪 3:4、宽上限 900px、JPEG 压缩到
+     * 约 1.5MB 内（cover part 文件名 cover.jpg / image/jpeg 见 Network）。
+     * 读不了/识别不了直接抛中文错误，不静默丢图。
+     */
     private fun prepareMarketCover(context: Application, uri: Uri, output: File) {
         val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use {
-            android.graphics.BitmapFactory.decodeStream(it, null, bounds)
-        } ?: throw AppFailure("file", "无法读取所选封面。")
+        // Bounds-only decoding always returns null, so only a null stream means "unreadable".
+        val boundsStream = context.contentResolver.openInputStream(uri)
+            ?: throw AppFailure("file", "无法读取所选封面，请重新选择图片。")
+        boundsStream.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth !in 1..16384 || bounds.outHeight !in 1..16384)
-            throw AppFailure("file", "封面图片无法识别。")
+            throw AppFailure("file", "封面图片无法识别，请换一张 JPG、PNG 或 WebP 图片。")
         var sample = 1
-        while (bounds.outWidth / (sample * 2) >= 900) sample *= 2
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1200) sample *= 2
         val decoded = context.contentResolver.openInputStream(uri)?.use {
             android.graphics.BitmapFactory.decodeStream(it, null,
                 android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
-        } ?: throw AppFailure("file", "无法读取所选封面。")
+        } ?: throw AppFailure("file", "无法读取所选封面，请重新选择图片。")
+        // EXIF 旋转（相机竖拍图常见）：读不到方向就按原图。
+        val rotation = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                when (android.media.ExifInterface(input).getAttributeInt(
+                    android.media.ExifInterface.TAG_ORIENTATION,
+                    android.media.ExifInterface.ORIENTATION_NORMAL)) {
+                    android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            } ?: 0f
+        }.getOrDefault(0f)
+        val upright = if (rotation == 0f) decoded else {
+            val matrix = android.graphics.Matrix().apply { postRotate(rotation) }
+            android.graphics.Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                .also { if (it !== decoded) decoded.recycle() }
+        }
         try {
             val targetRatio = 3f / 4f
-            val ratio = decoded.width.toFloat() / decoded.height
-            val cropW = if (ratio > targetRatio) (decoded.height * targetRatio).toInt() else decoded.width
-            val cropH = if (ratio > targetRatio) decoded.height else (decoded.width / targetRatio).toInt()
-            val cropped = android.graphics.Bitmap.createBitmap(decoded,
-                (decoded.width - cropW) / 2, (decoded.height - cropH) / 2, cropW, cropH)
+            val ratio = upright.width.toFloat() / upright.height
+            val cropW = (if (ratio > targetRatio) (upright.height * targetRatio).toInt()
+                else upright.width).coerceIn(1, upright.width)
+            val cropH = (if (ratio > targetRatio) upright.height
+                else (upright.width / targetRatio).toInt()).coerceIn(1, upright.height)
+            val cropped = android.graphics.Bitmap.createBitmap(upright,
+                (upright.width - cropW) / 2, (upright.height - cropH) / 2, cropW, cropH)
             try {
                 val scaled = if (cropped.width > 900)
                     android.graphics.Bitmap.createScaledBitmap(cropped, 900, 1200, true) else cropped
                 try {
-                    output.outputStream().buffered().use {
-                        if (!scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it))
-                            throw AppFailure("file", "封面处理失败。")
+                    var quality = 88
+                    while (true) {
+                        output.outputStream().buffered().use {
+                            if (!scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, it))
+                                throw AppFailure("file", "封面处理失败，请换一张图片重试。")
+                        }
+                        if (output.length() <= 1_500_000L || quality <= 55) break
+                        quality -= 11
                     }
+                    if (output.length() <= 0L)
+                        throw AppFailure("file", "封面处理失败，请换一张图片重试。")
                 } finally { if (scaled !== cropped) scaled.recycle() }
-            } finally { if (cropped !== decoded) cropped.recycle() }
-        } finally { decoded.recycle() }
+            } finally { if (cropped !== upright) cropped.recycle() }
+        } finally { upright.recycle() }
     }
     suspend fun marketDownload(item: MarketItem, destination: Uri): String {
         val context = getApplication<Application>()
@@ -816,6 +860,43 @@ class AmoreViewModel private constructor(application: Application,
             withContext(io) { api.marketDownload(item, temp) }
             return withContext(io) { MarketDocuments.text(temp, item.fileName) }
         } finally { temp.delete() }
+    }
+    /**
+     * 市场详情一键导入本地库：人设写进人设卡库并选中，世界书写进世界书库
+     * 并启用；同名同内容不重复添加。返回中文结果提示，失败抛 AppFailure。
+     */
+    fun importMarketToLibrary(item: MarketItem, text: String): String {
+        val body = text.trim()
+        if (body.isBlank()) throw AppFailure("validation", "市场内容为空，无法导入。")
+        if (body.toByteArray().size > 2 * 1024 * 1024)
+            throw AppFailure("too_large", "市场内容超过 2 MB，无法导入本地库。")
+        val library = contextLibrary()
+        val name = item.title.trim().take(80).ifBlank { "市场内容" }
+        val intro = item.intro.ifBlank { item.description }.trim().take(500)
+        return when (item.kind) {
+            MarketKind.PERSONA -> {
+                val existing = library.personas.firstOrNull { it.name == name && it.basic == body }
+                if (existing != null) {
+                    updateContextLibrary(library.copy(selectedPersonaId = existing.id))
+                    "已在人设库中，并已设为当前人设。"
+                } else {
+                    val persona = PersonaProfile(name = name, description = intro, basic = body)
+                    updateContextLibrary(library.copy(
+                        personas = library.personas + persona, selectedPersonaId = persona.id))
+                    "已导入人设库，并设为当前人设，可开始聊天。"
+                }
+            }
+            MarketKind.WORLDBOOK -> {
+                // 只有前 N 条启用的世界书会发给模型：新导入或重新导入的置顶并启用。
+                val existing = library.worldBooks.firstOrNull { it.name == name && it.content == body }
+                val book = existing?.copy(enabled = true)
+                    ?: WorldBook(name = name, description = intro, content = body, enabled = true)
+                updateContextLibrary(library.copy(
+                    worldBooks = listOf(book) + library.worldBooks.filter { it.id != book.id }))
+                if (existing != null) "已在世界书库中，并已启用。" else "已导入世界书库并启用，可开始聊天。"
+            }
+            MarketKind.OTHER -> throw AppFailure("validation", "该类型不支持导入人设/世界书库，可保存到本地或注入会话。")
+        }
     }
     fun injectMarketContext(text: String, title: String, sessionId: String? = null) {
         if (text.isBlank() || text.toByteArray().size > 2 * 1024 * 1024) { notice("人设或世界书内容为空或超过 2 MB，无法注入。"); return }

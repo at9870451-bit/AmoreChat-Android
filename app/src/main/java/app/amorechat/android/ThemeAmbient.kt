@@ -31,6 +31,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.foundation.layout.size
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -40,10 +42,14 @@ import kotlin.math.sin
  * scrolling. Disabled entirely when the theme does not ask for it.
  */
 @Composable
-fun ThemeAmbient(modifier: Modifier = Modifier, config: ThemeConfig = ThemeManager.config) {
+fun ThemeAmbient(modifier: Modifier = Modifier, config: ThemeConfig = ThemeManager.config,
+                 themedEnabled: Boolean = true) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val anim = config.animations
-    if ((!anim.snow && !anim.fireworks) || !lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return
+    val style = AmoreStyles.forConfig(config)
+    val themed = themedEnabled && style != null && !anim.snow && !anim.fireworks
+    if ((!anim.snow && !anim.fireworks && !themed) ||
+        !lifecycle.isAtLeast(Lifecycle.State.RESUMED)) return
 
     // Deterministic seeds: no per-frame allocation.
     val snow = remember(anim.snowDensity.toInt()) {
@@ -67,12 +73,12 @@ fun ThemeAmbient(modifier: Modifier = Modifier, config: ThemeConfig = ThemeManag
     }
 
     var frame by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(themed) {
         if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) return@LaunchedEffect
         var last = 0L
         while (true) {
             withFrameNanos { now ->
-                if (now - last >= 33_000_000L) { // ~30fps
+                if (now - last >= if (themed) 50_000_000L else 33_000_000L) { // themed ~20fps, festival ~30fps
                     last = now
                     frame = now
                 }
@@ -82,6 +88,7 @@ fun ThemeAmbient(modifier: Modifier = Modifier, config: ThemeConfig = ThemeManag
 
     Canvas(modifier.fillMaxSize().semantics { hideFromAccessibility() }) {
         val t = frame / 1_000_000_000.0
+        if (themed && style != null) drawThemedParticles(style, t)
         val snowSpeed = anim.snowSpeed.coerceIn(0.2f, 3f)
         if (anim.snow) {
             snow.forEach { flake ->
@@ -125,6 +132,103 @@ private data class Firework(val x: Float, val y: Float, val offset: Float, val g
 
 /** Unused-size guard so a future resize does not scale particles unexpectedly. */
 private val ThemeAmbientGuard = Size.Zero
+
+/** 每主题粒子形态：飘落瓣/叶、上升泡/尘、霓虹线、闪烁星。 */
+private enum class ParticleKind { PETAL, LEAF, BUBBLE, DUST, LINE, SPARKLE, CLOUD }
+
+private fun particleKind(category: String): ParticleKind = when (category) {
+    "amore-pink" -> ParticleKind.CLOUD
+    "amore-yujie", "amore-vampire" -> ParticleKind.PETAL
+    "amore-guofeng", "amore-senxi", "amore-gongzi" -> ParticleKind.LEAF
+    "amore-cyber", "amore-cyberboy", "amore-esports" -> ParticleKind.LINE
+    "amore-bazong", "amore-knight" -> ParticleKind.SPARKLE
+    "amore-shaonian", "amore-doctor" -> ParticleKind.BUBBLE
+    else -> ParticleKind.DUST // 阳光·学长等：暖尘上升
+}
+
+/**
+ * 轻量主题动态背景：单个 Canvas、18 个确定性粒子、~20fps（见上方节流），
+ * 只在前台 RESUMED 时组合；颜色取主题 iconCycle/accent，低透明度不抢字。
+ */
+private fun DrawScope.drawThemedParticles(style: AmoreStyle, t: Double) {
+    val kind = particleKind(style.category)
+    val rising = kind == ParticleKind.BUBBLE || kind == ParticleKind.DUST ||
+        kind == ParticleKind.CLOUD
+    for (i in 0 until 18) {
+        val seedX = (sin(i * 12.9898) * 0.5 + 0.5).toFloat()
+        val phase0 = ((i * 0.137) % 1.0).toFloat()
+        val speed = if (kind == ParticleKind.LINE) 0.05 else 0.022 + (i % 3) * 0.006
+        var phase = ((t * speed + phase0) % 1.0).toFloat()
+        if (rising) phase = 1f - phase
+        val sway = sin(t * 0.7 + i * 1.7).toFloat() * 14f
+        val x = seedX * size.width + sway
+        val y = phase * (size.height + 48f) - 24f
+        val color = style.iconBackground(i).copy(alpha = 0.20f + (i % 3) * 0.07f)
+        val r = 3.5f + (i % 4) * 1.6f
+        when (kind) {
+            ParticleKind.CLOUD -> {
+                drawCircle(color, r * 1.7f, Offset(x, y))
+                drawCircle(color, r * 1.2f, Offset(x + r * 1.5f, y + r * 0.4f))
+            }
+            ParticleKind.PETAL, ParticleKind.LEAF -> rotate(
+                degrees = (sin(t * 0.9 + i) * 40).toFloat(), pivot = Offset(x, y)) {
+                drawOval(color, topLeft = Offset(x - r * 0.55f, y - r),
+                    size = Size(r * 1.1f, r * 2f))
+            }
+            ParticleKind.BUBBLE -> drawCircle(color.copy(alpha = color.alpha * 0.8f),
+                r, Offset(x, y), style = androidx.compose.ui.graphics.drawscope.Stroke(1.4f))
+            ParticleKind.DUST -> drawCircle(color, r * 0.55f, Offset(x, y))
+            ParticleKind.LINE -> drawLine(
+                style.accentText.copy(alpha = 0.28f), Offset(x, y),
+                Offset(x + 26f, y - 10f), strokeWidth = 2f,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            ParticleKind.SPARKLE -> {
+                val a = (0.15f + 0.3f * kotlin.math.abs(sin(t * 1.6 + i * 2.1)).toFloat())
+                val c = style.accentText.copy(alpha = a)
+                drawLine(c, Offset(x - r, y), Offset(x + r, y), 1.6f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(c, Offset(x, y - r), Offset(x, y + r), 1.6f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            }
+        }
+    }
+}
+
+/**
+ * 气泡角/输入栏小挂件：按主题形态画一个 12dp 小图形（瓣/叶/泡/线/星/云），
+ * 纯绘制不占素材、不拦截触摸，放在角外不挡文字。
+ */
+@Composable
+internal fun AmoreThemeOrnament(style: AmoreStyle, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(12.dp).semantics { hideFromAccessibility() }) {
+        val c = Offset(size.width / 2f, size.height / 2f)
+        val r = size.minDimension / 2f
+        val color = style.primary.copy(alpha = 0.85f)
+        when (particleKind(style.category)) {
+            ParticleKind.CLOUD -> {
+                drawCircle(color, r * 0.62f, Offset(c.x - r * 0.3f, c.y + r * 0.15f))
+                drawCircle(color, r * 0.45f, Offset(c.x + r * 0.45f, c.y + r * 0.3f))
+            }
+            ParticleKind.PETAL, ParticleKind.LEAF -> rotate(35f, c) {
+                drawOval(color, topLeft = Offset(c.x - r * 0.45f, c.y - r * 0.9f),
+                    size = Size(r * 0.9f, r * 1.8f))
+            }
+            ParticleKind.BUBBLE -> drawCircle(color, r * 0.8f, c,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
+            ParticleKind.DUST -> drawCircle(color, r * 0.55f, c)
+            ParticleKind.LINE -> drawLine(style.accentText, Offset(1f, size.height - 2f),
+                Offset(size.width - 1f, 2f), 2.2f,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            ParticleKind.SPARKLE -> {
+                drawLine(color, Offset(c.x - r, c.y), Offset(c.x + r, c.y), 1.8f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(color, Offset(c.x, c.y - r), Offset(c.x, c.y + r), 1.8f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            }
+        }
+    }
+}
+
 @Composable
 internal fun FestivalSplash(config: ThemeConfig, modifier: Modifier) {
     val splash = config.animations.splash

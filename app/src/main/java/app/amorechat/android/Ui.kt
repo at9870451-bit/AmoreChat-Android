@@ -125,7 +125,6 @@ fun AmoreApp(vm: AmoreViewModel) {
             val miniLauncher = remember { { launch: MiniAppLaunch -> openedMiniApp = launch } }
             val onModels = remember { { models = true } }
             val onHistory = remember { { drawerOpen = true } }
-            val onMarket = remember { { tab = 1 } }
             val onPersona = remember { { contextPage = "persona" } }
             val onWorldBook = remember { { contextPage = "worldbook" } }
             val onMute = remember(vm) { { vm.preferences { it.copy(muted = !it.muted) } } }
@@ -159,8 +158,10 @@ fun AmoreApp(vm: AmoreViewModel) {
                             derivedStateOf { drawerProgress.value > 0.001f }
                         }
                         var drag by remember { mutableFloatStateOf(0f) }
-                        val scrimColor = themeStyle?.scrim ?: Color.Black
-                        val scrimMaxAlpha = themeStyle?.scrimAlpha ?: 0.38f
+                        // 遮罩盖满：用主题底色近不透明盖住聊天层，抽屉打开时
+                        // 右侧不露出被切边的聊天/输入栏；非主题用深色高 alpha。
+                        val scrimColor = themeStyle?.sheetBackground ?: Color.Black
+                        val scrimMaxAlpha = if (themeStyle != null) 0.94f else 0.72f
                         // 聊天层：形状/内边距/颜色都不随抽屉开关跳变（旧实现
                         // 按 drawerOpen 布尔切 padding/圆角/边框，动画首尾帧
                         // 整页重排跳动）。粉/御姐保持透明透出根部全屏渐变。
@@ -178,7 +179,7 @@ fun AmoreApp(vm: AmoreViewModel) {
                             Box(Modifier.fillMaxSize().then(if (themedTheme) Modifier else Modifier.operitCapture(headerBackdrop))) {
                             ThemeBackground(cfg.page("chat"), Modifier.matchParentSize(), MaterialTheme.colorScheme.background,
                                 cfg.assets.text("background"))
-                            ThemeAmbient(Modifier.matchParentSize())
+                            ThemeAmbient(Modifier.matchParentSize(), themedEnabled = state.preferences.themeAmbient)
                             FestivalSplash(cfg, Modifier.matchParentSize())
                             Column(Modifier.fillMaxSize()) {
                                 if (!overlayHeader) Spacer(Modifier.height(56.dp))
@@ -200,7 +201,7 @@ fun AmoreApp(vm: AmoreViewModel) {
                             }
                             ChatHeader(muted=state.preferences.muted, loading=state.loading,
                                 generating=state.generating, backdrop=headerBackdrop,onHistory=onHistory,
-                                onNew=onNew, onMarket=onMarket, onPersona=onPersona,
+                                onNew=onNew, onPersona=onPersona,
                                 onWorldBook=onWorldBook, onMute=onMute)
                             }
                         }
@@ -248,7 +249,7 @@ fun AmoreApp(vm: AmoreViewModel) {
                                     onDragEnd = { if (drag < -with(density) { 72.dp.toPx() }) drawerOpen = false },
                                     onHorizontalDrag = { change, amount -> drag += amount; change.consume() })
                             } else Modifier)) {
-                            if (themeStyle != null) AmoreThemedBackground(themeStyle, Modifier.matchParentSize())
+                            if (themeStyle != null) AmoreThemedBackground(themeStyle, Modifier.matchParentSize(), windowAligned = false)
                             val drawer = ThemeManager.config.navigation.child("drawer")
                             ThemeBackground(ThemeManager.config.page("sidebar"), Modifier.matchParentSize(),
                                 drawer.color("bg", MaterialTheme.colorScheme.background))
@@ -382,7 +383,7 @@ private fun AmoreBottomTabs(tab: Int, onSelect: (Int) -> Unit) {
 @Composable
 private fun ChatHeader(muted: Boolean, loading: Boolean, generating: Boolean, backdrop: OperitBackdrop,
                        onHistory: () -> Unit, onNew: () -> Unit,
-                       onMarket: () -> Unit, onPersona: () -> Unit, onWorldBook: () -> Unit,
+                       onPersona: () -> Unit, onWorldBook: () -> Unit,
                        onMute: () -> Unit) {
     val config = ThemeManager.config
     val nav = config.navigation
@@ -419,7 +420,7 @@ private fun ChatHeader(muted: Boolean, loading: Boolean, generating: Boolean, ba
                 }
                 var newMenu by remember { mutableStateOf(false) }
                 Box {
-                    HeaderGlassAction(tr("新建对话或打开市场"), "chat.header.new",
+                    HeaderGlassAction(tr("新建对话"), "chat.header.new",
                         enabled = !loading && !generating, onClick = { newMenu = true }) {
                         NewConversationGlyph(iconStyle.color("tint", color), Modifier.size((size + 2f).dp))
                     }
@@ -429,8 +430,7 @@ private fun ChatHeader(muted: Boolean, loading: Boolean, generating: Boolean, ba
                         AmorePinkMenuItem(tr("人设"), Icons.Outlined.Face, 1) { newMenu = false; onPersona() }
                         AmorePinkMenuDivider()
                         AmorePinkMenuItem(tr("世界书"), Icons.Outlined.MenuBook, 2) { newMenu = false; onWorldBook() }
-                        AmorePinkMenuDivider()
-                        AmorePinkMenuItem(tr("市场"), Icons.Outlined.Storefront, 3) { newMenu = false; onMarket() }
+                        // 市场入口只在底部 tab，聊天页右上不再放市场。
                     }
                 }
             }

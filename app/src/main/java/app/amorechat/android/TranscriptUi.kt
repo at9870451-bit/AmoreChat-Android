@@ -28,6 +28,7 @@ import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextAlign
@@ -145,9 +146,13 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
     Box(modifier.fillMaxWidth().pointerInput(Unit) {
         detectTapGestures { keyboard?.hide(); focus.clearFocus() }
     }) {
-        if (messages.isEmpty()) Column(Modifier.align(Alignment.Center).padding(bottom = 74.dp),
+        // 键盘弹起时收起空状态主图、只留问候一行并上移避让，避免问候文字
+        // 与主图/输入栏重叠错位；键盘收起恢复主图居中。
+        val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        if (messages.isEmpty()) Column(Modifier.align(if (imeOpen) Alignment.TopCenter else Alignment.Center)
+            .padding(top = if (imeOpen) 24.dp else 0.dp, bottom = if (imeOpen) 0.dp else 74.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(22.dp)) {
-            if (amoreYujieActive()) {
+            if (imeOpen) Unit else if (amoreYujieActive()) {
                 // 聊天空状态（御姐）：主图居中，玫瑰/皇冠/黑猫/口红/珍珠/蝴蝶结环绕，
                 // 全部收进 320x300 容器不靠溢出摆放。
                 Box(Modifier.size(width = 320.dp, height = 300.dp)) {
@@ -193,27 +198,13 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
             } else if (amoreStyle() != null) {
                 // 新主题空状态：主图居中（320x300 容器，与御姐同规格）。
                 Box(Modifier.size(width = 320.dp, height = 300.dp)) {
-                    AmoreSticker(amoreStyle()!!.heroRes, 210.dp,
+                    AmoreSticker(amoreStyle()!!.heroRes, stickerWidth(amoreStyle()!!.heroRes, 210.dp, 236.dp),
                         Modifier.align(Alignment.Center).offset(y = 10.dp))
                 }
             } else WhaleMark(38.dp)
             Text(tr("你好，有什么我能帮你的吗？"), fontSize = 20.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
                 textAlign = TextAlign.Center,
                 color = amoreStyle()?.text ?: MaterialTheme.colorScheme.onSurface)
-            if (amoreYujieActive()) Row(Modifier.fillMaxWidth().padding(start = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                AmoreSticker(R.drawable.yujie_rose, 30.dp)
-                AmoreSticker(R.drawable.yujie_lipstick, 24.dp)
-            } else if (amorePinkActive()) Row(Modifier.fillMaxWidth().padding(start = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                AmoreSticker(R.drawable.amore_bow_pink, 40.dp)
-                AmoreSticker(R.drawable.amore_strawberry_input, 26.dp)
-            } else amoreStyle()?.let { style ->
-                Row(Modifier.fillMaxWidth().padding(start = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    AmoreSticker(style.smallResA, 34.dp)
-                }
-            }
             if (state.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
         } else LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(scroll),
             contentPadding = PaddingValues(start = 23.dp, end = 20.dp, top = 28.dp, bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
@@ -359,9 +350,14 @@ internal fun UserMessageBubble(content: String, style: ThemeStyle, modifier: Mod
                 end = (style.number("paddingRight", 0f..64f) ?: style.number("paddingX", 0f..64f) ?: 15f).dp,
                 top = (style.number("paddingY", 0f..64f) ?: 11f).dp, bottom = (style.number("paddingY", 0f..64f) ?: 11f).dp))
     }
-    if (!style.present) Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = click) { body() }
-    else ThemeSurface(style, click, MaterialTheme.colorScheme.surfaceContainerHigh, 23f) { body() }
+    Box {
+        if (!style.present) Surface(shape = RoundedCornerShape(topStart = 23.dp, topEnd = 23.dp, bottomEnd = 5.dp, bottomStart = 23.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = click) { body() }
+        else ThemeSurface(style, click, MaterialTheme.colorScheme.surfaceContainerHigh, 23f) { body() }
+        // 气泡角小挂件：主题小图形贴在右上角外，不挡文字。
+        amoreStyle()?.let { AmoreThemeOrnament(it,
+            Modifier.align(Alignment.TopEnd).offset(x = 5.dp, y = (-5).dp)) }
+    }
 }
 
 /** The LazyColumn already deducted its content padding. Cap the *outer* surface
@@ -376,11 +372,15 @@ internal fun AssistantMessageBubble(content: String, style: ThemeStyle, modifier
     }
     Column {
         val fallback=if(renderTheme().operit.enabled&&renderTheme().operit.s("chat_style")=="bubble")MaterialTheme.colorScheme.surfaceContainer else Color.Transparent
-        if (style.present) ThemeSurface(style, capped, fallback, 20f) {
-            MarkdownBody(content, Modifier.padding(start=(style.number("paddingX",0f..64f)?:12f).dp,
-                end=(style.number("paddingRight",0f..64f)?:style.number("paddingX",0f..64f)?:12f).dp,
-                top=(style.number("paddingY",0f..64f)?:8f).dp,bottom=(style.number("paddingY",0f..64f)?:8f).dp), style)
-        } else Box(capped) { MarkdownBody(content, theme = style) }
+        Box {
+            if (style.present) ThemeSurface(style, capped, fallback, 20f) {
+                MarkdownBody(content, Modifier.padding(start=(style.number("paddingX",0f..64f)?:12f).dp,
+                    end=(style.number("paddingRight",0f..64f)?:style.number("paddingX",0f..64f)?:12f).dp,
+                    top=(style.number("paddingY",0f..64f)?:8f).dp,bottom=(style.number("paddingY",0f..64f)?:8f).dp), style)
+            } else Box(capped) { MarkdownBody(content, theme = style) }
+            amoreStyle()?.let { AmoreThemeOrnament(it,
+                Modifier.align(Alignment.TopStart).offset(x = (-5).dp, y = (-5).dp)) }
+        }
         MarkdownCodeActions(content)
     }
 }

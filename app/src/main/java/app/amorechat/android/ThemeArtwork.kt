@@ -192,7 +192,7 @@ internal fun ThemeBackground(style: ThemeStyle, modifier: Modifier, fallback: Co
     // the safe-drawing area would restart the gradient and seam against the
     // status/navigation bar strips, so only studio draft previews paint locally.
     AmoreStyles.forConfig(config)?.let { style ->
-        if (config !== ThemeManager.config) AmoreThemedBackground(style, modifier)
+        if (config !== ThemeManager.config) AmoreThemedBackground(style, modifier, windowAligned = false)
         return
     }
     val alpha = style.alpha ?: 1f

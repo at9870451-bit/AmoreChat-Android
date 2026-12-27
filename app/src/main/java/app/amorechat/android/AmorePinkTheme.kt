@@ -152,6 +152,10 @@ private val stickerCache = object : LruCache<String, ImageBitmap>(12 * 1024) {
         (value.width.toLong() * value.height * 4 / 1024).toInt().coerceAtLeast(1)
 }
 
+/** Width that keeps a sticker inside a maxWidth x maxHeight box. */
+internal fun stickerWidth(@DrawableRes res: Int, maxWidth: Dp, maxHeight: Dp): Dp =
+    minOf(maxWidth, maxHeight * (stickerAspect[res] ?: 1f))
+
 @Composable
 internal fun AmoreSticker(@DrawableRes res: Int, width: Dp, modifier: Modifier = Modifier) {
     val context = LocalContext.current.applicationContext
@@ -159,7 +163,11 @@ internal fun AmoreSticker(@DrawableRes res: Int, width: Dp, modifier: Modifier =
     // Bucket by sample step so near-identical sizes share one bitmap.
     val bucket = Integer.highestOneBit(targetPx).coerceAtLeast(32)
     val key = "$res:$bucket"
+    // produceState keeps the previous value when keys change: on a theme
+    // switch the old theme's bitmap would stay (串图) unless we always
+    // re-resolve for the new key, starting from that key's cache entry.
     val image by produceState<ImageBitmap?>(stickerCache.get(key), key) {
+        value = stickerCache.get(key)
         if (value == null) {
             value = withContext(Dispatchers.IO) {
                 runCatching {

@@ -21,9 +21,9 @@ import androidx.compose.ui.unit.sp
 internal fun IosSettingsGroup(title: String? = null, rows: @Composable ColumnScope.() -> Unit) {
     val style = amoreStyle()
     val themed = style != null
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!title.isNullOrBlank()) Row(
-            Modifier.padding(start = if (themed) 16.dp else 8.dp),
+            Modifier.padding(start = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -43,7 +43,7 @@ internal fun IosSettingsGroup(title: String? = null, rows: @Composable ColumnSco
                 Column(Modifier.fillMaxWidth(), content = rows)
             }
         } else {
-            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
+            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface) {
                 Column(Modifier.fillMaxWidth(), content = rows)
             }
         }
@@ -58,9 +58,9 @@ internal fun IosSettingsRow(icon: ImageVector, title: String, value: String = ""
     val style = amoreStyle()
     val themed = style != null
     Column {
-        Row(Modifier.fillMaxWidth().heightIn(min = if (themed) 58.dp else 54.dp).clickable(onClick = onClick)
-            .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (themed) 16.dp else 12.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = if (themed) 64.dp else 52.dp).clickable(onClick = onClick)
+            .padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             if (style != null && pinkLabel != null) AmoreThemedIconCircleText(style, pinkLabel, index)
             else if (style != null) AmoreThemedIconCircle(style, icon, index)
             else Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface)
@@ -68,7 +68,7 @@ internal fun IosSettingsRow(icon: ImageVector, title: String, value: String = ""
                 overflow = TextOverflow.Ellipsis,
                 color = style?.text ?: MaterialTheme.colorScheme.onSurface)
             if (value.isNotEmpty()) Text(value, Modifier.widthIn(max = 150.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+                color = style?.muted ?: MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (disclosure.isNotEmpty()) Icon(Icons.Outlined.KeyboardArrowRight, null,
                 Modifier.size(21.dp),
