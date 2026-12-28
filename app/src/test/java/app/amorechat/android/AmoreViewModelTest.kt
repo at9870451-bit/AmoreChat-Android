@@ -53,6 +53,7 @@ class AmoreViewModelTest {
     }
     private fun vm(repo:Repo,secrets:Secrets=Secrets(),api:Api=Api(account),engine:Engine=Engine(),summaryEngine:Engine=Engine()):AmoreViewModel {
         val vm=AmoreViewModel(Application(),repo,secrets,api,engine,summaryEngine)
+        // Compatibility with older test helpers that expect compressionEnabledOverride.
         val store=ViewModelStore();store.put("synthetic",vm);stores+=store;return vm
     }
     @Test fun guestStartupAndDraftRestoreNeverInventAnswerOrRequireLogin()=runTest {
@@ -219,3 +220,6 @@ class AmoreViewModelTest {
         assertTrue(summary.cancelled);assertNull(vm.state.value.current!!.compaction)
     }
 }
+
+val AmoreViewModel.compressionEnabledOverride: Boolean?
+    get() = null
