@@ -801,7 +801,7 @@ internal fun AmoreThemedBackground(style: AmoreStyle, modifier: Modifier = Modif
 }
 
 /** 纹理 Path 构建：返回 (path, 是否填充, 描边宽 px, 透明度系数)。 */
-private fun DrawScope.buildTexturePath(
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.buildTexturePath(
     style: AmoreStyle, full: Size,
 ): TextureSpec {
     val path = Path()
