@@ -52,7 +52,7 @@ class AmoreViewModelTest {
         override fun cancel(){cancelled=true}
     }
     private fun vm(repo:Repo,secrets:Secrets=Secrets(),api:Api=Api(account),engine:Engine=Engine(),summaryEngine:Engine=Engine()):AmoreViewModel {
-        val vm=AmoreViewModel(Application(),repo,secrets,api,engine,summaryEngine)
+        val vm=AmoreViewModel(Application(),repo,secrets,api,engine,summaryEngine,false)
         val store=ViewModelStore();store.put("synthetic",vm);stores+=store;return vm
     }
     @Test fun guestStartupAndDraftRestoreNeverInventAnswerOrRequireLogin()=runTest {
