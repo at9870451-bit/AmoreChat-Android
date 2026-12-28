@@ -18,12 +18,13 @@ class AmoreViewModel private constructor(application: Application,
     private val leaseBegin:((()->Unit)->Unit),private val leaseEnd:()->Unit,
     private val io:kotlin.coroutines.CoroutineContext, private val compute:kotlin.coroutines.CoroutineContext,
     private val summaryEngine: ChatEngine,
+    private val compressionEnabledOverride: Boolean? = null,
 ) : AndroidViewModel(application) {
     constructor(application:Application):this(application,LocalArchiveRepository(application),AndroidSecretStore(application),HttpAmoreApi(application),HttpChatEngine(application),
         { stop->ChatLeaseService.begin(application,stop) },{ ChatLeaseService.end(application) },Dispatchers.IO,Dispatchers.Default,HttpChatEngine(application))
     internal constructor(application:Application,repository:ArchiveRepository,secrets:SecretStore,api:AmoreApi,engine:ChatEngine,
-        summaryEngine:ChatEngine=HttpChatEngine(application)):
-        this(application,repository,secrets,api,engine,{ _-> },{},kotlin.coroutines.EmptyCoroutineContext,kotlin.coroutines.EmptyCoroutineContext,summaryEngine)
+        summaryEngine:ChatEngine=HttpChatEngine(application),compressionEnabledOverride:Boolean?=null):
+        this(application,repository,secrets,api,engine,{ _-> },{},kotlin.coroutines.EmptyCoroutineContext,kotlin.coroutines.EmptyCoroutineContext,summaryEngine,compressionEnabledOverride)
     private val mutable = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = mutable.asStateFlow()
     private val saves = Channel<Archive>(Channel.CONFLATED)
@@ -778,7 +779,9 @@ class AmoreViewModel private constructor(application: Application,
                     val lastUser = hiddenTrigger?.content ?: history.lastOrNull { it.role == "user" }?.content.orEmpty()
                     val prompt = library.injectionText(lastUser, stateNow.sessions, sessionId,
                         System.currentTimeMillis(), engineEnabled = engine)
-                    val summarySettings=SummaryPreferences.settings(stateNow.preferences.summaryJson,model)
+                    val summarySettings=if (compressionEnabledOverride == null)
+                        SummaryPreferences.settings(stateNow.preferences.summaryJson,model)
+                    else SummaryPreferences.settings(stateNow.preferences.summaryJson,model).copy(enabled=compressionEnabledOverride)
                     var out=ChatPolicy.outgoing(ContextCompactor.runtime(history,
                         stateNow.sessions.firstOrNull { it.id==sessionId }?.compaction,summarySettings))
                     if (engine && out.size > PersonaEngine.RECENT_HISTORY) {
