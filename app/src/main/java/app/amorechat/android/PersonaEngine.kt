@@ -61,7 +61,7 @@ internal object PersonaEngine {
                     val category = categories.firstOrNull { it.second.containsMatchIn(sentence) }
                         ?.first ?: continue
                     val who = if (message.role == "user") "主人" else "你"
-                    found += Item(message.createdAt, "【$category】$who说：$sentence")
+                    found += Item(message.createdAt, "【$category】$who说：" + sentence)
                 }
             }
             if (scanned > 4_000) break
