@@ -18,6 +18,7 @@ class AmoreViewModel private constructor(application: Application,
     private val leaseBegin:((()->Unit)->Unit),private val leaseEnd:()->Unit,
     private val io:kotlin.coroutines.CoroutineContext, private val compute:kotlin.coroutines.CoroutineContext,
     private val summaryEngine: ChatEngine,
+    compressionEnabledOverride: Boolean? = null,
 ) : AndroidViewModel(application) {
     constructor(application:Application):this(application,LocalArchiveRepository(application),AndroidSecretStore(application),HttpAmoreApi(application),HttpChatEngine(application),
         { stop->ChatLeaseService.begin(application,stop) },{ ChatLeaseService.end(application) },Dispatchers.IO,Dispatchers.Default,HttpChatEngine(application))
@@ -771,7 +772,9 @@ class AmoreViewModel private constructor(application: Application,
                     val lastUser = hiddenTrigger?.content ?: history.lastOrNull { it.role == "user" }?.content.orEmpty()
                     val prompt = library.injectionText(lastUser, stateNow.sessions, sessionId,
                         System.currentTimeMillis(), engineEnabled = engine)
-                    val summarySettings=SummaryPreferences.settings(stateNow.preferences.summaryJson,model)
+                    val summarySettings=SummaryPreferences.settings(stateNow.preferences.summaryJson,model).let {
+                        if (compressionEnabledOverride != null) it.copy(enabled = compressionEnabledOverride) else it
+                    }
                     var out=ChatPolicy.outgoing(ContextCompactor.runtime(history,
                         stateNow.sessions.firstOrNull { it.id==sessionId }?.compaction,summarySettings))
                     if (engine && out.size > PersonaEngine.RECENT_HISTORY) {
