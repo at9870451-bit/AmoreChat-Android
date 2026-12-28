@@ -464,15 +464,16 @@ private fun PhoneDesktop(vm: AmoreViewModel, mine: Boolean, personaName: String,
                     onLongClick = { onDeleteAiApp(app) })
             }
             // 玻璃图标网格：内置 + AI 应用，4 列
-            val cells: List<@Composable (Modifier) -> Unit> =
-                builtins.mapIndexed { index, desk ->
-                    { mod: Modifier -> DeskIconCell(desk.label, desk.icon, index, style, mod) { onOpen(desk.route) } }
-                } + iconApps.mapIndexed { index, app ->
-                    { mod: Modifier ->
-                        DeskIconCell(app.name, miniPhoneIcon(app.icon), builtins.size + index, style, mod,
-                            onLongClick = { onDeleteAiApp(app) }) { onOpen("ai:${app.id}") }
-                    }
+            val cells = ArrayList<@Composable (Modifier) -> Unit>()
+            for ((index, desk) in builtins.withIndex()) {
+                cells.add { mod: Modifier -> DeskIconCell(desk.label, desk.icon, index, style, mod) { onOpen(desk.route) } }
+            }
+            for ((index, app) in iconApps.withIndex()) {
+                cells.add { mod: Modifier ->
+                    DeskIconCell(app.name, miniPhoneIcon(app.icon), builtins.size + index, style, mod,
+                        onLongClick = { onDeleteAiApp(app) }) { onOpen("ai:${app.id}") }
                 }
+            }
             cells.chunked(4).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     row.forEach { cell -> cell(Modifier.weight(1f)) }
