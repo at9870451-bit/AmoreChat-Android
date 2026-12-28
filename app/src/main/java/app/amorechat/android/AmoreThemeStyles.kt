@@ -786,7 +786,7 @@ internal fun AmoreThemedBackground(style: AmoreStyle, modifier: Modifier = Modif
             center = Offset(full.width * style.glowCenterX, full.height * style.glowCenterY),
             radius = maxOf(full.width, full.height) * style.glowRadius,
         )
-        val texture = buildTexturePath(style, full)
+        val texture = with(this) { buildTexturePath(style, full) }
         onDrawBehind {
             translate(-origin.x, -origin.y) {
                 drawRect(gradient, size = full)
