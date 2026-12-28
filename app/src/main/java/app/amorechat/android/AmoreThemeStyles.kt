@@ -31,7 +31,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.GenericShape
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.Color
@@ -711,19 +710,24 @@ internal fun AmoreStyle.amoreShape(radius: Dp, kind: AmoreShapeKind = visual.sha
         AmoreShapeKind.LEAF -> RoundedCornerShape(
             topStart = radius * 1.6f, topEnd = radius * 0.22f,
             bottomEnd = radius * 1.6f, bottomStart = radius * 0.22f)
-        AmoreShapeKind.CUT -> GenericShape { size, _ ->
+        AmoreShapeKind.CUT -> object : Shape {
+            override fun createOutline(size: Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection): Outline = Outline.Generic(Path().apply {
             val c = minOf(size.minDimension * 0.30f, size.width * 0.16f)
             moveTo(c, 0f); lineTo(size.width, 0f); lineTo(size.width, size.height - c)
             lineTo(size.width - c, size.height); lineTo(0f, size.height); lineTo(0f, c)
             close()
+            })
         }
-        AmoreShapeKind.SLANT -> GenericShape { size, _ ->
+        AmoreShapeKind.SLANT -> object : Shape {
+            override fun createOutline(size: Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection): Outline = Outline.Generic(Path().apply {
             val s = minOf(size.width * 0.09f, size.height * 0.42f)
             moveTo(s, 0f); lineTo(size.width, 0f)
             lineTo(size.width - s, size.height); lineTo(0f, size.height)
             close()
+            })
         }
-        AmoreShapeKind.SHIELD -> GenericShape { size, _ ->
+        AmoreShapeKind.SHIELD -> object : Shape {
+            override fun createOutline(size: Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection): Outline = Outline.Generic(Path().apply {
             val w = size.width; val h = size.height
             val depth = minOf(h * 0.18f, w * 0.12f)
             val corner = minOf(w * 0.07f, h * 0.18f)
@@ -735,8 +739,10 @@ internal fun AmoreStyle.amoreShape(radius: Dp, kind: AmoreShapeKind = visual.sha
             lineTo(0f, corner)
             quadraticTo(0f, 0f, corner, 0f)
             close()
+            })
         }
-        AmoreShapeKind.ARCH -> GenericShape { size, _ ->
+        AmoreShapeKind.ARCH -> object : Shape {
+            override fun createOutline(size: Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection): Outline = Outline.Generic(Path().apply {
             val w = size.width; val h = size.height
             val rise = minOf(h * 0.26f, w * 0.16f)
             val corner = minOf(w * 0.06f, h * 0.16f)
@@ -748,6 +754,7 @@ internal fun AmoreStyle.amoreShape(radius: Dp, kind: AmoreShapeKind = visual.sha
             quadraticTo(w, rise * 0.35f, w / 2f, 0f)
             quadraticTo(0f, rise * 0.35f, 0f, rise)
             close()
+            })
         }
     }
 
