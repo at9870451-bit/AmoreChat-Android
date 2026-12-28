@@ -41,7 +41,8 @@ class ContextLibraryTest {
         assertNotNull(text)
         assertFalse(text!!.contains("旧对话"))
         assertFalse(text.contains("当前时间"))
-        assertFalse(text.contains("内容"))
+        // 启用的世界书每轮必注入：旧 worldBookCount=0 不再静默丢书。
+        assertTrue(text.contains("内容"))
     }
 
     @Test fun encodeDecodeKeepsFieldsAndSelection() {

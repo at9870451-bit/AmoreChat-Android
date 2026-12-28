@@ -29,27 +29,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.zIndex
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,6 +62,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -66,64 +74,149 @@ import java.util.Locale
 @Composable
 fun AmoreApp(vm: AmoreViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
-    var settings by rememberSaveable { mutableStateOf(false) }
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    // JSON decode on every recomposition (each keystroke/stream tick) is waste;
+    // it only depends on the stored context document.
+    val themeTarget=remember(state.preferences.contextJson) {
+        ContextLibrary.decode(state.preferences.contextJson).selectedPersonaId
+    }
+    LaunchedEffect(themeTarget,state.loading) { if(!state.loading)ThemeManager.selectTarget(themeTarget) }
+    LaunchedEffect(state.account?.id, state.loading, lifecycle) {
+        if (!state.loading) ThemeManager.selectAccount(state.account?.id)
+        if (!state.loading && lifecycle.isAtLeast(Lifecycle.State.RESUMED)) {
+            ThemeManager.expire()
+            vm.refreshThemes()
+            while (true) { delay(60_000); ThemeManager.expire() }
+        }
+    }
+    // 底部 4 tab：0 会话 / 1 市场 / 2 小手机 / 3 设置。聊天层常驻组合，
+    // 市场/小手机/设置只是覆盖层，切 tab 不销毁会话状态（草稿/滚动/抽屉都在）。
+    var tab by rememberSaveable { mutableIntStateOf(0) }
     var models by rememberSaveable { mutableStateOf(false) }
     var picker by remember { mutableStateOf(false) }
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
-    var market by rememberSaveable { mutableStateOf(false) }
     var contextPage by rememberSaveable { mutableStateOf("") }
     val keyboard=LocalSoftwareKeyboardController.current
     val focus=LocalFocusManager.current
     val density=LocalDensity.current
     val scope = rememberCoroutineScope()
-    val width = minOf(340.dp, LocalConfiguration.current.screenWidthDp.dp * 0.783f)
-    BackHandler(enabled = market || models || contextPage.isNotBlank() || (!settings && drawerOpen)) {
-        when { market -> market = false; models -> models = false; contextPage.isNotBlank() -> contextPage = ""; else -> drawerOpen = false }
+    // 抽屉宽约 82% 屏宽，聊天卡右移后右侧露出约 18%。
+    val width = minOf(360.dp, LocalConfiguration.current.screenWidthDp.dp * 0.82f)
+    val drawerProgress = animateFloatAsState(
+        targetValue = if (drawerOpen) 1f else 0f,
+        animationSpec = tween(280, easing = FastOutSlowInEasing),
+        label = "drawer",
+    )
+    val drawerPx = with(density) { width.toPx() }
+    val drawerVisible by remember { derivedStateOf { drawerProgress.value > 0.001f } }
+    var drawerDrag by remember { mutableFloatStateOf(0f) }
+    // 设置 tab 的返回由 SettingsUi/IosSettingsSheet 自己处理（子页→首页→会话）；
+    // 模型/人设/世界书覆盖层各有 BackHandler。这里只管市场 tab 与侧栏抽屉。
+    BackHandler(enabled = tab == 1 || tab == 2 || (tab == 0 && !models && contextPage.isBlank() && drawerOpen)) {
+        if (tab == 1 || tab == 2) tab = 0 else drawerOpen = false
     }
-    LaunchedEffect(drawerOpen,settings,models,market,contextPage) { if(drawerOpen||settings||models||market||contextPage.isNotBlank()) { keyboard?.hide();focus.clearFocus() } }
+    LaunchedEffect(drawerOpen,tab,models,contextPage) { if(drawerOpen||tab!=0||models||contextPage.isNotBlank()) { keyboard?.hide();focus.clearFocus() } }
+    // 自主模式：切到聊天/小手机时检查到期生成；横幅点开深链跳小手机 tab。
+    LaunchedEffect(tab) { if (tab == 0 || tab == 2) vm.checkAutonomous() }
+    LaunchedEffect(state.phoneDeepLink?.nonce) {
+        if (state.phoneDeepLink != null) { tab = 2; drawerOpen = false }
+    }
     AmoreTheme(state.preferences) {
+      OperitSystemBars(ThemeManager.config)
       AppLanguage(state.preferences.language) {
        val speech=rememberSpeechController(state.preferences,state.currentSessionId)
-       LaunchedEffect(drawerOpen,settings,models,market,contextPage) { if(drawerOpen||settings||models||market||contextPage.isNotBlank())speech.stop() }
+       LaunchedEffect(drawerOpen,tab,models,contextPage) { if(drawerOpen||tab!=0||models||contextPage.isNotBlank())speech.stop() }
        CompositionLocalProvider(LocalSpeechController provides speech) {
+        val backdrop=rememberOperitBackdrop()
+        CompositionLocalProvider(LocalOperitBackdrop provides backdrop) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-                // Festival ambience sits above the canvas but below all controls,
-                // so it never steals input from the composer or message list.
-                ThemeAmbient(Modifier.fillMaxSize().zIndex(-1f))
-                when {
-                    contextPage == "persona" -> PersonaScreen(vm) { contextPage = "" }
-                    contextPage == "worldbook" -> WorldBookScreen(vm) { contextPage = "" }
-                    market -> MarketScreen(vm, state) { market = false }
-                    models -> ModelsUi(vm, state) { models = false }
-                    settings -> SettingsUi(vm, state, onClose = { settings = false })
-                    else -> BoxWithConstraints(Modifier.fillMaxSize()) {
-                        val full=maxWidth
-                        val offset by animateDpAsState(if(drawerOpen)width else 0.dp,tween(270),label="drawer")
-                        Box(Modifier.width(width).fillMaxHeight().background(MaterialTheme.colorScheme.background).zIndex(if (drawerOpen) 2f else 0f)) {
-                            HistoryDrawer(vm,state,onSelect={drawerOpen=false},onSettings={settings=true;drawerOpen=false})
-                        }
-                        var drag by remember { mutableFloatStateOf(0f) }
-                        var allowed by remember { mutableStateOf(false) }
-                        val darkCanvas = MaterialTheme.colorScheme.background.luminance() < 0.5f
-                        val previewColor = if (darkCanvas) Color(0xFF1E1E1E) else Color(0xFFF5F5F5)
-                        val previewLine = if (darkCanvas) Color(0xFF424242) else Color(0xFFD9D9D9)
-                        Surface(color=if(drawerOpen) previewColor else MaterialTheme.colorScheme.background,
-                            shape=RoundedCornerShape(if(drawerOpen)38.dp else 0.dp),
-                            modifier=Modifier.offset(x=offset).requiredWidth(full).fillMaxHeight()
-                                .padding(top=if(drawerOpen)36.dp else 0.dp, bottom=if(drawerOpen)20.dp else 0.dp)
-                                .then(if(drawerOpen) Modifier.border(0.5.dp, previewLine.copy(alpha=0.42f),
-                                    RoundedCornerShape(38.dp)) else Modifier)
-                                .pointerInput(drawerOpen) {
-                                    detectHorizontalDragGestures(
-                                        onDragStart={ allowed=drawerOpen||it.x<with(density){32.dp.toPx()};drag=0f },
-                                        onDragEnd={if(allowed) { if(drag>with(density){80.dp.toPx()})drawerOpen=true; if(drag< -with(density){72.dp.toPx()})drawerOpen=false }},
-                                        onHorizontalDrag={change,amount->if(allowed){drag+=amount;change.consume()}})
-                                }) {
+            Box(Modifier.fillMaxSize()) {
+            // 蜜桃/御姐 edge-to-edge：渐变画满全屏（含状态栏/导航栏区域，系统栏
+            // 透明见 OperitSystemBars），内容仍在 safeDrawingPadding 内。
+            amoreStyle()?.let { AmoreThemedBackground(it, Modifier.fillMaxSize()) }
+            OperitStatusBarPaint(ThemeManager.config)
+            var openedMiniApp by remember { mutableStateOf<MiniAppLaunch?>(null) }
+            val miniLauncher = remember { { launch: MiniAppLaunch -> openedMiniApp = launch } }
+            val onModels = remember { { models = true } }
+            val onHistory = remember { { drawerOpen = true } }
+            val onPersona = remember { { contextPage = "persona" } }
+            val onWorldBook = remember { { contextPage = "worldbook" } }
+            val onMute = remember(vm) { { vm.preferences { it.copy(muted = !it.muted) } } }
+            val onNew = remember(vm) { { vm.newSession() } }
+            CompositionLocalProvider(LocalMiniAppLauncher provides miniLauncher) {
+            // 抽屉在底层（fix1 原抽屉：主题渐变波点背景、顶部搜索胶囊、
+            // 会话列表、底部访客行），聊天整页（含底部 tab）右移+微缩成
+            // 圆角卡盖在上面，右侧露出约 18%。动画每帧只改 graphicsLayer，
+            // 不触发整页重组/重排。
+            val drawerThemeStyle = amoreStyle()
+            if (drawerVisible) Box(Modifier.fillMaxSize().zIndex(0f)
+                .background(drawerThemeStyle?.sheetBackground
+                    ?: MaterialTheme.colorScheme.background)
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { drawerDrag = 0f },
+                        onDragEnd = { if (drawerDrag < -with(density) { 72.dp.toPx() }) drawerOpen = false },
+                        onHorizontalDrag = { change, amount -> drawerDrag += amount; change.consume() })
+                }) {
+                // fix1 原版抽屉背景层：主题渐变+波点/纹理（windowAligned=false，
+                // 在抽屉层内起渐变），其上叠 sidebar 主题背景；主题生效时
+                // ThemeBackground 直接返回不重画，非主题时由它画 sidebar。
+                if (drawerThemeStyle != null) AmoreThemedBackground(drawerThemeStyle, Modifier.matchParentSize(), windowAligned = false)
+                val drawer = ThemeManager.config.navigation.child("drawer")
+                ThemeBackground(ThemeManager.config.page("sidebar"), Modifier.matchParentSize(),
+                    drawer.color("bg", MaterialTheme.colorScheme.background))
+                Box(Modifier.width(width).fillMaxHeight().safeDrawingPadding()) {
+                    CompositionLocalProvider(LocalContentColor provides drawer.color("fg", MaterialTheme.colorScheme.onBackground)) {
+                        if(ThemeManager.config.operit.b("navigation_drawer_water_glass")&&android.os.Build.VERSION.SDK_INT>=33)
+                            OperitGlassLayer("water",Modifier.matchParentSize(),0f)
+                        HistoryDrawer(vm,state,onSelect={drawerOpen=false},onSettings={tab=3;drawerOpen=false})
+                    }
+                }
+            }
+            Box(Modifier.fillMaxSize().zIndex(1f)
+                .graphicsLayer {
+                    val progress = drawerProgress.value
+                    translationX = progress * drawerPx
+                    scaleX = 1f - 0.02f * progress
+                    scaleY = 1f - 0.045f * progress
+                    shape = RoundedCornerShape(28.dp * progress)
+                    clip = progress > 0.001f
+                    shadowElevation = 14.dp.toPx() * progress
+                }
+                .background(drawerThemeStyle?.sheetBackground
+                    ?: MaterialTheme.colorScheme.background)) {
+            drawerThemeStyle?.let { AmoreThemedBackground(it, Modifier.fillMaxSize(), windowAligned = false) }
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            // imePadding 只加在内容区：键盘升起时输入栏贴键盘上沿，
+            // 底部 tab 栏留在原位被键盘盖住，不被顶起。
+            Box(Modifier.weight(1f).fillMaxWidth().imePadding()) {
+                    // 聊天主页常驻组合：切到市场/设置 tab 时只被覆盖层盖住，
+                    // 不销毁组合，会话草稿/滚动位置/抽屉状态全部保留。
+                    val overlayOpen = tab != 0 || models || contextPage.isNotBlank()
+                    Box(Modifier.fillMaxSize()
+                        .graphicsLayer { alpha = if (overlayOpen) 0f else 1f }
+                        .then(if (overlayOpen)
+                            Modifier.clearAndSetSemantics { } else Modifier)) {
+                        val themeStyle = amoreStyle()
+                        val themedTheme = themeStyle != null
+                        Surface(color = if (themedTheme) Color.Transparent
+                                else MaterialTheme.colorScheme.background,
+                            shape = RoundedCornerShape(0.dp),
+                            modifier = Modifier.fillMaxSize().zIndex(0f)) {
+                            Box(Modifier.fillMaxSize()) {
+                            val cfg = ThemeManager.config
+                            val headerBackdrop = rememberOperitBackdrop()
+                            val overlayHeader = cfg.operit.b("chat_header_overlay_mode") && cfg.operit.b("chat_header_transparent")
+                            // Capture wallpaper and content, excluding the header itself.
+                            // Both local glass controls sample this layer without recursion.
+                            // Pink/yujie header is a solid capsule: skip backdrop capture.
+                            Box(Modifier.fillMaxSize().then(if (themedTheme) Modifier else Modifier.operitCapture(headerBackdrop))) {
+                            ThemeBackground(cfg.page("chat"), Modifier.matchParentSize(), MaterialTheme.colorScheme.background,
+                                cfg.assets.text("background"))
+                            ThemeAmbient(Modifier.matchParentSize(), themedEnabled = state.preferences.themeAmbient)
+                            FestivalSplash(cfg, Modifier.matchParentSize())
                             Column(Modifier.fillMaxSize()) {
-                                ChatHeader(state,onHistory={drawerOpen=true},onModel={picker=true},onNew=vm::newSession,
-                                    onMarket={market=true}, onPersona={contextPage="persona"}, onWorldBook={contextPage="worldbook"},
-                                    onMute={vm.preferences { it.copy(muted=!it.muted) }})
+                                if (!overlayHeader) Spacer(Modifier.height(56.dp))
                                 state.currentMarketTitle?.let { title ->
                                     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -136,16 +229,78 @@ fun AmoreApp(vm: AmoreViewModel) {
                                         }
                                     }
                                 }
+                                // 远程公告横幅（info 级）：可关闭，已读不重复；重要级走弹窗。
+                                state.announcements.firstOrNull {
+                                    it.level !in setOf("important", "warning", "error", "high", "urgent")
+                                }?.let { announcement ->
+                                    AnnouncementBanner(announcement) {
+                                        vm.dismissAnnouncement(announcement.id)
+                                    }
+                                }
                                 Transcript(vm,state,Modifier.weight(1f))
-                                Composer(vm,state,onModels={models=true})
+                                Composer(vm,state,onModels=onModels)
                             }
-                            if(drawerOpen)Box(Modifier.fillMaxSize().clickable { drawerOpen=false })
+                            }
+                            ChatHeader(muted=state.preferences.muted, loading=state.loading,
+                                generating=state.generating, backdrop=headerBackdrop,onHistory=onHistory,
+                                onNew=onNew, onPersona=onPersona,
+                                onWorldBook=onWorldBook, onMute=onMute)
+                            }
+                        }
+                    }
+                    // 覆盖层（市场/设置 tab 与二级页）：盖住常驻聊天层并吞掉
+                    // 空白处触摸，聊天组合不销毁。二级页优先于 tab 页。
+                    when {
+                        contextPage == "persona" -> OverlayPage { PersonaScreen(vm) { contextPage = "" } }
+                        contextPage == "worldbook" -> OverlayPage { WorldBookScreen(vm) { contextPage = "" } }
+                        models -> OverlayPage { ModelsUi(vm, state) { models = false } }
+                        tab == 1 -> OverlayPage { MarketScreen(vm, state, onClose = { tab = 0 }, onOpenSettings = { tab = 3 }) }
+                        tab == 2 -> OverlayPage { PhoneScreen(vm, state, onOpenPersona = { contextPage = "persona" }) }
+                        tab == 3 -> OverlayPage { SettingsUi(vm, state, onClose = { tab = 0 }) }
+                    }
+                // 自主模式横幅：TA 刚生成了内容，点开进小手机对应页，12 秒自动收起。
+                state.autonomousBanner?.let { banner ->
+                    LaunchedEffect(banner.at) {
+                        delay(12_000)
+                        vm.dismissAutonomousBanner()
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shadowElevation = 8.dp,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                            .padding(top = 52.dp, start = 16.dp, end = 16.dp)
+                            .fillMaxWidth().zIndex(6f)
+                            .clickable { vm.openAutonomousBanner() }
+                            .testTag("autonomous.banner")) {
+                        Row(Modifier.padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(banner.text, fontSize = 15.sp,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                Text(tr("点开去小手机看看"), fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            }
+                            IconButton(onClick = { vm.dismissAutonomousBanner() }) {
+                                Icon(Icons.Outlined.Close, tr("关闭"),
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                            }
                         }
                     }
                 }
                 if (picker) ModelPicker(state, onDismiss = { picker = false }, onSelect = {
                     vm.selectModel(it); picker = false
                 }, onManage = { picker = false; models = true })
+                // 远程公告弹窗（important/warning/error 级）：关闭记已读不重复。
+                state.announcements.firstOrNull {
+                    it.level in setOf("important", "warning", "error", "high", "urgent")
+                }?.let { announcement ->
+                    AnnouncementDialog(announcement) { vm.dismissAnnouncement(announcement.id) }
+                }
                 if (state.notice.isNotBlank()) {
                     AlertDialog(onDismissRequest = vm::dismissNotice, title = { Text(tr("提示")) },
                         text = { Text(state.notice) }, confirmButton = {
@@ -170,47 +325,173 @@ fun AmoreApp(vm: AmoreViewModel) {
                         })
                 }
             }
+            val onTabSelect = remember { { selected: Int ->
+                tab = selected
+                if (selected != 0) drawerOpen = false
+            } }
+            AmoreBottomTabs(tab, onTabSelect)
+            }
+            }
+            // 左缘 16dp 拖拽条：右滑开抽屉（只占最左缘，不挡顶栏菜单钮点按）。
+            if (!drawerOpen && tab == 0 && !models && contextPage.isBlank()) Box(Modifier.align(Alignment.CenterStart).width(16.dp)
+                .fillMaxHeight().zIndex(2f)
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { drawerDrag = 0f },
+                        onDragEnd = { if (drawerDrag > with(density) { 56.dp.toPx() }) drawerOpen = true },
+                        onHorizontalDrag = { change, amount -> drawerDrag += amount; change.consume() })
+                })
+            // 露出的聊天卡：点按或左滑关闭抽屉，同时挡住聊天层触摸。
+            if (drawerVisible) Box(Modifier.fillMaxSize().zIndex(2f)
+                .padding(start = width)
+                .semantics { contentDescription = tr("关闭历史对话") }
+                .clickable { drawerOpen = false }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { drawerDrag = 0f },
+                        onDragEnd = { if (drawerDrag < -with(density) { 56.dp.toPx() }) drawerOpen = false },
+                        onHorizontalDrag = { change, amount -> drawerDrag += amount; change.consume() })
+                })
+            }
+            openedMiniApp?.let { launch ->
+                MiniAppActivity.open(LocalContext.current, launch)
+                openedMiniApp = null
+            }
+            }
+        }
         }
        }
       }
     }
 }
 
+/** 覆盖页容器：铺满内容区并吞掉空白处触摸，避免点穿到常驻聊天层。 */
 @Composable
-private fun ChatHeader(state: AppState, onHistory: () -> Unit, onModel: () -> Unit, onNew: () -> Unit, onMarket: () -> Unit, onPersona: () -> Unit, onWorldBook: () -> Unit, onMute:()->Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.68f)),
-            modifier = Modifier.size(44.dp).clickable(onClick = onHistory)) {
-            Box(contentAlignment = Alignment.Center) { MenuLines(MaterialTheme.colorScheme.onSurface) }
+private fun OverlayPage(content: @Composable () -> Unit) {
+    val interactions = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Box(Modifier.fillMaxSize()
+        .clickable(interactionSource = interactions, indication = null) { }) {
+        content()
+    }
+}
+
+/**
+ * 底部 4 tab 窄胶囊栏：会话 / 市场 / 小手机 / 设置，图标 + 小字。玻璃质感：
+ * 半透明毛玻璃底+白高光描边+阴影，主题渐变从栏下透出，选中胶囊主色玻璃。
+ * 保留原胶囊样式（主题底/虚线边/选中主色胶囊），宽度放宽到约 80% 屏宽、
+ * 高 52dp 适配 4 个；图标 20dp、小字 10sp，选中胶囊收紧。
+ * 蜜桃白粉底粉虚线边、选中主粉底白图标；御姐深色底金虚线边、选中酒红底
+ * 奶白图标；其它主题 surface 底。入参只有 tab 与稳定回调，聊天流式/打字
+ * 重组时可跳过本栏重组；切 tab 只换覆盖层，聊天层常驻不重建（见 AmoreApp）。
+ */
+@Composable
+private fun AmoreBottomTabs(tab: Int, onSelect: (Int) -> Unit) {
+    val style = amoreStyle()
+    val items = remember {
+        listOf(
+            Triple(Icons.Outlined.ChatBubbleOutline, "会话", "bottom.tab.chat"),
+            Triple(Icons.Outlined.Storefront, "市场", "bottom.tab.market"),
+            Triple(Icons.Outlined.Smartphone, "小手机", "bottom.tab.phone"),
+            Triple(Icons.Outlined.Settings, "设置", "bottom.tab.settings"),
+        )
+    }
+    // tab 与主题异形解耦：任何主题完整胶囊，斜切/盾形/尖拱不再把图标切出框；
+    // 玻璃底透出主题渐变，主题特色只留 tint 与边框（虚线/霓虹/双线）。
+    val pillShape = RoundedCornerShape(percent = 50)
+    Box(Modifier.fillMaxWidth().padding(vertical = 5.dp), contentAlignment = Alignment.Center) {
+    Row(
+        Modifier.fillMaxWidth(0.8f).testTag("bottom.tabs")
+            .height(52.dp)
+            .then(style?.let { Modifier.amoreGlass(it, 26.dp, AmoreShapeKind.ROUND, elevation = 8.dp) }
+                ?: Modifier.amoreGlass(MaterialTheme.colorScheme.surfaceContainer, 26.dp,
+                    dark = MaterialTheme.colorScheme.background.luminance() < 0.5f, elevation = 8.dp))
+            .then(style?.let { Modifier.amoreThemedDashed(it, 26.dp, AmoreShapeKind.ROUND) }
+                ?: Modifier.border(0.65.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(26.dp)))
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items.forEachIndexed { index, (icon, label, tag) ->
+            val selected = tab == index
+            val pillBg = when {
+                !selected -> Color.Transparent
+                style != null -> style.primary
+                else -> MaterialTheme.colorScheme.primary
+            }
+            val fg = when {
+                selected -> style?.selectedFg ?: Color.White
+                style != null -> style.accentText
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Column(
+                Modifier.weight(1f).fillMaxHeight().padding(horizontal = 2.dp).testTag(tag)
+                    .then(if (selected) Modifier.amoreGlass(pillBg, 23.dp,
+                        dark = style?.dark ?: false, shape = pillShape, elevation = 3.dp)
+                        else Modifier.clip(pillShape))
+                    .semantics { this.selected = selected; contentDescription = tr(label) }
+                    .clickable(role = Role.Tab) { onSelect(index) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(icon, null, Modifier.size(20.dp), tint = fg)
+                Text(tr(label), fontSize = 10.sp, lineHeight = 12.sp, color = fg, maxLines = 1)
+            }
         }
-        if (state.current?.messages.orEmpty().isNotEmpty()) {
-            Box(Modifier.weight(1f).heightIn(min = 44.dp).clickable(onClick = onModel), contentAlignment = Alignment.CenterStart) {
-                Text(state.current?.title ?: "新对话", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    fontSize = 16.sp, style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onBackground)
+    }
+    }
+}
+
+@Composable
+private fun ChatHeader(muted: Boolean, loading: Boolean, generating: Boolean, backdrop: OperitBackdrop,
+                       onHistory: () -> Unit, onNew: () -> Unit,
+                       onPersona: () -> Unit, onWorldBook: () -> Unit,
+                       onMute: () -> Unit) {
+    val config = ThemeManager.config
+    val nav = config.navigation
+    val iconStyle = config.icons
+    val o = config.operit
+    val title = o.s("custom_chat_title").trim()
+    val color = nav.color("fg", MaterialTheme.colorScheme.onSurface)
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val tint = if (o.explicitBoolean("use_custom_app_bar_color") == true &&
+        !o.b("toolbar_transparent") && !o.b("chat_header_transparent"))
+        parseThemeColor(o.color("custom_app_bar_color")) ?: Color.Transparent else Color.Transparent
+    val size = (iconStyle.number("size", 10f..32f) ?: 22f).coerceAtMost(24f)
+    // Paint only the circle and shared capsule. This row has no background,
+    // even when a previously saved theme opted into a custom toolbar color.
+    Row(Modifier.testTag("chat.header").fillMaxWidth().height(56.dp)
+        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        HeaderGlassSurface(backdrop, dark, tint, Modifier.size(44.dp).testTag("chat.header.menu.glass")) {
+            HeaderGlassAction(tr("打开历史对话"), "chat.header.history", onClick = onHistory) {
+                MenuLines(iconStyle.color("historyTint", iconStyle.color("tint", color)))
             }
-        } else Spacer(Modifier.weight(1f))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(1.dp),
-            modifier = Modifier.height(44.dp).clip(RoundedCornerShape(22.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .border(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.68f), RoundedCornerShape(22.dp))) {
-            IconButton(onClick = onMute, modifier = Modifier.size(44.dp)) {
-                Icon(if (state.preferences.muted) Icons.Outlined.VolumeOff else Icons.Filled.VolumeUp,
-                    if (state.preferences.muted) "开启朗读" else "静音朗读", Modifier.size(19.dp))
-            }
-            var newMenu by remember { mutableStateOf(false) }
-            Box {
-                IconButton(onClick = { newMenu = true }, enabled = !state.loading && !state.generating,
-                    modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Outlined.AddComment, "新建对话或打开市场", Modifier.size(20.dp))
+        }
+        if (o.enabled && title.isNotBlank()) Text(title, Modifier.weight(1f).padding(horizontal = 12.dp),
+            maxLines = 1, overflow = TextOverflow.Ellipsis, color = color,
+            style = MaterialTheme.typography.titleMedium)
+        else Spacer(Modifier.weight(1f))
+        HeaderGlassSurface(backdrop, dark, tint, Modifier.size(width = 88.dp, height = 44.dp)
+            .testTag("chat.header.actions.glass")) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                HeaderGlassAction(tr(if (muted) "开启朗读" else "静音朗读"),
+                    "chat.header.reader", onClick = onMute) {
+                    Icon(if (muted) Icons.Outlined.VolumeOff else Icons.Filled.VolumeUp,
+                        null, Modifier.size(size.dp), tint = iconStyle.color("tint", color))
                 }
-                DropdownMenu(newMenu, { newMenu = false }) {
-                    DropdownMenuItem(text = { Text(tr("新建对话")) }, onClick = { newMenu = false; onNew() })
-                    DropdownMenuItem(text = { Text(tr("人设")) }, onClick = { newMenu = false; onPersona() })
-                    DropdownMenuItem(text = { Text(tr("世界书")) }, onClick = { newMenu = false; onWorldBook() })
-                    DropdownMenuItem(text = { Text(tr("人设与世界书市场")) }, onClick = { newMenu = false; onMarket() })
+                var newMenu by remember { mutableStateOf(false) }
+                Box {
+                    HeaderGlassAction(tr("新建对话"), "chat.header.new",
+                        enabled = !loading && !generating, onClick = { newMenu = true }) {
+                        NewConversationGlyph(iconStyle.color("tint", color), Modifier.size((size + 2f).dp))
+                    }
+                    AmoreDropdownMenu(newMenu, { newMenu = false }) {
+                        AmorePinkMenuItem(tr("新建对话"), Icons.Outlined.AddComment, 0) { newMenu = false; onNew() }
+                        AmorePinkMenuDivider()
+                        AmorePinkMenuItem(tr("人设"), Icons.Outlined.Face, 1) { newMenu = false; onPersona() }
+                        AmorePinkMenuDivider()
+                        AmorePinkMenuItem(tr("世界书"), Icons.Outlined.MenuBook, 2) { newMenu = false; onWorldBook() }
+                        // 市场入口只在底部 tab，聊天页右上不再放市场。
+                    }
                 }
             }
         }
@@ -240,93 +521,70 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
     val sessions = remember(state.sessions) {
         state.sessions.sortedWith(compareByDescending<ChatSession> { it.pinned }.thenByDescending { it.updatedAt })
     }
-    val groups = remember(sessions) { sessions.groupBy { sessionGroup(it) } }
+    val groups = remember(sessions) {
+        val today = java.time.LocalDate.now()
+        val zone = java.time.ZoneId.systemDefault()
+        sessions.groupBy { sessionGroup(it, today, zone) }
+    }
+    val firstGroup = groups.keys.firstOrNull()
+    val drawerDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val drawerStyle = amoreStyle()
+    val selectedColor = drawerStyle?.selectedRow
+        ?: if (drawerDark) Color(0xFF272E3F) else Color(0xFFE8F2FF)
     Column(Modifier.fillMaxSize()) {
         // iOS search is a capsule button that pushes a full-screen search view,
         // not an always-focused text field inside the drawer.
-        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 26.dp, top = 12.dp)
-            .heightIn(min = 48.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surface)
-            .border(0.55.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), RoundedCornerShape(50))
+        Box(Modifier.fillMaxWidth().padding(start = 18.dp, end = 22.dp, top = 4.dp)
+            .height(44.dp).clip(RoundedCornerShape(50))
+            .background(drawerStyle?.let { it.card.copy(alpha = it.searchCardAlpha) }
+                ?: MaterialTheme.colorScheme.surfaceVariant)
+            .then(drawerStyle?.let { Modifier.amoreThemedDashed(it, 22.dp) }
+                ?: Modifier.border(0.55.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), RoundedCornerShape(50)))
             .clickable { searchOpen = true }.padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Outlined.Search, null, Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(tr("搜索对话内容…"), fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("搜索对话内容…"), fontSize = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(start = 10.dp, end = 20.dp, top = 12.dp, bottom = 12.dp)) {
+            contentPadding = PaddingValues(start = 10.dp, end = 18.dp, top = 2.dp, bottom = 6.dp)) {
             if (sessions.isEmpty()) item(key = "empty") {
                 Text(tr("暂无历史对话"), Modifier.padding(start = 6.dp, top = 20.dp), fontSize = 16.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             groups.forEach { (group, members) ->
                 item(key = "group-$group") {
-                    Row(Modifier.fillMaxWidth().heightIn(min = if (group == groups.keys.first()) 44.dp else 28.dp)
-                        .padding(top = if (group == groups.keys.first()) 0.dp else 16.dp),
+                    Row(Modifier.fillMaxWidth().heightIn(min = if (group == firstGroup) 34.dp else 28.dp)
+                        .padding(top = if (group == firstGroup) 0.dp else 10.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text(tr(group), Modifier.weight(1f).padding(start = 6.dp), fontSize = 13.sp,
+                        Text(tr(group), Modifier.weight(1f).padding(start = 8.dp), fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (group == groups.keys.first()) IconButton(onClick = { managing = !managing },
+                        if (group == firstGroup) IconButton(onClick = { managing = !managing },
                             modifier = Modifier.size(44.dp)) {
-                            Icon(if (managing) Icons.Outlined.CheckCircle else Icons.Outlined.FormatListBulleted,
+                            Icon(if (managing) Icons.Outlined.CheckCircle else Icons.Outlined.Tune,
                                 tr(if (managing) "完成管理" else "管理对话"), Modifier.size(17.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
-                items(members, key = { it.id }) { session ->
-                    var menu by remember { mutableStateOf(false) }
-                    val active = session.id == state.currentSessionId
-                    val darkCanvas = MaterialTheme.colorScheme.background.luminance() < 0.5f
-                    val selectedColor = if (darkCanvas) Color(0xFF272E3F) else Color(0xFFE8F2FF)
-                    val swipe = rememberSwipeToDismissBoxState(
-                        confirmValueChange = { it == SwipeToDismissBoxValue.EndToStart },
-                        positionalThreshold = { it * 0.32f })
-                    LaunchedEffect(swipe.currentValue) {
-                        if (swipe.currentValue == SwipeToDismissBoxValue.EndToStart) {
-                            deleting = session; swipe.reset()
-                        }
-                    }
-                    SwipeToDismissBox(state = swipe, enableDismissFromStartToEnd = false,
-                        backgroundContent = {
-                            // The dismiss background is painted behind every resting row.
-                            // Keep it transparent until the row is actually dragged, so
-                            // unselected conversations show the drawer canvas unchanged.
-                            if (swipe.progress > 0.001f) Box(Modifier.fillMaxSize()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh))
-                        }) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(16.dp))
-                            .background(if (active) selectedColor else MaterialTheme.colorScheme.background)
-                            .combinedClickable(enabled = !state.generating, onClick = {
-                                vm.selectSession(session.id)
-                                if (!state.generating && vm.state.value.currentSessionId == session.id) onSelect()
-                            }, onLongClick = { menu = true }).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (session.pinned) Icon(Icons.Filled.PushPin, "已置顶", Modifier.size(13.dp),
-                                tint = MaterialTheme.colorScheme.primary)
-                            Text(session.title.ifBlank { tr("新对话") }, Modifier.weight(1f), maxLines = 1,
-                                overflow = TextOverflow.Ellipsis, fontSize = 16.sp,
-                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                            if (active || managing) Box {
-                                IconButton(onClick = { menu = true }, modifier = Modifier.size(44.dp)) {
-                                    Icon(Icons.Outlined.MoreHoriz, tr("管理对话"), Modifier.size(20.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                DropdownMenu(menu, { menu = false }) {
-                                    DropdownMenuItem(text = { Text(if (session.pinned) "取消置顶" else "置顶") },
-                                        onClick = { menu = false; vm.pinSession(session.id) })
-                                    DropdownMenuItem(text = { Text(tr("重命名")) },
-                                        onClick = { menu = false; rename = session; name = session.title })
-                                    DropdownMenuItem(text = { Text(tr("删除")) },
-                                        onClick = { menu = false; deleting = session })
-                                }
-                            }
-                        }
-                    }
+                items(members, key = { it.id }, contentType = { "history" }) { session ->
+                    val generating = state.generating
+                    val onOpen = remember(session.id, generating) { {
+                        vm.selectSession(session.id)
+                        if (!generating && vm.state.value.currentSessionId == session.id) onSelect()
+                    } }
+                    val onPin = remember(session.id) { { vm.pinSession(session.id) } }
+                    val onRename = remember(session) { { rename = session; name = session.title } }
+                    val onDelete = remember(session) { { deleting = session } }
+                    HistoryRow(session, active = session.id == state.currentSessionId,
+                        generating = generating, managing = managing,
+                        selectedColor = selectedColor,
+                        onOpen = onOpen, onPin = onPin, onRename = onRename, onDelete = onDelete)
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(start = 16.dp, end = 20.dp),
+        if (drawerStyle != null) AmoreThemedDashedLine(drawerStyle, Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+        Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(start = 16.dp, end = 18.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.weight(1f).heightIn(min = 44.dp).clickable {
                 runCatching { avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
@@ -356,6 +614,46 @@ private fun HistoryDrawer(vm: AmoreViewModel, state: AppState, onSelect: () -> U
         onDismiss = { deleting = null }, destructive = false) { vm.deleteSession(target.id); deleting = null } }
 }
 
+/** One drawer row with narrow params: unchanged rows skip recomposition
+ *  while the drawer is open over a streaming reply. */
+@Composable
+private fun HistoryRow(session: ChatSession, active: Boolean, generating: Boolean,
+                       managing: Boolean, selectedColor: Color,
+                       onOpen: () -> Unit, onPin: () -> Unit,
+                       onRename: () -> Unit, onDelete: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    // Deliberately no SwipeToDismissBox/Surface wrapper: an unselected
+    // conversation must not paint any background layer at all. Delete
+    // remains available from the row's overflow menu.
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .then(if (active) Modifier.clip(RoundedCornerShape(16.dp)).background(selectedColor) else Modifier)
+            .combinedClickable(enabled = !generating, onClick = onOpen,
+                onLongClick = { menu = true }).padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (session.pinned) Icon(Icons.Filled.PushPin, "已置顶", Modifier.size(13.dp),
+            tint = MaterialTheme.colorScheme.primary)
+        Text(session.title.ifBlank { tr("新对话") }, Modifier.weight(1f), maxLines = 1,
+            overflow = TextOverflow.Ellipsis, fontSize = 17.sp,
+            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+        if (active || managing) Box {
+            IconButton(onClick = { menu = true }, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Outlined.MoreHoriz, tr("管理对话"), Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            AmoreDropdownMenu(menu, { menu = false }) {
+                AmorePinkMenuItem(if (session.pinned) "取消置顶" else "置顶",
+                    Icons.Outlined.PushPin, 0) { menu = false; onPin() }
+                AmorePinkMenuDivider()
+                AmorePinkMenuItem(tr("重命名"), Icons.Outlined.Edit, 1) { menu = false; onRename() }
+                AmorePinkMenuDivider()
+                AmorePinkMenuItem(tr("删除"), Icons.Outlined.DeleteOutline, 2, danger = true) {
+                    menu = false; onDelete()
+                }
+            }
+        }
+    }
+}
+
 /**
  * Full-screen search view matching iOS HistorySearchView: match titles and message
  * bodies, show one nearest matching snippet per conversation and jump to that message.
@@ -378,8 +676,11 @@ private fun HistorySearchDialog(vm: AmoreViewModel, state: AppState, onClose: ()
             }.sortedByDescending { it.second.createdAt }
         }
     }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+          Box(Modifier.fillMaxSize()) {
+            amoreStyle()?.let { AmoreThemedBackground(it, Modifier.fillMaxSize()) }
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -421,18 +722,17 @@ private fun HistorySearchDialog(vm: AmoreViewModel, state: AppState, onClose: ()
                                     fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
             }
+          }
         }
     }
 }
 
-private fun sessionGroup(session:ChatSession):String {
+private fun sessionGroup(session:ChatSession, today:java.time.LocalDate, zone:java.time.ZoneId):String {
     if(session.pinned)return "置顶"
-    val today=java.time.LocalDate.now()
-    val date=java.time.Instant.ofEpochMilli(session.updatedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    val date=java.time.Instant.ofEpochMilli(session.updatedAt).atZone(zone).toLocalDate()
     val days=java.time.temporal.ChronoUnit.DAYS.between(date,today)
     return when { days<=0->"今天";days==1L->"昨天";days<=7->"7 天内";days<=30->"30 天内";else->"更早" }
 }

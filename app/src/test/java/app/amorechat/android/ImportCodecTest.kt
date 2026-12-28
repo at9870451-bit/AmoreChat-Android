@@ -3,12 +3,16 @@ package app.amorechat.android
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class ImportCodecTest {
+    @get:Rule val temporary = TemporaryFolder()
     private val whenText = "2026-01-01T00:00:00Z"
     private fun message(id: Long, parent: Long?, role: String, type: String, text: String, status: String = "FINISHED") =
         JSONObject().put("id", id).put("parent_id", parent ?: JSONObject.NULL).put("role", role).put("status", status)
@@ -114,7 +118,9 @@ class ImportCodecTest {
         val bytes = official(s, path to original)
         val plan = ImportCodec.plan(bytes, "fixture.zip")
         assertEquals(1, plan.originals.size)
-        assertArrayEquals(original, plan.originals.single().bytes)
+        val staged = File(temporary.root, "verified-original.txt")
+        staged.outputStream().use { plan.originals.single().copyTo(it) }
+        assertArrayEquals(original, staged.readBytes())
         val ids = plan.preview.sessions.map { it.messages.first().attachments.single { a -> !a.localOnly }.id }
         assertEquals(1, ids.distinct().size)
         assertEquals(plan.originals.single().attachmentId, ids.first())
@@ -133,5 +139,39 @@ class ImportCodecTest {
     private fun invalid(bytes: ByteArray, name: String = "synthetic.zip") {
         try { ImportCodec.prepare(bytes, name); fail("expected AppFailure") }
         catch (e: AppFailure) { assertNull(e.cause); assertFalse(e.message.contains("synthetic-session")) }
+    }
+
+    @Test fun markdownFileImportsAsSession() {
+        val mdContent = "# 标题\n\n这是一个Markdown文件。\n\n- 项目1\n- 项目2"
+        val preview = ImportCodec.prepare(mdContent.toByteArray(), "test.md")
+        assertEquals(1, preview.sessions.size)
+        val session = preview.sessions.single()
+        assertEquals(1, session.messages.size)
+        assertEquals("user", session.messages.single().role)
+        assertEquals(mdContent, session.messages.single().content)
+        assertTrue(session.title.contains("test"))
+        assertTrue(preview.warnings.any { it.contains("Markdown") })
+    }
+
+    @Test fun markdownKeepsRolesAndDoesNotSplitFencedCode() {
+        val md = "\uFEFF# 导出对话\r\n\r\n## 用户\r\n第一条\r\n```\r\n助手：这是代码\r\n```\r\n\r\n**Assistant:** 第二条\r\n- 保留 Markdown\r\n"
+        val file = File(temporary.root, "opaque-picker-id").apply { writeText(md) }
+        val preview = ImportCodec.planFile(file, "选择文件.MARKDOWN").preview
+        val session = preview.sessions.single()
+        assertEquals("导出对话", session.title)
+        assertEquals(listOf("user", "assistant"), session.messages.map { it.role })
+        assertEquals("第一条\r\n```\r\n助手：这是代码\r\n```", session.messages.first().content)
+        assertEquals("第二条\r\n- 保留 Markdown", session.messages.last().content)
+        assertEquals(1, ImportCodec.planFile(file, "重命名.md", preview.sessions).preview.duplicates)
+    }
+
+    @Test fun ordinaryZipBelongsInComposerNotHistory() {
+        val regularZip = zip("readme.txt" to "Synthetic attachment".toByteArray())
+        try {
+            ImportCodec.prepare(regularZip, "regular.zip")
+            fail("A ZIP containing ordinary files is not a conversation export")
+        } catch (e: AppFailure) {
+            assertEquals("import_attachment_zip", e.kind)
+        }
     }
 }

@@ -2,19 +2,20 @@ package app.amorechat.android
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.OutputStream
 import java.text.Normalizer
 
-/** Attachment is decoded from the mapped ZIP only when Storage copies it, so a
- *  large archive does not hold every original in the heap at once. */
+/** Lazy, exact export_path reference. The picker file stays alive until Storage finishes staging. */
 internal class ImportOriginal(val attachmentId: String, val name: String, val mime: String,
-                              private val loader: () -> ByteArray) {
-    val bytes: ByteArray get() = loader()
+                             private val write: (OutputStream) -> Unit) {
+    fun copyTo(output: OutputStream) = write(output)
 }
 internal data class ImportPlan(val preview: ImportPreview, val originals: List<ImportOriginal>)
 
 /** Pure helpers. Never interpret URL/basename as an export_path or perform external reads. */
 internal object ImportMedia {
-    const val MAX_BYTES = 8 * 1024 * 1024
+    // Extraction is optional: this only bounds text embedded in a message, never original-file preservation.
+    const val INLINE_TEXT_BYTES = 8L * 1024 * 1024
     data class Reference(val name: String, val mime: String, val path: String?)
 
     fun safePath(path: String): Boolean {
@@ -26,11 +27,10 @@ internal object ImportMedia {
         if (!safePath(raw) || !raw.startsWith("chat_sessions/${chatId}_files/")) Wire.fail("import_zip")
         return raw
     }
-    fun references(fragment: JSONObject, chatId: String, placeholder: Boolean = true): List<Reference> {
+    fun references(fragment: JSONObject, chatId: String): List<Reference> {
         val result = mutableListOf<Reference>()
-        var nodes = 0
         fun walk(value: Any, depth: Int) {
-            if (++nodes > 4096 || depth > 16) Wire.fail("import_limit")
+            if (depth > 64) Wire.fail("import_invalid")
             when (value) {
                 is JSONObject -> {
                     if (value.has("export_path")) {
@@ -44,7 +44,6 @@ internal object ImportMedia {
             }
         }
         walk(fragment, 0)
-        if (result.size > 1024) Wire.fail("import_limit")
         return result.ifEmpty { listOf(Reference("导入附件", "application/octet-stream", null)) }
     }
 }

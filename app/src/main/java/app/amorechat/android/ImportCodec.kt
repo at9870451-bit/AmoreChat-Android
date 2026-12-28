@@ -2,84 +2,92 @@ package app.amorechat.android
 
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
 import java.math.BigDecimal
 import java.nio.ByteBuffer
+import java.security.DigestInputStream
 import java.security.MessageDigest
-import java.text.Normalizer
 import java.time.Instant
 import java.util.Locale
 import java.util.UUID
-import java.util.zip.CRC32
-import java.util.zip.Inflater
 
-/** Pure, bounded importer. No extraction, attachment reads, account reads, HTTP or persistence. */
+/** A plan never fetches a URL or adopts an archive path. Original payloads stay lazy until staging. */
 object ImportCodec {
-    private const val LOCAL_IMPORT_LIMIT = 1_024 * 1024 * 1024
     fun prepare(bytes: ByteArray, name: String, existing: List<ChatSession> = emptyList()): ImportPreview =
         plan(bytes, name, existing).preview
 
-    internal fun plan(bytes: ByteArray, name: String, existing: List<ChatSession> = emptyList()): ImportPlan = Wire.safe("import_invalid") {
-        if (bytes.size > LOCAL_IMPORT_LIMIT) Wire.fail("import_limit")
+    internal fun plan(bytes: ByteArray, name: String, existing: List<ChatSession> = emptyList()): ImportPlan =
+        planSource(name, existing, { bytes.inputStream() }, { SafeImportZip(bytes) }, null)
+
+    internal fun planFile(file: File, name: String, existing: List<ChatSession> = emptyList()): ImportPlan =
+        planSource(name, existing, { file.inputStream() }, { SafeImportZip.map(file) }, file.parentFile)
+
+    private fun planSource(name: String, existing: List<ChatSession>, open: () -> InputStream,
+                           openZip: () -> SafeImportZip, tempDir: File?): ImportPlan = Wire.safe("import_invalid") {
         val warnings = linkedSetOf<String>()
         val originals = linkedMapOf<String, ImportOriginal>()
-        val sessions = if (bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4b.toByte()) {
-            val zip = SafeImportZip(bytes)
-            if (zip.files.containsKey("manifest.json") || zip.files.containsKey("chat_session_index.json")) official(zip, warnings, originals)
-            else {
-                val path = zip.files.keys.singleOrNull { it == "conversations.json" || it.endsWith("/conversations.json") }
-                    ?: Wire.fail("import_unsupported")
-                warnings.add("压缩包中的附件原件未提取；不会抓取外部链接。")
-                json(Wire.parse(zip.files.getValue(path), SafeImportZip.MAX_ENTRY), warnings)
+        val zipSignature = open().use { input ->
+            if (input.read() != 0x50 || input.read() != 0x4b) false
+            else when (input.read()) { 3 -> input.read() == 4; 5 -> input.read() == 6; 6 -> input.read() == 6; 7 -> input.read() == 8; else -> false }
+        }
+        val sessions = when {
+            zipSignature || name.endsWith(".zip", ignoreCase = true) -> {
+                val zip = openZip()
+                if ("manifest.json" in zip.paths || "chat_session_index.json" in zip.paths) {
+                    official(zip, warnings, originals, tempDir)
+                } else {
+                    val candidates = zip.paths.filter(::conversationsPath)
+                    if (candidates.isEmpty()) Wire.fail("import_attachment_zip")
+                    val path = candidates.singleOrNull() ?: Wire.fail("import_invalid")
+                    warnings.add("压缩包中的附件原件未提取；不会抓取外部链接。")
+                    json(zipJson(zip, path, tempDir), warnings)
+                }
             }
-        } else {
-            if (name.endsWith(".zip", ignoreCase = true)) Wire.fail("import_zip")
-            json(Wire.parse(bytes, LOCAL_IMPORT_LIMIT), warnings)
+            MarkdownHistory.matches(name) -> {
+                val hash = MessageDigest.getInstance("SHA-256")
+                val text = open().use { Wire.reader(DigestInputStream(it, hash)).readText() }
+                val id = stable("md-import|${hex(hash.digest())}")
+                warnings.add("Markdown 聊天记录已解析；没有发言标题的文档将按一条用户消息保留全文。")
+                listOf(MarkdownHistory.session(text, name, id) { index -> stable("md-msg|$id|$index") })
+            }
+            else -> open().use { json(Wire.parse(Wire.reader(it)), warnings) }
         }
         finish(sessions, warnings, originals, existing)
     }
 
-    /** Picked archives are mapped from disk; no whole-file heap copy. */
-    internal fun planFile(file: java.io.File, name: String, existing: List<ChatSession> = emptyList()): ImportPlan = Wire.safe("import_invalid") {
-        val warnings = linkedSetOf<String>()
-        val originals = linkedMapOf<String, ImportOriginal>()
-        val zip = SafeImportZip.map(file)
-        val sessions = if (zip.files.containsKey("manifest.json") || zip.files.containsKey("chat_session_index.json")) {
-            official(zip, warnings, originals)
-        } else {
-            val path = zip.files.keys.singleOrNull { it == "conversations.json" || it.endsWith("/conversations.json") }
-                ?: Wire.fail("import_unsupported")
-            warnings.add("压缩包中的附件原件未提取；不会抓取外部链接。")
-            json(Wire.parse(zip.files.getValue(path), SafeImportZip.MAX_ENTRY), warnings)
-        }
-        finish(sessions, warnings, originals, existing)
+    private fun conversationsPath(path: String) = path == "conversations.json" || path.endsWith("/conversations.json")
+
+    // copyTo verifies expanded size and CRC. Never allocate from an untrusted JSON member size.
+    // Only the single metadata member currently being parsed is staged; originals are not opened here.
+    private fun zipJson(zip: SafeImportZip, path: String, tempDir: File?): Any {
+        if (path !in zip.paths) Wire.fail("import_unsupported")
+        val member = File.createTempFile("amore-history-", ".part", tempDir)
+        try {
+            member.outputStream().buffered().use { zip.copyTo(path, it) }
+            return member.inputStream().use { Wire.parse(Wire.reader(it)) }
+        } finally { member.delete() }
     }
 
     private fun finish(sessions: List<ChatSession>, warnings: MutableSet<String>,
                        originals: Map<String, ImportOriginal>, existing: List<ChatSession>): ImportPlan {
-        if (sessions.size > 65_535 || sessions.sumOf { it.messages.size.toLong() } > 1_000_000) Wire.fail("import_limit")
-        val textSize = sessions.sumOf { s -> s.messages.sumOf { m ->
-            m.content.toByteArray(Charsets.UTF_8).size.toLong() + m.reasoning.toByteArray(Charsets.UTF_8).size +
-                m.attachments.sumOf { it.text.toByteArray(Charsets.UTF_8).size.toLong() }
-        } }
-        if (textSize > 2L * 1024 * 1024 * 1024) Wire.fail("import_limit")
         val seen = existing.mapTo(HashSet()) { it.id.lowercase(Locale.ROOT) }
-        var duplicates = 0
-        val result = sessions.filter { if (seen.add(it.id.lowercase(Locale.ROOT))) true else { duplicates++; false } }
-        val retained = result.flatMap { it.messages }.flatMap { it.attachments }.mapTo(HashSet()) { it.id }
-        return ImportPlan(ImportPreview(result, duplicates, warnings.toList()), originals.values.filter { it.attachmentId in retained })
+        val result = sessions.filter { seen.add(it.id.lowercase(Locale.ROOT)) }
+        val retained = result.asSequence().flatMap { it.messages.asSequence() }
+            .flatMap { it.attachments.asSequence() }.mapNotNull { originals[it.id] }.distinctBy { it.attachmentId }.toList()
+        return ImportPlan(ImportPreview(result, sessions.size - result.size, warnings.toList()), retained)
     }
 
     private fun json(value: Any, warnings: MutableSet<String>): List<ChatSession> {
         val root = value as? JSONObject
         if (root != null && root.has("format")) {
             if (Wire.string(root, "format") != ArchiveCodec.FORMAT) Wire.fail("import_unsupported")
-            val archive = ArchiveCodec.decode(root.toString().toByteArray(Charsets.UTF_8))
+            val archive = ArchiveCodec.decode(root)
             warnings.add("仅重建会话；模型配置、账号和头像不导入，附件只有文字及缺失标记。")
             return portable(archive.sessions)
         }
         val list = when (value) {
-            is JSONArray -> elements(value)
+            is JSONArray -> Wire.items(value)
             is JSONObject -> when {
                 value.has("conversations") -> Wire.list(value, "conversations")
                 value.has("sessions") -> Wire.list(value, "sessions")
@@ -89,7 +97,6 @@ object ImportCodec {
             }
             else -> Wire.fail("import_unsupported")
         }
-        if (list.size > 65_535) Wire.fail("import_limit")
         return list.flatMap { raw ->
             val s = Wire.obj(raw)
             val messages = Wire.list(s, "messages")
@@ -102,10 +109,11 @@ object ImportCodec {
         }
     }
 
-    private fun portable(sessions: List<ChatSession>) = sessions.map { s ->
-        s.copy(messages = s.messages.map { m -> m.copy(attachments = m.attachments.map { a ->
-            a.copy(localPath = "", missing = a.missing || a.localPath.isNotEmpty() || (!a.localOnly && a.text.isEmpty()))
-        }) })
+    private fun portable(sessions: List<ChatSession>): List<ChatSession> {
+        fun detached(a: Attachment) = a.copy(localPath = "", missing = a.missing || a.localPath.isNotEmpty() || (!a.localOnly && a.text.isEmpty()))
+        return sessions.map { s -> s.copy(draftAttachments = s.draftAttachments.map(::detached),
+            messages = s.messages.map { m -> m.copy(attachments = m.attachments.map(::detached),
+                otherReplyVersions = m.otherReplyVersions.map { v -> v.copy(attachments = v.attachments.map(::detached)) }) }) }
     }
     private fun ios(s: JSONObject, warnings: MutableSet<String>): ChatSession {
         warnings.add("iOS 归档已转换；不会读取原设备路径或联网取图，额外消息元数据仅存本机。")
@@ -162,52 +170,46 @@ object ImportCodec {
             genericDate(s.opt("updated_at") ?: s.opt("update_time")), pinned = Wire.bool(s, "pinned", false))
     }
 
-    private fun official(zip: SafeImportZip, warnings: MutableSet<String>, originals: MutableMap<String, ImportOriginal>): List<ChatSession> {
-        fun data(path: String) = zip.files[path] ?: Wire.fail("import_unsupported")
-        val manifest = Wire.obj(Wire.parse(data("manifest.json"), SafeImportZip.MAX_ENTRY))
+    private val sessionPath = Regex("chat_sessions/[^/]+\\.json")
+    private fun official(zip: SafeImportZip, warnings: MutableSet<String>, originals: MutableMap<String, ImportOriginal>,
+                         tempDir: File?): List<ChatSession> {
+        fun data(path: String) = zipJson(zip, path, tempDir)
+        val manifest = Wire.obj(data("manifest.json"))
         if (Wire.long(manifest, "export_format_version", 0) != 3L) Wire.fail("import_unsupported")
-        val index = Wire.parse(data("chat_session_index.json"), SafeImportZip.MAX_ENTRY) as? JSONArray ?: Wire.fail("import_unsupported")
-        val raw = linkedMapOf<String, JSONObject>()
-        for ((path, bytes) in zip.files) {
+        val index = data("chat_session_index.json") as? JSONArray ?: Wire.fail("import_unsupported")
+        val remaining = HashSet<String>()
+        for (path in zip.paths) {
             when {
-                path in setOf("manifest.json", "chat_session_index.json", "user.json") -> Unit // Never import account metadata.
-                path.matches(Regex("chat_sessions/[^/]+\\.json")) -> {
-                    val s = Wire.obj(Wire.parse(bytes, SafeImportZip.MAX_ENTRY))
-                    val id = requiredID(s)
-                    if (path != "chat_sessions/$id.json" || raw.put(id, s) != null) Wire.fail("import_invalid")
-                }
-                path.matches(Regex("chat_sessions/[^/]+_files/.+")) -> Unit // Only exact export_path references are retained below.
+                path == "manifest.json" || path == "chat_session_index.json" || path == "user.json" -> Unit
+                sessionPath.matches(path) -> remaining.add(path)
+                zip.hasOriginal(path) || conversationsPath(path) -> Unit // No account reads or alternate-history fallback.
                 else -> Wire.fail("import_unsupported")
             }
         }
-        if (index.length() != raw.size) Wire.fail("import_invalid")
-        val seen = HashSet<String>()
-        var totalMessages = 0L
+        if (index.length() != remaining.size) Wire.fail("import_invalid")
         val result = mutableListOf<ChatSession>()
-        for (item in elements(index)) {
+        for (item in Wire.items(index)) {
             val entry = Wire.obj(item)
             val id = requiredID(entry)
-            if (!seen.add(id)) Wire.fail("import_invalid")
-            val s = raw[id] ?: Wire.fail("import_invalid")
+            val path = "chat_sessions/$id.json"
+            if (!remaining.remove(path)) Wire.fail("import_invalid")
+            val s = Wire.obj(data(path))
+            if (requiredID(s) != id || !s.has("messages")) Wire.fail("import_invalid")
             if (entry.has("message_count") && Wire.long(entry, "message_count", -1) != Wire.list(s, "messages").size.toLong()) Wire.fail("import_invalid")
             if (isoDate(entry.opt("inserted_at")) != isoDate(s.opt("inserted_at"))) Wire.fail("import_invalid")
             if (s.has("updated_at") && isoDate(entry.opt("updated_at")) != isoDate(s.opt("updated_at"))) Wire.fail("import_invalid")
-            val normalized = JSONObject(s.toString()).put("updated_at", entry.get("updated_at"))
-                .put("pinned", Wire.bool(entry, "pinned", Wire.bool(s, "pinned", false)))
-            val branches = deepSession(normalized, warnings, zip, originals)
-            totalMessages += branches.sumOf { it.messages.size.toLong() }
-            if (result.size + branches.size > 65_535 || totalMessages > 1_000_000) Wire.fail("import_limit")
-            result.addAll(branches)
+            s.put("updated_at", entry.get("updated_at")).put("pinned", Wire.bool(entry, "pinned", Wire.bool(s, "pinned", false)))
+            result.addAll(deepSession(s, warnings, zip, originals))
         }
         return result
     }
 
-    private data class Node(val parent: Long?, val message: ChatMessage)
+    private data class Node(val parent: Long?, val message: ChatMessage, val depth: Int)
     private fun deepSession(s: JSONObject, warnings: MutableSet<String>, zip: SafeImportZip? = null,
         originals: MutableMap<String, ImportOriginal> = linkedMapOf()): List<ChatSession> {
         val id = requiredID(s)
+        if (!s.has("messages")) Wire.fail("import_invalid")
         val raw = Wire.list(s, "messages")
-        if (raw.size > 5000) Wire.fail("import_limit")
         val title = Wire.string(s, "title", "新对话").ifEmpty { "新对话" }
         val updated = if (s.has("updated_at")) isoDate(s.opt("updated_at")) else isoDate(s.opt("inserted_at"))
         val pinned = Wire.bool(s, "pinned", false)
@@ -220,8 +222,9 @@ object ImportCodec {
             val r = role(m)
             if (!m.has("parent_id")) Wire.fail("import_invalid")
             val parent = if (m.isNull("parent_id")) null else Wire.integer(m.get("parent_id"))
+            val ancestor = parent?.let { nodes[it] ?: Wire.fail("import_invalid") }
             if (parent != null) {
-                if (parent < 0 || parent >= nodeID || nodes[parent]?.message?.role == r || !nodes.containsKey(parent)) Wire.fail("import_invalid")
+                if (parent < 0 || parent >= nodeID || ancestor?.message?.role == r) Wire.fail("import_invalid")
                 hasChildren.add(parent)
             } else if (r != "user") Wire.fail("import_invalid")
             if (!m.has("fragments")) Wire.fail("import_invalid")
@@ -242,10 +245,9 @@ object ImportCodec {
                         ImportMedia.references(f, id).forEachIndexed { refIndex, ref ->
                             val attachmentID = stable("file|$id|$nodeID|$index" + if (refIndex == 0) "" else "|$refIndex")
                             val mime = safeMime(ref.mime)
-                            if (ref.path != null && zip?.hasOriginal(ref.path) == true) {
-                                originals[attachmentID] = ImportOriginal(attachmentID, ref.name, mime) {
-                                    zip?.original(ref.path ?: "") ?: Wire.fail("import_zip")
-                                }
+                            val path = ref.path
+                            if (path != null && zip != null && zip.hasOriginal(path)) {
+                                originals[attachmentID] = ImportOriginal(attachmentID, ref.name, mime) { output -> zip.copyTo(path, output) }
                             } else warnings.add("部分附件原件缺失；已标记，不会访问外部链接或猜测文件路径。")
                             attachments.add(Attachment(attachmentID, ref.name, mime, missing = true))
                         }
@@ -259,35 +261,32 @@ object ImportCodec {
             val (state, failure) = status(rawStatus)
             nodes[nodeID] = Node(parent, ChatMessage(stable("msg||$id|$nodeID"), r, content.toString(), thinking.toString(),
                 isoDate(m.opt("inserted_at")), state, failure, attachments, vote = ArchiveCodec.readVote(m),
-                reasoningMillis = reasoningMillis(m)))
+                reasoningMillis = reasoningMillis(m)), (ancestor?.depth ?: 0) + 1)
         }
         if (nodes.isEmpty()) return listOf(ChatSession(stable("chat||$id|empty"), title, updatedAt = updated, pinned = pinned))
-        val current = if (!s.has("current_message_id") || s.isNull("current_message_id")) nodes.keys.max()
-            else Wire.integer(s.get("current_message_id")).also { if (!nodes.containsKey(it)) Wire.fail("import_invalid") }
-        val endpoints = listOf(current) + nodes.keys.filter { it != current && it !in hasChildren }.sorted()
-        if (endpoints.size > 256) Wire.fail("import_limit")
-        fun path(endpoint: Long): List<ChatMessage> {
-            val result = mutableListOf<ChatMessage>()
-            var next: Long? = endpoint
-            val visited = HashSet<Long>()
-            while (next != null) {
-                if (!visited.add(next) || result.size > 50_000) Wire.fail("import_limit")
-                val node = nodes[next] ?: Wire.fail("import_invalid")
-                result.add(node.message)
-                next = node.parent
+        val explicit = if (s.isNull("current_message_id")) null else Wire.integer(s.get("current_message_id"))
+        val current = explicit ?: nodes.keys.max()
+        if (current !in nodes) Wire.fail("import_invalid")
+        var chosen = current
+        var depth = nodes.getValue(current).depth
+        var endpoints = 1
+        for ((key, node) in nodes) {
+            if (key == current || key in hasChildren) continue
+            endpoints++
+            // Same tie-break as the former sorted endpoint list (current first, then lowest ID).
+            if (explicit == null && (node.depth > depth || node.depth == depth && chosen != current && key < chosen)) {
+                chosen = key; depth = node.depth
             }
-            return result.asReversed()
         }
-        // One source chat stays one local conversation, no matter how long it is.
-        // Prefer the saved current path; otherwise use the longest leaf path. Other
-        // historical edit branches are not turned into separate chat records.
-        val chosen = if (s.has("current_message_id") && !s.isNull("current_message_id")) {
-            path(current)
-        } else {
-            endpoints.map { it to path(it) }.maxByOrNull { it.second.size }!!.second
+        if (endpoints > 1) warnings.add("该聊天含 ${endpoints - 1} 个历史编辑分支，已按主线导入为一个会话；分支内容未展开。")
+        val messages = ArrayList<ChatMessage>(depth)
+        var next: Long? = chosen
+        while (next != null) {
+            val node = nodes.getValue(next) // Parent ID strictly decreases and was seen before insertion.
+            messages.add(node.message); next = node.parent
         }
-        if (endpoints.size > 1) warnings.add("该聊天含 ${endpoints.size - 1} 个历史编辑分支，已按主线导入为一个会话；分支内容未展开。")
-        return listOf(ChatSession(stable("chat||$id"), title.take(100), chosen, updated, pinned = pinned))
+        messages.reverse()
+        return listOf(ChatSession(stable("chat||$id"), title.take(100), messages, updated, pinned = pinned))
     }
 
     private fun metadata(m: JSONObject, source: String): List<Attachment> = listOf(Attachment(
@@ -298,7 +297,7 @@ object ImportCodec {
     }
 
     private fun role(m: JSONObject): String = Wire.string(m, "role").lowercase(Locale.ROOT).also {
-        if (it !in setOf("user", "assistant")) Wire.fail("archive_role")
+        if (it !in setOf("user", "assistant", "system")) Wire.fail("archive_role")
     }
     private fun status(raw: String, failure: String = ""): Pair<String, String> = when (raw.uppercase(Locale.ROOT)) {
         "DONE", "COMPLETE", "FINISHED" -> "done" to ""
@@ -325,9 +324,7 @@ object ImportCodec {
         if (text.isBlank() || text.length > 512 || text.any { it.code < 32 }) Wire.fail("import_invalid")
         return if (text.matches(Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"))) text.lowercase(Locale.ROOT) else text
     }
-    private fun sources(m: JSONObject, warnings: MutableSet<String>): List<WebSource> = Wire.list(m, "sources").also {
-        if (it.size > 256) Wire.fail("import_limit")
-    }.mapNotNull { value ->
+    private fun sources(m: JSONObject, warnings: MutableSet<String>): List<WebSource> = Wire.list(m, "sources").mapNotNull { value ->
         val s = Wire.obj(value)
         val url = Wire.string(s, "url")
         if (Wire.safeLink(url)) WebSource(Wire.string(s, "title"), url) else {
@@ -336,7 +333,6 @@ object ImportCodec {
         }
     }
     private fun safeMime(raw: String): String = if (raw.lowercase(Locale.ROOT) in setOf("image/jpeg", "image/png", "image/webp", "image/gif", "text/plain", "text/markdown", "text/csv", "application/json", "application/pdf")) raw.lowercase(Locale.ROOT) else "application/octet-stream"
-    private fun elements(a: JSONArray): List<Any> = (0 until a.length()).map { a.get(it) }
     private fun isoDate(value: Any?): Long {
         val text = value as? String ?: Wire.fail("import_invalid")
         if (!text.endsWith("Z")) Wire.fail("import_invalid")
@@ -364,6 +360,16 @@ object ImportCodec {
         val buffer = ByteBuffer.wrap(b)
         return UUID(buffer.long, buffer.long).toString()
     }
-    private fun digest(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
-}
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 255) }
 
+    private fun digest(text: String): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        var start = 0
+        while (start < text.length) {
+            var end = start + minOf(8192, text.length - start)
+            if (end < text.length && text[end - 1].isHighSurrogate() && text[end].isLowSurrogate()) end--
+            md.update(text.substring(start, end).toByteArray(Charsets.UTF_8)); start = end
+        }
+        return hex(md.digest())
+    }
+}

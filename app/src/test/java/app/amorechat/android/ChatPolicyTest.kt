@@ -10,33 +10,10 @@ class ChatPolicyTest {
         assertEquals(listOf(input[0],input[2]),out)
         assertEquals(3,input.size)
     }
-    @Test fun contextLimitRefusesWithoutTruncation() {
-        val history=(1..199).map { ChatMessage(role="user",content="msg $it") }
-        assertFalse(ChatPolicy.validContext(history));assertEquals(199,history.size)
-        assertTrue(ChatPolicy.validContext(history.take(198)))
-        assertFalse(ChatPolicy.validContext(listOf(ChatMessage(role="user",content="a".repeat(580001)))))
-    }
-    @Test fun fitContextDropsOldestTurnsAndKeepsTranscriptIntact() {
-        val history=(1..300).map {
-            ChatMessage(role=if(it%2==1)"user" else "assistant", content="m$it")
-        }
-        val fitted=ChatPolicy.fitContext(history)
-        assertTrue(ChatPolicy.validContext(fitted))
-        assertEquals(300,history.size)
-        assertEquals("m300",fitted.last().content)
-        assertEquals("user",fitted.first().role)
-        assertTrue(fitted.size%2==0)
-    }
-    @Test fun fitContextTrimsOversizedSingleTurnWithoutTouchingLatestUserText() {
-        val latest=ChatMessage(role="user",content="new question")
-        val history=listOf(
-            ChatMessage(role="user",content="old"),
-            ChatMessage(role="assistant",content="x".repeat(700_000)),
-            latest)
-        val fitted=ChatPolicy.fitContext(history)
-        assertTrue(ChatPolicy.validContext(fitted))
-        assertEquals("new question",fitted.last().content)
-        assertEquals(3,history.size)
+    @Test fun outgoingRetainsLongTurnsAndEveryEligibleMessage() {
+        val history = (1..300).map { ChatMessage(role=if (it % 2 == 0) "assistant" else "user", content="row $it") } +
+            ChatMessage(role="user", content="文".repeat(600_001))
+        assertEquals(history, ChatPolicy.outgoing(history))
     }
     @Test fun reexecuteCreatesIndependentBranchAndLeavesOriginalUnchanged() {
         val first=ChatMessage(role="user",content="first")

@@ -39,6 +39,8 @@ internal fun PersonalizationUi(vm: AmoreViewModel, state: AppState) {
         SectionCard(tr("阅读偏好")) {
             CapabilitySwitch(tr("思考内容自动折叠"), tr("回复结束后折叠思考过程；点击消息中的“思考过程”可重新展开。"),
                 state.preferences.foldReasoning) { enabled -> vm.preferences { it.copy(foldReasoning = enabled) } }
+            CapabilitySwitch(tr("主题动态背景"), tr("按主题飘落/闪烁的轻量背景，关闭后只留渐变。"),
+                state.preferences.themeAmbient) { enabled -> vm.preferences { it.copy(themeAmbient = enabled) } }
         }
         MutedNote(tr("模型思考与搜索开关在聊天输入栏中控制；仅在当前模型声明支持时可用。"))
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
