@@ -224,6 +224,14 @@ fun AmoreApp(vm: AmoreViewModel) {
                                         }
                                     }
                                 }
+                                // 远程公告横幅（info 级）：可关闭，已读不重复；重要级走弹窗。
+                                state.announcements.firstOrNull {
+                                    it.level !in setOf("important", "warning", "error", "high", "urgent")
+                                }?.let { announcement ->
+                                    AnnouncementBanner(announcement) {
+                                        vm.dismissAnnouncement(announcement.id)
+                                    }
+                                }
                                 Transcript(vm,state,Modifier.weight(1f))
                                 Composer(vm,state,onModels=onModels)
                             }
@@ -247,6 +255,12 @@ fun AmoreApp(vm: AmoreViewModel) {
                 if (picker) ModelPicker(state, onDismiss = { picker = false }, onSelect = {
                     vm.selectModel(it); picker = false
                 }, onManage = { picker = false; models = true })
+                // 远程公告弹窗（important/warning/error 级）：关闭记已读不重复。
+                state.announcements.firstOrNull {
+                    it.level in setOf("important", "warning", "error", "high", "urgent")
+                }?.let { announcement ->
+                    AnnouncementDialog(announcement) { vm.dismissAnnouncement(announcement.id) }
+                }
                 if (state.notice.isNotBlank()) {
                     AlertDialog(onDismissRequest = vm::dismissNotice, title = { Text(tr("提示")) },
                         text = { Text(state.notice) }, confirmButton = {
@@ -341,15 +355,15 @@ private fun AmoreBottomTabs(tab: Int, onSelect: (Int) -> Unit) {
     }
     val barBg = style?.let { it.card.copy(alpha = it.barAlpha) }
         ?: MaterialTheme.colorScheme.surfaceContainer
-    // tab 形状跟随主题视觉语言：蜜桃圆胶囊虚线/赛博切角/电竞斜切/骑士盾形/
-    // 血族尖拱/森系叶形/霸总极简微圆/医生微圆方…
-    val barShape = style?.amoreShape(23.dp, style.visual.tabShape) ?: RoundedCornerShape(23.dp)
-    val pillShape = style?.amoreShape(20.dp, style.visual.tabShape) ?: RoundedCornerShape(20.dp)
+    // tab 与主题异形解耦：任何主题完整胶囊，斜切/盾形/尖拱不再把图标切出框；
+    // 主题特色只留底色与边框（虚线/霓虹/双线）。
+    val barShape = RoundedCornerShape(percent = 50)
+    val pillShape = RoundedCornerShape(percent = 50)
     Box(Modifier.fillMaxWidth().padding(vertical = 5.dp), contentAlignment = Alignment.Center) {
     Row(
         Modifier.fillMaxWidth(0.6f).testTag("bottom.tabs")
             .height(46.dp).clip(barShape).background(barBg)
-            .then(style?.let { Modifier.amoreThemedDashed(it, 23.dp, it.visual.tabShape) }
+            .then(style?.let { Modifier.amoreThemedDashed(it, 23.dp, AmoreShapeKind.ROUND) }
                 ?: Modifier.border(0.65.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(23.dp)))
             .padding(horizontal = 4.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,

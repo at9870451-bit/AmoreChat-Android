@@ -225,13 +225,16 @@ internal fun ThemeBackground(style: ThemeStyle, modifier: Modifier, fallback: Co
 @Composable
 internal fun ThemeSurface(style: ThemeStyle, modifier: Modifier, fallback: Color, radius: Float,
                           border: Color = Color.Transparent, width: Float = 0f, drawBorder: Boolean = true,
-                          dashed: Boolean = false,
+                          dashed: Boolean = false, capsule: Boolean = false,
                           content: @Composable BoxScope.() -> Unit) {
-    // 角色主题：气泡/输入栏/卡片形状走主题视觉语言（切角/叶形/盾形/尖拱/
-    // 斜切/墨迹不对称圆角…），不再全是同一圆角；非角色主题保持 JSON 半径。
+    // 角色主题：气泡/卡片形状走主题视觉语言（切角/叶形/盾形/尖拱/斜切…）。
+    // capsule=true（输入栏）与主题形状解耦：任何主题都是完整胶囊，
+    // 电竞斜切/赛博切角不再把 placeholder 和图标切出框；特色只留边框颜色/虚线。
     val amore = amoreStyle()
-    val shape = amore?.amoreShape((style.radius ?: radius).dp)
-        ?: RoundedCornerShape((style.radius ?: radius).dp)
+    // 固定圆角：单行时仍是胶囊，多行/附件展开时不会变成盖住按钮的大椭圆。
+    val shape = if (capsule) RoundedCornerShape(24.dp)
+        else amore?.amoreShape((style.radius ?: radius).dp)
+            ?: RoundedCornerShape((style.radius ?: radius).dp)
     val shadow = (style.number("shadow", 0f..64f) ?: 0f).coerceAtMost(10f)
     val shadowColor = style.color("shadowColor", Color.Black)
     val stroke = style.number("borderWidth", 0f..8f) ?: width
@@ -246,7 +249,8 @@ internal fun ThemeSurface(style: ThemeStyle, modifier: Modifier, fallback: Color
             // 角色主题边框走视觉语言：蜜桃虚线/御姐双线金边/赛博霓虹/
             // 国风公子无边框留白/医生少年细线…（dashed 参数保留兼容旧调用）。
             amore != null && (dashed || (drawBorder && fallback != Color.Transparent)) ->
-                Modifier.amoreThemedDashed(amore, (style.radius ?: radius).dp)
+                Modifier.amoreThemedDashed(amore, (style.radius ?: radius).dp,
+                    if (capsule) AmoreShapeKind.ROUND else amore.visual.shape)
             amore != null || dashed -> Modifier
             drawBorder && stroke > 0f -> Modifier.border(stroke.dp, style.color("borderColor", border), shape)
             else -> Modifier

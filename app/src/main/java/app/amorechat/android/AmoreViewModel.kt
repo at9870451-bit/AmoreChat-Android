@@ -101,6 +101,12 @@ class AmoreViewModel private constructor(application: Application,
                 auth?.let { a -> mutable.update { it.copy(account = a.account, accountStatus = if (a.renewalRequired || a.refreshPending) "需要重新登录；本机内容保留" else "本机账户快照，正在连接…") } }
             } catch (_: Exception) { notice("无法读取安全登录状态，请解锁设备后重新登录。") }
             launch { try { val config = api.publicConfig(); mutable.update { it.copy(config = config) } } catch (_: Exception) {} }
+            // 远程公告：启动拉一次，未上线/失败静默（不弹错误、不崩）。
+            launch { try {
+                val list = api.announcements()
+                val read = mutable.value.preferences.announcementsRead.split(',').toSet()
+                mutable.update { it.copy(announcements = list.filter { a -> a.id !in read }) }
+            } catch (_: Exception) {} }
             if (auth != null) refreshAccount()
         }
     }
@@ -162,6 +168,139 @@ class AmoreViewModel private constructor(application: Application,
     fun contextLibrary(): ContextLibrary = ContextLibrary.decode(mutable.value.preferences.contextJson)
     fun updateContextLibrary(library: ContextLibrary) {
         preferences { it.copy(contextJson = library.encode()) }
+    }
+
+    /** 公告关闭即记已读（本地持久化），不重复弹。 */
+    fun dismissAnnouncement(id: String) {
+        mutable.update { it.copy(announcements = it.announcements.filterNot { a -> a.id == id }) }
+        preferences { p ->
+            val read = (p.announcementsRead.split(',').filter { it.isNotBlank() } + id)
+                .distinct().takeLast(200)
+            p.copy(announcementsRead = read.joinToString(","))
+        }
+    }
+
+    private var voicesCache: List<RemoteVoice>? = null
+    /** 远程音色列表（缓存一次）；接口未上线抛错，UI 降级默认列表。 */
+    suspend fun remoteVoices(): List<RemoteVoice> {
+        voicesCache?.let { return it }
+        val list = withContext(io) { api.remoteVoices() }
+        if (list.isNotEmpty()) voicesCache = list
+        return list
+    }
+
+    /** 当前生效远程音色：人设优先，其次全局；空 = 系统朗读。 */
+    fun effectiveVoiceId(): String {
+        val persona = contextLibrary().selectedPersona
+        return persona?.voiceId?.takeIf { it.isNotBlank() }
+            ?: mutable.value.preferences.remoteVoiceId
+    }
+
+    /** 已登录才带 token 调 TTS/生图；访客不带（后端未上线/需登录时由调用方降级）。 */
+    private suspend fun optionalToken(): String? = try { token() }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { null }
+
+    private var mediaPlayer: android.media.MediaPlayer? = null
+
+    fun stopRemoteSpeech() {
+        runCatching { mediaPlayer?.stop() }
+        runCatching { mediaPlayer?.release() }
+        mediaPlayer = null
+        mutable.update { it.copy(remoteSpeakingId = "") }
+    }
+
+    /**
+     * 按人设音色远程 TTS 朗读。成功播放返回 true；失败返回 false（调用方改系统朗读），
+     * 不弹错误框、不崩。再次点同一条停止。
+     */
+    suspend fun speakRemote(messageId: String, text: String): Boolean =
+        speakRemoteText(messageId, text, effectiveVoiceId())
+
+    suspend fun speakRemoteText(key: String, text: String, voiceId: String): Boolean {
+        if (mutable.value.remoteSpeakingId == key) { stopRemoteSpeech(); return true }
+        if (voiceId.isBlank() || text.isBlank()) return false
+        return try {
+            val model = mutable.value.selectedModel
+            val modelName = model?.stableModel?.takeIf { it.isNotBlank() } ?: model?.model.orEmpty()
+            val token = optionalToken()
+            val media = withContext(io) { api.tts(text, voiceId, modelName, token) }
+            val file = saveMedia(media, "voice")
+            playMedia(key, file)
+            true
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { false }
+    }
+
+    private suspend fun saveMedia(media: MediaBytes, prefix: String): File = withContext(io) {
+        val dir = File(getApplication<Application>().noBackupFilesDir, "amore-local/media")
+            .apply { mkdirs() }
+        val ext = when {
+            media.mime.contains("png") -> "png"; media.mime.contains("jpeg") -> "jpg"
+            media.mime.contains("webp") -> "webp"; media.mime.contains("wav") -> "wav"
+            media.mime.contains("ogg") -> "ogg"; media.mime.contains("mp4") -> "m4a"
+            media.mime.startsWith("image/") -> "png"; else -> "mp3"
+        }
+        File(dir, "$prefix-${newId()}.$ext").apply { writeBytes(media.bytes) }
+    }
+
+    private fun playMedia(key: String, file: File) {
+        stopRemoteSpeech()
+        mediaPlayer = android.media.MediaPlayer().apply {
+            setDataSource(file.path)
+            setOnPreparedListener { it.start() }
+            setOnCompletionListener { stopRemoteSpeech() }
+            setOnErrorListener { _, _, _ -> stopRemoteSpeech(); true }
+            prepareAsync()
+        }
+        mutable.update { it.copy(remoteSpeakingId = key) }
+    }
+
+    /**
+     * 人设主动语音/图片：回复完成后按开关+频率触发。
+     * 语音 = 按人设音色 TTS 播放并把音频挂到消息；图片 = 生图挂到消息显示。
+     * 失败中文提示一次，不影响已完成的回复。静音时不主动播语音。
+     */
+    private fun proactiveAfterReply(sessionId: String, messageId: String, reply: String) {
+        if (reply.isBlank()) return
+        val persona = contextLibrary().selectedPersona ?: return
+        val voiceHit = persona.proactiveVoice && !mutable.value.preferences.muted &&
+            kotlin.random.Random.nextDouble() < persona.proactiveVoiceFrequency.probability
+        val imageHit = persona.proactiveImage &&
+            kotlin.random.Random.nextDouble() < persona.proactiveImageFrequency.probability
+        if (!voiceHit && !imageHit) return
+        viewModelScope.launch {
+            val model = mutable.value.selectedModel
+            val modelName = model?.stableModel?.takeIf { it.isNotBlank() } ?: model?.model.orEmpty()
+            val token = optionalToken()
+            if (voiceHit) try {
+                val voiceId = persona.voiceId.takeIf { it.isNotBlank() }
+                    ?: mutable.value.preferences.remoteVoiceId.ifBlank { "default" }
+                val media = withContext(io) { api.tts(reply, voiceId, modelName, token) }
+                val file = saveMedia(media, "voice")
+                attachMedia(sessionId, messageId, file, media.mime, "人设语音")
+                playMedia(messageId, file)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { notice("主动语音合成失败，接口可能暂未上线；文字回复不受影响。") }
+            if (imageHit) try {
+                val personaName = persona.name.ifBlank { "人设" }
+                val prompt = "以「$personaName」的形象和氛围，根据这段回复生成一张配图：" +
+                    reply.take(500)
+                val media = withContext(io) { api.generateImage(prompt, modelName, token) }
+                val file = saveMedia(media, "image")
+                attachMedia(sessionId, messageId, file, media.mime, "人设图片")
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { notice("主动图片生成失败，接口可能暂未上线；文字回复不受影响。") }
+        }
+    }
+
+    private fun attachMedia(sessionId: String, messageId: String, file: File,
+                            mime: String, label: String) {
+        val ext = file.extension.ifBlank { "bin" }
+        message(sessionId, messageId) { m ->
+            m.copy(attachments = m.attachments + Attachment(
+                name = "$label.$ext", mime = mime, localPath = file.path, localOnly = true))
+        }
     }
     suspend fun importContextText(uri: Uri): Pair<String, String> = withContext(io) {
         val resolver = getApplication<Application>().contentResolver
@@ -507,6 +646,7 @@ class AmoreViewModel private constructor(application: Application,
         chatJob=viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             val content=StringBuilder(answer.content);val reasoning=StringBuilder(answer.reasoning)
             var completed=false;var lastPublish=0L;var lastPersist=0L;var sources=answer.sources
+            var mediaAttachments=answer.attachments
             var thinkingStarted=0L;var thinkingElapsed=answer.reasoningMillis
             fun publish(force:Boolean=false) {
                 val now=System.currentTimeMillis()
@@ -517,7 +657,7 @@ class AmoreViewModel private constructor(application: Application,
                     // the final done/failed write below always persists.
                     val persistNow = force || now-lastPersist>=2_000
                     if (persistNow) lastPersist=now
-                    message(sessionId,answer.id,persistNow) { it.copy(content=content.toString(),reasoning=reasoning.toString(),sources=sources,reasoningMillis=thinkingElapsed+if(thinkingStarted>0)now-thinkingStarted else 0L) }
+                    message(sessionId,answer.id,persistNow) { it.copy(content=content.toString(),reasoning=reasoning.toString(),sources=sources,attachments=mediaAttachments,reasoningMillis=thinkingElapsed+if(thinkingStarted>0)now-thinkingStarted else 0L) }
                 }
             }
             try {
@@ -544,6 +684,37 @@ class AmoreViewModel private constructor(application: Application,
                         }
                         is ChatEvent.Reasoning -> { if(thinkingStarted==0L)thinkingStarted=System.currentTimeMillis();reasoning.append(event.value);publish() }
                         is ChatEvent.Sources -> { sources=(sources+event.value).distinctBy { it.url }.take(64);publish() }
+                        is ChatEvent.Image -> {
+                            // 图片模型回复：https 图以 Markdown 写入正文显示；data URI 落盘挂附件。
+                            if (event.value.startsWith("https://")) {
+                                if (content.isNotBlank() && !content.endsWith("\n")) content.append("\n\n")
+                                content.append("![图片](").append(event.value).append(")")
+                            } else runCatching {
+                                val raw = event.value.substringAfter("base64,", "")
+                                val mime = event.value.substringAfter("data:").substringBefore(';')
+                                    .ifBlank { "image/png" }
+                                val bytes = java.util.Base64.getDecoder().decode(raw)
+                                val file = saveMedia(MediaBytes(bytes, mime), "image")
+                                mediaAttachments = mediaAttachments + Attachment(
+                                    name = "图片回复.${file.extension}", mime = mime,
+                                    localPath = file.path, localOnly = true)
+                            }
+                            publish(true)
+                        }
+                        is ChatEvent.Audio -> {
+                            // 音色模型回复：音频落盘挂附件，气泡里可播放。
+                            runCatching {
+                                val raw = event.value.substringAfter("base64,", "")
+                                val mime = event.value.substringAfter("data:").substringBefore(';')
+                                    .ifBlank { "audio/mpeg" }
+                                val bytes = java.util.Base64.getDecoder().decode(raw)
+                                val file = saveMedia(MediaBytes(bytes, mime), "voice")
+                                mediaAttachments = mediaAttachments + Attachment(
+                                    name = "语音回复.${file.extension}", mime = mime,
+                                    localPath = file.path, localOnly = true)
+                            }
+                            publish(true)
+                        }
                         is ChatEvent.Completed -> {
                             publish(true)
                             if(event.finish!="stop")throw AppFailure(event.finish,when(event.finish) {
@@ -556,11 +727,12 @@ class AmoreViewModel private constructor(application: Application,
                     }
                 }
                 if(!completed)throw AppFailure("incomplete","连接在回复完成前结束，已有内容已保留，可手动继续。")
-                message(sessionId,answer.id) { it.copy(status="done",content=content.toString(),reasoning=reasoning.toString(),failure="",sources=sources) }
+                message(sessionId,answer.id) { it.copy(status="done",content=content.toString(),reasoning=reasoning.toString(),failure="",sources=sources,attachments=mediaAttachments) }
+                proactiveAfterReply(sessionId, answer.id, content.toString())
             }catch(e:CancellationException) {
-                if(ticket==liveGeneration)message(sessionId,answer.id) { it.copy(status="failed",content=content.toString(),reasoning=reasoning.toString(),failure="已停止；已有内容保存在本机。",sources=sources) }
+                if(ticket==liveGeneration)message(sessionId,answer.id) { it.copy(status="failed",content=content.toString(),reasoning=reasoning.toString(),failure="已停止；已有内容保存在本机。",sources=sources,attachments=mediaAttachments) }
             }catch(e:Exception) {
-                if(ticket==liveGeneration)message(sessionId,answer.id) { it.copy(status="failed",content=content.toString(),reasoning=reasoning.toString(),failure=safe(e,"网络请求未完成，已有内容已保留。"),sources=sources) }
+                if(ticket==liveGeneration)message(sessionId,answer.id) { it.copy(status="failed",content=content.toString(),reasoning=reasoning.toString(),failure=safe(e,"网络请求未完成，已有内容已保留。"),sources=sources,attachments=mediaAttachments) }
             }finally {
                 if(ticket==liveGeneration) {
                     if(thinkingStarted>0){thinkingElapsed+=System.currentTimeMillis()-thinkingStarted;thinkingStarted=0}
@@ -842,8 +1014,7 @@ class AmoreViewModel private constructor(application: Application,
     fun importMarketToLibrary(item: MarketItem, text: String): String {
         val body = text.trim()
         if (body.isBlank()) throw AppFailure("validation", "市场内容为空，无法导入。")
-        if (body.toByteArray().size > 2 * 1024 * 1024)
-            throw AppFailure("too_large", "市场内容超过 2 MB，无法导入本地库。")
+        // 不设 2 MB 上限静默丢弃：人设/世界书全文导入、全文注入。
         val library = contextLibrary()
         val name = item.title.trim().take(80).ifBlank { "市场内容" }
         val intro = item.intro.ifBlank { item.description }.trim().take(500)
@@ -861,7 +1032,7 @@ class AmoreViewModel private constructor(application: Application,
                 }
             }
             MarketKind.WORLDBOOK -> {
-                // 只有前 N 条启用的世界书会发给模型：新导入或重新导入的置顶并启用。
+                // 启用的世界书全部注入；新导入或重新导入的置顶并启用。
                 val existing = library.worldBooks.firstOrNull { it.name == name && it.content == body }
                 val book = existing?.copy(enabled = true)
                     ?: WorldBook(name = name, description = intro, content = body, enabled = true)
@@ -873,14 +1044,14 @@ class AmoreViewModel private constructor(application: Application,
         }
     }
     fun injectMarketContext(text: String, title: String, sessionId: String? = null) {
-        if (text.isBlank() || text.toByteArray().size > 2 * 1024 * 1024) { notice("人设或世界书内容为空或超过 2 MB，无法注入。"); return }
+        if (text.isBlank()) { notice("人设或世界书内容为空，无法注入。"); return }
         val target = sessionId ?: mutable.value.currentSessionId.takeIf { it.isNotBlank() }
         if (target == null) { newSessionWithMarket(text, title); return }
         val safeTitle = title.replace('\n', ' ').take(80)
         val block = "【$safeTitle】\n${text.trim()}"
         updateSession(target) { s ->
             val previous = s.marketPrompt?.trim().orEmpty()
-            s.copy(marketPrompt = (if (previous.isEmpty()) block else previous + "\n\n" + block).take(2_000_000),
+            s.copy(marketPrompt = if (previous.isEmpty()) block else previous + "\n\n" + block,
                 updatedAt = System.currentTimeMillis())
         }
         notice("已注入市场内容；后续消息会携带该背景。")
@@ -889,7 +1060,7 @@ class AmoreViewModel private constructor(application: Application,
         if (mutable.value.loading || mutable.value.generating) { notice("请先停止生成或等待载入完成。"); return }
         val safeTitle = title.replace('\n', ' ').take(80)
         val session = ChatSession(title = safeTitle.ifBlank { "新对话" },
-            marketPrompt = "【$safeTitle】\n${text.trim()}".take(2_000_000))
+            marketPrompt = "【$safeTitle】\n${text.trim()}")
         mutable.update { it.copy(sessions = listOf(session) + it.sessions, currentSessionId = session.id, pendingAttachments = emptyList()) }
         persist(); notice("已新建会话并注入市场背景。")
     }
@@ -911,5 +1082,5 @@ class AmoreViewModel private constructor(application: Application,
             notice("已导出本机聊天文字。不会导出登录凭据或 API Key；附件原文件不包含在导出中。")
         }catch(e:Exception){notice(safe(e,"导出失败，请检查文件位置。"))} }
     }
-    override fun onCleared() { engine.cancel();summaryEngine.cancel();saves.close();super.onCleared() }
+    override fun onCleared() { stopRemoteSpeech();engine.cancel();summaryEngine.cancel();saves.close();super.onCleared() }
 }

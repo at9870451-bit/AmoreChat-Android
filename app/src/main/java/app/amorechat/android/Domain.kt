@@ -55,7 +55,26 @@ data class ModelProfile(
     val id: String = newId(), val name: String, val baseUrl: String, val model: String,
     val server: Boolean = false, val thinking: Boolean = true, val search: Boolean = false,
     val maxOutput: Int = 4096, val thinkingProtocol: String = "auto", val stableModel: String = "", val appendV1:Boolean=true,
+    /** 接口 capabilities 原始值（图片/音色/搜索/推理识别优先用它，见 ModelsUi）。 */
+    val capabilities: List<String> = emptyList(),
 )
+
+/** 远程音色（GET /api/v1/public/voices，字段容错解析见 Network）。 */
+@Immutable
+data class RemoteVoice(
+    val id: String, val name: String, val provider: String = "",
+    val previewUrl: String = "", val gender: String = "", val language: String = "",
+)
+
+/** 远程公告（GET /api/v1/public/announcements）。 */
+@Immutable
+data class Announcement(
+    val id: String, val title: String, val body: String = "",
+    val level: String = "info", val url: String = "",
+)
+
+/** TTS / 生图返回的媒体字节（mime 已归一化，如 audio/mpeg、image/png）。 */
+class MediaBytes(val bytes: ByteArray, val mime: String)
 @Immutable
 data class Account(
     val id: Long, val username: String, val balance: Long, val inviteCode: String,
@@ -113,6 +132,10 @@ data class Preferences(
     val contextJson: String = "", val summaryJson: String = "",
     /** 主题动态背景（粒子）开关，默认开，设置-外观里可关。 */
     val themeAmbient: Boolean = true,
+    /** 全局远程音色 id（人设未选音色时用它；空 = 系统朗读）。 */
+    val remoteVoiceId: String = "",
+    /** 已读公告 id 列表（逗号分隔），已读不重复弹。 */
+    val announcementsRead: String = "",
 )
 data class Archive(
     val sessions: List<ChatSession> = emptyList(), val models: List<ModelProfile> = emptyList(),
@@ -132,6 +155,9 @@ data class AppState(
     val pendingAttachments: List<Attachment> = emptyList(), val lastAccountSync: Long = 0L,
     val searchTargetMessageId: String? = null,
     val summaryStatus: Map<String, String> = emptyMap(), val summaryRunning: Set<String> = emptySet(),
+    val announcements: List<Announcement> = emptyList(),
+    /** 正在远程 TTS 播放的消息 id（空 = 没在播）。 */
+    val remoteSpeakingId: String = "",
 ) {
     val current: ChatSession? get() = sessions.firstOrNull { it.id == currentSessionId }
     val allModels: List<ModelProfile> get() = serverModels + models
@@ -144,6 +170,10 @@ sealed interface ChatEvent {
     data class Text(val value: String) : ChatEvent
     data class Reasoning(val value: String) : ChatEvent
     data class Sources(val value: List<WebSource>) : ChatEvent
+    /** 图片模型回复的图片（https URL 或 data:image/...;base64,...）。 */
+    data class Image(val value: String) : ChatEvent
+    /** 音色模型回复的音频（data:audio/...;base64,...）。 */
+    data class Audio(val value: String) : ChatEvent
     data class Completed(val finish: String, val balance: Long? = null) : ChatEvent
 }
 data class ChatRequest(val model: ModelProfile, val messages: List<ChatMessage>, val thinking: Boolean, val search: Boolean, val marketPrompt: String? = null, val libraryPrompt: String? = null, val summaryOnly: Boolean = false)
@@ -178,6 +208,13 @@ interface AmoreApi {
     suspend fun themeConfig(id: Long): ThemeConfig = throw AppFailure("protocol", "主题暂不可用")
     suspend fun discover(baseUrl:String,apiKey:String,appendV1:Boolean):List<String> = discover(baseUrl,apiKey)
     suspend fun discover(baseUrl: String, apiKey: String): List<String>
+    /** 以下走现有后端 base（BackendRoutes），未上线时抛错由调用方降级，不硬编码域名。 */
+    suspend fun remoteVoices(): List<RemoteVoice> = emptyList()
+    suspend fun announcements(): List<Announcement> = emptyList()
+    suspend fun tts(text: String, voice: String, model: String, token: String?): MediaBytes =
+        throw AppFailure("protocol", "远程音色暂不可用。")
+    suspend fun generateImage(prompt: String, model: String, token: String?): MediaBytes =
+        throw AppFailure("protocol", "图片生成暂不可用。")
 }
 interface ChatEngine {
     suspend fun stream(request: ChatRequest, credential: String, onEvent: suspend (ChatEvent) -> Unit)

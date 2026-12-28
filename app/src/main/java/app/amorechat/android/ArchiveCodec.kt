@@ -49,7 +49,8 @@ object ArchiveCodec {
                 .put("foldReasoning", p.foldReasoning).put("thinking", p.thinking).put("search", p.search)
                 .put("selectedModelId", p.selectedModelId).put("avatarPath", if (portable) "" else p.avatarPath)
                 .put("language", p.language).put("voiceName", p.voiceName).put("muted", p.muted)
-                .put("backgroundRefresh", p.backgroundRefresh).put("selectedServerModel", p.selectedServerModel).put("contextJson", p.contextJson).put("summaryJson", p.summaryJson).put("themeAmbient", p.themeAmbient))
+                .put("backgroundRefresh", p.backgroundRefresh).put("selectedServerModel", p.selectedServerModel).put("contextJson", p.contextJson).put("summaryJson", p.summaryJson).put("themeAmbient", p.themeAmbient)
+                .put("remoteVoiceId", p.remoteVoiceId).put("announcementsRead", p.announcementsRead))
             .apply { if (portable) put("notice", "仅含文字与附件缺失标记，不含原图、附件原件、头像、账号缓存或凭据。") }
     }
 
@@ -111,7 +112,8 @@ object ArchiveCodec {
             Wire.bool(p, "foldReasoning", true), Wire.bool(p, "thinking", false),
             Wire.bool(p, "search", false), Wire.string(p, "selectedModelId"), Wire.string(p, "avatarPath"),
             Wire.string(p, "language", "zh-Hans"), Wire.string(p, "voiceName"), Wire.bool(p, "muted", true),
-            Wire.bool(p, "backgroundRefresh", false),Wire.string(p,"selectedServerModel",""),Wire.string(p,"contextJson",""),Wire.string(p,"summaryJson",""),Wire.bool(p,"themeAmbient",true))
+            Wire.bool(p, "backgroundRefresh", false),Wire.string(p,"selectedServerModel",""),Wire.string(p,"contextJson",""),Wire.string(p,"summaryJson",""),Wire.bool(p,"themeAmbient",true),
+            Wire.string(p,"remoteVoiceId",""),Wire.string(p,"announcementsRead",""))
         return Archive(sessions, models, Wire.string(root, "selectedSessionId"), preferences)
     }
 
@@ -198,7 +200,8 @@ object ArchiveCodec {
         return ModelProfile(Wire.id(m), Wire.string(m, "name"), url, Wire.string(m, "model"),
             server, Wire.bool(m, "thinking", true), Wire.bool(m, "search", false), max.toInt(),
             thinkingProtocol = Wire.string(m, "thinkingProtocol", "auto"),
-            stableModel = Wire.string(m, "stableModel", ""),appendV1=Wire.bool(m,"appendV1",true))
+            stableModel = Wire.string(m, "stableModel", ""),appendV1=Wire.bool(m,"appendV1",true),
+            capabilities = Wire.list(m, "capabilities").mapNotNull { (it as? String)?.take(64) }.take(32))
     }
 
     private fun archiveModelBase(raw: String, server: Boolean): String {
@@ -211,6 +214,7 @@ object ArchiveCodec {
         .put("baseUrl", archiveModelBase(m.baseUrl, m.server)).put("model", m.model).put("server", m.server)
         .put("thinking", m.thinking).put("search", m.search).put("maxOutput", m.maxOutput)
         .put("thinkingProtocol", m.thinkingProtocol).put("stableModel",m.stableModel).put("appendV1",m.appendV1)
+        .put("capabilities", Wire.array(m.capabilities))
 
     /** Swift Codable session-array flavour; the default Android envelope remains unchanged. */
     fun encodeIos(archive: Archive, includeCompaction: Boolean = false): ByteArray = byteResult { sink ->

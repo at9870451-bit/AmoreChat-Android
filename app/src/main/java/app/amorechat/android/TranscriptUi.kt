@@ -98,7 +98,8 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
         if (state.generating && last?.role == "assistant") readingCandidate = last.id
         else if (!state.generating && last?.id == readingCandidate) {
             readingCandidate = null
-            if (last?.status == "done" && !state.preferences.muted) speech?.speak(last.id, last.content)
+            if (last?.status == "done" && !state.preferences.muted &&
+                vm.effectiveVoiceId().isBlank()) speech?.speak(last.id, last.content)
         }
     }
     LaunchedEffect(rows.size, last?.replyVersionIndex, last?.content?.length, last?.reasoning?.length, list.layoutInfo.viewportEndOffset, follow) {
@@ -228,6 +229,7 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
                 MessageRow(vm, row, active, rowExpanded,
                     generating = state.generating, hasModel = selectedModel != null,
                     muted = state.preferences.muted, voiceName = state.preferences.voiceName,
+                    remoteSpeaking = state.remoteSpeakingId == message.id,
                     highlight = state.searchTargetMessageId == message.id,
                     isLast = message.id == last?.id,
                     canRegenerate = !state.generating && selectedModel != null &&
@@ -264,7 +266,8 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
 @Composable
 private fun MessageRow(vm: AmoreViewModel, row: TranscriptRow, active: Boolean,
                        expanded: Boolean, generating: Boolean, hasModel: Boolean,
-                       muted: Boolean, voiceName: String, highlight: Boolean, isLast: Boolean,
+                       muted: Boolean, voiceName: String, remoteSpeaking: Boolean,
+                       highlight: Boolean, isLast: Boolean,
                        canRegenerate: Boolean, accountName: String?, avatarPath: String,
                        personaName: String?, modelName: String?, modelProvider: String?,
                        onReasoning: () -> Unit,
@@ -319,6 +322,10 @@ private fun MessageRow(vm: AmoreViewModel, row: TranscriptRow, active: Boolean,
                         if (firstContent) MiniAppExtractor.visibleChatText(message.content) else ""
                     } else content
                     if (shownContent.isNotEmpty()) AssistantMessageBubble(shownContent, renderTheme().assistantBubble)
+                    // 图片回复显示：正文里的 Markdown/裸图片链接直接渲染（失败中文占位）。
+                    if (firstContent) extractImageUrls(message.content).forEach { url ->
+                        RemoteImage(url, Modifier.padding(top = 8.dp).widthIn(max = 420.dp))
+                    }
                     // The assistant delivered a 小手机 page: an HTML fence plus a JSON manifest.
                     if (draft != null && firstContent) {
                         MiniAppCard(draft, onOpen = { onOpenMiniApp(MiniAppLaunch(message.id + "-" + draft.fingerprint, draft)) },
@@ -330,7 +337,7 @@ private fun MessageRow(vm: AmoreViewModel, row: TranscriptRow, active: Boolean,
                 if (!user && row.end >= message.content.length) WebSourcesChip(message.sources)
                 OperitMessageMetadata(message, generating, modelName, modelProvider)
                 if (user) UserMessageActions(vm, message, isLast, generating, hasModel)
-                else MessageActions(vm, message, active, isLast, generating, hasModel, canRegenerate, muted, voiceName)
+                else MessageActions(vm, message, active, isLast, generating, hasModel, canRegenerate, muted, voiceName, remoteSpeaking)
             }
         }
     }
@@ -447,13 +454,13 @@ private fun UserMessageActions(vm: AmoreViewModel, message: ChatMessage, isLast:
 @Composable
 private fun MessageActions(vm: AmoreViewModel, message: ChatMessage, active: Boolean, last: Boolean,
                            generating: Boolean, hasModel: Boolean, canRegenerate: Boolean,
-                           muted: Boolean, voiceName: String) {
+                           muted: Boolean, voiceName: String, remoteSpeaking: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val speech = LocalSpeechController.current
     var selection by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
-    val speaking = speech?.speakingId == message.id
+    val speaking = speech?.speakingId == message.id || remoteSpeaking
     fun regenerate() { speech?.stop(); vm.regenerate(message.id) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         message.attachments.forEach { AttachmentUi(it, Modifier.widthIn(max = 780.dp)) }
@@ -503,11 +510,16 @@ private fun MessageActions(vm: AmoreViewModel, message: ChatMessage, active: Boo
                     enabled = !speaking) { vm.vote(message.id, if (message.vote == -1) 0 else -1) }
                 CompactAction(if (speaking) Icons.Outlined.StopCircle else Icons.Outlined.VolumeUp,
                     if (speaking) tr("停止朗读") else tr("朗读回复"), dim,
-                    enabled = speech != null && !active) {
-                    if (speaking) speech?.stop() else {
+                    enabled = !active) {
+                    if (speaking) { speech?.stop(); vm.stopRemoteSpeech() } else {
                         if (muted) vm.preferences { it.copy(muted = false) }
-                        speech?.configure(false, voiceName)
-                        speech?.speak(message.id, message.content)
+                        // 按人设音色远程 TTS；失败中文提示并改系统朗读，不崩。
+                        scope.launch {
+                            if (!vm.speakRemote(message.id, message.content)) {
+                                speech?.configure(false, voiceName)
+                                speech?.speak(message.id, message.content)
+                            }
+                        }
                     }
                 }
                 CompactAction(Icons.Outlined.Share, tr("分享消息"), dim) {

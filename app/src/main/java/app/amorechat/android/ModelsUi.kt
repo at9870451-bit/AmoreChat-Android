@@ -59,6 +59,7 @@ private fun ModelChoice(profile: ModelProfile, selected: Boolean, enabled: Boole
         Column(Modifier.weight(1f)) {
             Text(profile.name, style = MaterialTheme.typography.bodyLarge)
             MutedNote(profile.model + if (profile.server || profile.id.startsWith("server:")) tr(" · 账户额度") else tr(" · 自备 API"))
+            ModelCapabilityTags(profile)
         }
         if (selected) Icon(Icons.Outlined.Check, tr("已选择"), tint = MaterialTheme.colorScheme.primary)
     }
@@ -274,7 +275,12 @@ private fun ModelEditor(vm: AmoreViewModel, original: ModelProfile?, onClose: ()
         text = { LazyColumn(Modifier.heightIn(max = 380.dp)) { itemsIndexed(discovered, key = { index, found -> "$index:$found" }) { _, found ->
             Row(Modifier.fillMaxWidth().clickable { model = found; pickModels = false }.heightIn(min = 48.dp).padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text(found, Modifier.weight(1f)); if (found == model) Icon(Icons.Outlined.Check, tr("已选"))
+                Column(Modifier.weight(1f)) {
+                    Text(found)
+                    ModelCapabilityTags(ModelProfile(name = found, baseUrl = "", model = found,
+                        thinking = false, search = false))
+                }
+                if (found == model) Icon(Icons.Outlined.Check, tr("已选"))
             }
         } } },
         confirmButton = { TextButton(onClick = { pickModels = false }) { Text(tr("取消")) } })
@@ -286,5 +292,62 @@ internal fun CapabilitySwitch(title: String, description: String, checked: Boole
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Text(title); if (description.isNotBlank()) MutedNote(description) }
         Switch(checked = checked, onCheckedChange = onChecked, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp))
+    }
+}
+
+
+/**
+ * 模型能力标签：图片 / 音色 / 搜索 / 推理。
+ * 接口 capabilities 优先（连同 supportsThinking/supportsWebSearch 标志），
+ * 接口没给能力时才按模型名兜底识别。
+ */
+internal fun modelCapabilityLabels(profile: ModelProfile): List<String> {
+    val labels = LinkedHashSet<String>()
+    fun add(label: String) { labels.add(label) }
+    if (profile.capabilities.isNotEmpty()) {
+        profile.capabilities.forEach { raw ->
+            val cap = raw.lowercase()
+            when {
+                cap.contains("image") || cap.contains("vision") || cap.contains("multimodal") ||
+                    cap.contains("图片") || cap.contains("视觉") || cap.contains("生图") -> add("图片")
+                cap.contains("audio") || cap.contains("tts") || cap.contains("speech") ||
+                    cap.contains("voice") || cap.contains("音色") || cap.contains("语音") -> add("音色")
+                cap.contains("search") || cap.contains("web") ||
+                    cap.contains("搜索") || cap.contains("联网") -> add("搜索")
+                cap.contains("reason") || cap.contains("thinking") ||
+                    cap.contains("推理") || cap.contains("思考") -> add("推理")
+            }
+        }
+    } else {
+        val name = (profile.name + " " + profile.model + " " + profile.stableModel).lowercase()
+        if (listOf("gpt-image", "dall-e", "dalle", "flux", "stable-diffusion", "sdxl",
+                "imagen", "midjourney", "qwen-image", "seedream", "nano-banana",
+                "vision", "multimodal", "llava", "pixtral", "-vl", "vl-", "gpt-4o",
+                "gemini", "claude").any { it in name } ||
+            Regex("""\bimage\b""").containsMatchIn(name)) add("图片")
+        if (listOf("tts", "speech", "audio", "voice", "whisper", "cosyvoice",
+                "fish-speech", "elevenlabs", "realtime").any { it in name }) add("音色")
+        if (listOf("search", "sonar", "perplexity", "web-").any { it in name }) add("搜索")
+        if (listOf("reasoning", "thinking", "deepseek-r1", "qwq", "-r1", "think").any { it in name } ||
+            Regex("""\bo[134]\b""").containsMatchIn(name)) add("推理")
+    }
+    if (profile.search) add("搜索")
+    if (profile.thinking) add("推理")
+    return listOf("图片", "音色", "搜索", "推理").filter { it in labels }
+}
+
+@Composable
+internal fun ModelCapabilityTags(profile: ModelProfile) {
+    val labels = modelCapabilityLabels(profile)
+    if (labels.isEmpty()) return
+    Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        labels.forEach { label ->
+            Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.primaryContainer) {
+                Text(tr(label), Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
     }
 }

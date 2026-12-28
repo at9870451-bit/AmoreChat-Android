@@ -210,7 +210,7 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
             ModelProfile(id = "server:$id", name = requiredString(o, "label", 200), baseUrl = SERVER_MODEL_BASE,
                 model = id.toString(), server = true, thinking = o.optBoolean("supportsThinking", false),
                 search = o.optBoolean("supportsWebSearch", false), maxOutput = o.optInt("maxOutputTokens", 4096).coerceIn(1, 32768),
-                stableModel = requiredString(o,"model",200))
+                stableModel = requiredString(o,"model",200), capabilities = modelCapabilities(o))
         }
     }
     override suspend fun ledger(token: String): LedgerPage {
@@ -380,6 +380,163 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
         Unit
     }
 
+
+    // ---- 远程音色 / 公告 / TTS / 生图：base 走现有 BackendRoutes，不硬编码域名。
+    // 后端未上线（404/协议错误）时抛 AppFailure，由调用方降级默认列表/静默，不崩。
+    override suspend fun remoteVoices(): List<RemoteVoice> {
+        val root = request("/api/v1/public/voices")
+        val array = root.optJSONArray("voices") ?: root.optJSONArray("data")
+            ?: root.optJSONArray("items") ?: throw localFailure("protocol")
+        val origin = routes.select()
+        return (0 until minOf(array.length(), 500)).mapNotNull { i ->
+            val o = array.optJSONObject(i) ?: return@mapNotNull null
+            val id = o.optString("id").ifBlank { o.optString("voice").ifBlank { o.optString("voiceId") } }
+                .trim().take(200)
+            if (id.isBlank()) return@mapNotNull null
+            val preview = o.optString("previewUrl").ifBlank {
+                o.optString("preview_url").ifBlank { o.optString("preview").ifBlank { o.optString("url") } }
+            }.trim()
+            RemoteVoice(id = id,
+                name = o.optString("name").ifBlank { o.optString("label").ifBlank { id } }.trim().take(120),
+                provider = o.optString("provider").trim().take(80),
+                previewUrl = when {
+                    preview.startsWith("https://") -> preview.take(2048)
+                    preview.startsWith("/api/v1/") -> origin + preview.take(2048)
+                    else -> ""
+                },
+                gender = o.optString("gender").trim().take(32),
+                language = o.optString("language").ifBlank { o.optString("lang") }.trim().take(32))
+        }.distinctBy { it.id }
+    }
+
+    override suspend fun announcements(): List<Announcement> {
+        val root = request("/api/v1/public/announcements")
+        val array = root.optJSONArray("announcements") ?: root.optJSONArray("data")
+            ?: root.optJSONArray("items") ?: throw localFailure("protocol")
+        val now = System.currentTimeMillis()
+        return (0 until minOf(array.length(), 100)).mapNotNull { i ->
+            val o = array.optJSONObject(i) ?: return@mapNotNull null
+            val title = unescapeServer(o.optString("title")).trim().take(200)
+            val body = unescapeServer(o.optString("body").ifBlank { o.optString("content") }).trim().take(4000)
+            if (title.isBlank() && body.isBlank()) return@mapNotNull null
+            // 生效时间窗容错：ISO 字符串或 epoch 毫秒/秒，解析不了就不拦。
+            val starts = announcementTime(o.opt("startsAt") ?: o.opt("startAt"))
+            val ends = announcementTime(o.opt("endsAt") ?: o.opt("endAt"))
+            if (starts != null && now < starts) return@mapNotNull null
+            if (ends != null && now > ends) return@mapNotNull null
+            Announcement(
+                id = o.optString("id").ifBlank { (o.opt("id") as? Number)?.toString().orEmpty() }
+                    .ifBlank { title + "|" + body.take(64) }.replace(',', '_').take(200),
+                title = title.ifBlank { "公告" }, body = body,
+                level = o.optString("level").ifBlank { "info" }.trim().lowercase().take(32),
+                url = safeSourceUrl(o.optString("url").trim()).orEmpty())
+        }.distinctBy { it.id }
+    }
+
+    /** 服务器公开接口会转义 & < >，展示前还原。 */
+    private fun unescapeServer(text: String) =
+        text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+    override suspend fun tts(text: String, voice: String, model: String, token: String?): MediaBytes {
+        val clean = text.trim().take(4000)
+        if (clean.isBlank()) throw AppFailure("validation", "没有可朗读的文字。")
+        val voiceId = voice.trim().ifBlank { "default" }
+        return try {
+            mediaCall("/api/v1/tts", token,
+                JSONObject().put("text", clean).put("voice", voiceId), audio = true)
+        } catch (first: AppFailure) {
+            if (first.kind in setOf("unauthorized", "quota", "rate_limit")) throw first
+            // OpenAI 兼容形态兜底：/api/v1/audio/speech {model,input,voice}
+            mediaCall("/api/v1/audio/speech", token, JSONObject()
+                .put("model", model.trim().ifBlank { "tts-1" })
+                .put("input", clean).put("voice", voiceId), audio = true)
+        }
+    }
+
+    override suspend fun generateImage(prompt: String, model: String, token: String?): MediaBytes {
+        val clean = prompt.trim().take(2000)
+        if (clean.isBlank()) throw AppFailure("validation", "没有可生成的图片描述。")
+        val body = JSONObject().put("prompt", clean).apply {
+            if (model.isNotBlank()) put("model", model.trim())
+        }
+        return try {
+            mediaCall("/api/v1/images/generations", token, body, audio = false)
+        } catch (first: AppFailure) {
+            if (first.kind in setOf("unauthorized", "quota", "rate_limit")) throw first
+            mediaCall("/api/v1/images", token, body, audio = false)
+        }
+    }
+
+    /** 媒体接口容错：直接返回音频/图片字节，或 JSON 里的 url / base64 都能接。 */
+    private suspend fun mediaCall(path: String, token: String?, body: JSONObject, audio: Boolean): MediaBytes =
+        networkBoundary {
+            val origin = routes.select()
+            val call = server.newCall(serverRequest(path, token?.takeIf { it.isNotBlank() }, body, origin))
+            useCall(call) { response ->
+                val type = response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase()
+                if (!response.isSuccessful) {
+                    val text = try { response.body?.byteStream()?.let { strictUtf8(bounded(it, 64 * 1024)) } }
+                        catch (_: Exception) { null }
+                    throw responseFailure(response.code, type, text, true)
+                }
+                val bytes = response.body?.byteStream()?.let { bounded(it, 16 * 1024 * 1024) }
+                    ?: throw localFailure("empty")
+                if (bytes.isEmpty()) throw localFailure("empty")
+                val want = if (audio) "audio/" else "image/"
+                if (type.startsWith(want) || type == "application/octet-stream")
+                    return@useCall MediaBytes(bytes, type.takeIf { it.startsWith(want) }
+                        ?: if (audio) "audio/mpeg" else "image/png")
+                // JSON 形态：{url|audioUrl|imageUrl|data:[{url|b64_json}]|audio|base64}
+                val root = jsonObject(strictUtf8(bytes).removePrefix("\uFEFF"))
+                mediaFromJson(root, origin, audio)
+                    ?: throw localFailure("protocol")
+            }
+        }
+
+    private suspend fun mediaFromJson(root: JSONObject, origin: String, audio: Boolean): MediaBytes? {
+        val first = root.optJSONArray("data")?.optJSONObject(0)
+        val candidates = listOf(root, first).filterNotNull()
+        for (o in candidates) {
+            val b64 = o.optString("b64_json").ifBlank {
+                o.optString("base64").ifBlank {
+                    o.optString(if (audio) "audio" else "image").takeIf { it.length > 128 }.orEmpty()
+                }
+            }.trim()
+            if (b64.isNotBlank()) {
+                val raw = b64.substringAfter("base64,", b64)
+                val decoded = runCatching { Base64.getDecoder().decode(raw) }.getOrNull()
+                if (decoded != null && decoded.isNotEmpty() && decoded.size <= 16 * 1024 * 1024)
+                    return MediaBytes(decoded, if (audio) "audio/mpeg" else "image/png")
+            }
+            val url = o.optString("url").ifBlank {
+                o.optString("audioUrl").ifBlank {
+                    o.optString("audio_url").ifBlank {
+                        o.optString("imageUrl").ifBlank { o.optString("image_url") }
+                    }
+                }
+            }.trim()
+            val absolute = when {
+                url.startsWith("https://") -> url.take(2048)
+                url.startsWith("/api/v1/") -> origin + url.take(2048)
+                else -> ""
+            }
+            if (absolute.isNotBlank()) {
+                val fetched = useCall(server.newCall(Request.Builder().url(absolute)
+                    .header("Accept", if (audio) "audio/*" else "image/*").build())) { response ->
+                    if (!response.isSuccessful) throw localFailure("protocol")
+                    val type = response.header("Content-Type").orEmpty()
+                        .substringBefore(';').trim().lowercase()
+                    val data = response.body?.byteStream()?.let { bounded(it, 16 * 1024 * 1024) }
+                        ?: throw localFailure("empty")
+                    MediaBytes(data, type.takeIf { it.startsWith(if (audio) "audio/" else "image/") }
+                        ?: if (audio) "audio/mpeg" else "image/png")
+                }
+                if (fetched.bytes.isNotEmpty()) return fetched
+            }
+        }
+        return null
+    }
+
     override suspend fun discover(baseUrl:String,apiKey:String)=discover(baseUrl,apiKey,true)
     override suspend fun discover(baseUrl: String, apiKey: String,appendV1:Boolean): List<String> = networkBoundary(true) {
         val url = ProviderUrls.endpoint(baseUrl, "models",appendV1)
@@ -388,6 +545,43 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
         if (a.length() > 5000) throw localFailure("too_large")
         (0 until a.length()).map { requiredString(a.optJSONObject(it) ?: throw localFailure("provider"), "id", 200) }.distinct()
     }
+}
+
+/** 接口 capabilities 容错：字符串数组 / 对象布尔 / supportsXxx 字段都收。 */
+internal fun modelCapabilities(o: JSONObject): List<String> {
+    val out = LinkedHashSet<String>()
+    when (val caps = o.opt("capabilities")) {
+        is JSONArray -> for (i in 0 until minOf(caps.length(), 32))
+            caps.optString(i).trim().takeIf { it.isNotBlank() }?.let { out.add(it.take(64)) }
+        is JSONObject -> caps.keys().forEach { key ->
+            if (caps.optBoolean(key)) out.add(key.take(64))
+        }
+        is String -> caps.split(',', ';', ' ').map { it.trim() }
+            .filter { it.isNotBlank() }.take(32).forEach { out.add(it.take(64)) }
+    }
+    listOf("supportsVision" to "vision", "supportsImage" to "image",
+        "supportsImageGeneration" to "image_generation", "supportsAudio" to "audio",
+        "supportsTts" to "tts", "supportsSpeech" to "speech",
+        "supportsWebSearch" to "search", "supportsThinking" to "reasoning").forEach { (field, cap) ->
+        if (o.optBoolean(field)) out.add(cap)
+    }
+    return out.toList()
+}
+
+private fun announcementTime(value: Any?): Long? = when (value) {
+    is Number -> value.toLong().let { if (it in 1..9_999_999_999L) it * 1000 else it }
+    is String -> value.trim().takeIf { it.isNotBlank() }?.let { text ->
+        text.toLongOrNull()?.let { if (it in 1..9_999_999_999L) it * 1000 else it }
+            ?: runCatching { java.time.Instant.parse(text).toEpochMilli() }.getOrNull()
+            ?: runCatching {
+                java.time.OffsetDateTime.parse(text).toInstant().toEpochMilli()
+            }.getOrNull()
+            ?: runCatching {
+                java.time.LocalDateTime.parse(text.replace(' ', 'T'))
+                    .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            }.getOrNull()
+    }
+    else -> null
 }
 
 private fun membershipPlan(o: JSONObject) = MembershipPlan(positiveId(o.opt("id")), requiredString(o, "name", 80),

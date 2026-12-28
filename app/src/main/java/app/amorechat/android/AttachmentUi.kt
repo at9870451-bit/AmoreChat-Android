@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -68,7 +69,31 @@ internal fun AttachmentUi(item: Attachment, modifier: Modifier = Modifier) {
     val file by produceState<File?>(null, item.localPath, item.missing) {
         value = withContext(Dispatchers.IO) { if (item.missing) null else localAttachmentFile(context, item.localPath) }
     }
-    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    // 图片/音频附件直接在气泡里显示/播放（图片回复、TTS 与音色模型回复）。
+    if (item.mime.startsWith("image/") && !item.missing) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val bitmap by produceState<ImageBitmap?>(null, file?.path) {
+                value = withContext(Dispatchers.IO) {
+                    val target = file ?: return@withContext null
+                    runCatching {
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(target.path, bounds)
+                        var sample = 1
+                        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
+                        BitmapFactory.decodeFile(target.path,
+                            BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+                    }.getOrNull()
+                }
+            }
+            if (bitmap != null) Image(bitmap!!, tr("图片回复"),
+                Modifier.fillMaxWidth().heightIn(max = 360.dp)
+                    .clip(RoundedCornerShape(14.dp)).clickable { preview = true },
+                contentScale = ContentScale.Fit)
+            else MutedNote(tr("图片加载中…"))
+        }
+    } else if (item.mime.startsWith("audio/")) {
+        AudioAttachmentRow(item.name, file, modifier)
+    } else Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = modifier.clickable { preview = true }) {
         Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (item.mime.startsWith("image/")) Icons.Outlined.Image else Icons.Outlined.Description, null, Modifier.size(20.dp))

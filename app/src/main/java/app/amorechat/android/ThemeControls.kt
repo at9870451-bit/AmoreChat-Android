@@ -56,7 +56,10 @@ internal fun ThemeInputField(value: String, onChange: (String) -> Unit, style: T
     val textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = font.sp, fontWeight = style.weight(),
         color = style.color("fg", colors.onSurface), textAlign = when (style.text("alignment")) {
             "center" -> TextAlign.Center; "end" -> TextAlign.End; else -> TextAlign.Start
-        }).let { if (lineHeight == null) it else it.copy(lineHeight = lineHeight.sp) }
+        },
+        // 单行时文字与 placeholder 垂直居中：给确定行高并在 decorationBox 居中，
+        // 避免 placeholder 偏上、与输入文字不在一条基线。
+        lineHeight = (lineHeight ?: font * 1.25f).sp)
     BasicTextField(value = value, onValueChange = onChange,
         modifier = modifier.fillMaxWidth().heightIn(min = minHeightDp.dp).onFocusChanged { focusChanged(it.isFocused) },
         textStyle = textStyle,
@@ -68,10 +71,12 @@ internal fun ThemeInputField(value: String, onChange: (String) -> Unit, style: T
             val innerAlpha = if (drawInnerBackground) style.number("innerAlpha", 0f..1f) ?: 1f else 0f
             val innerBackground = if (drawInnerBackground && innerPaint.alpha * innerAlpha > 0f)
                 Modifier.background(innerPaint.copy(alpha = innerPaint.alpha * innerAlpha), RoundedCornerShape(6.dp)) else Modifier
-            Box(Modifier.fillMaxWidth().then(innerBackground)) {
+            Box(Modifier.fillMaxWidth().heightIn(min = minHeightDp.dp).then(innerBackground),
+                contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty()) Text(tr("发消息或按住说话"), Modifier.fillMaxWidth(),
-                    style = textStyle.copy(color = style.color("placeholder", colors.onSurfaceVariant)))
-                inner()
+                    style = textStyle.copy(color = style.color("placeholder", colors.onSurfaceVariant)),
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) { inner() }
                 when (style.text("decoration")) {
                     "christmas" -> Row(Modifier.align(Alignment.TopEnd).padding(end = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("❄", color = style.color("caret", colors.primary), style = MaterialTheme.typography.labelSmall)
@@ -89,7 +94,8 @@ internal fun ThemeInputField(value: String, onChange: (String) -> Unit, style: T
 @Composable
 internal fun ThemeControlButton(style: ThemeStyle, icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit,
                                 paint: Color = Color.Transparent, tint: Color = MaterialTheme.colorScheme.onSurface,
-                                stroke: Float = 1.4f, glyphSize: Float = 19f, hitSizeDp: Float = 44f) {
+                                stroke: Float = 1.4f, glyphSize: Float = 19f, hitSizeDp: Float = 44f,
+                                capHit: Boolean = false) {
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
     val variant = when { !enabled -> style.child("disabled"); pressed -> style.child("pressed"); else -> ThemeStyle() }
@@ -99,9 +105,13 @@ internal fun ThemeControlButton(style: ThemeStyle, icon: ImageVector, label: Str
         pressed -> style.number("pressedAlpha", 0f..1f) ?: 0.85f
         else -> 1f
     })
-    val hit = (style.number("minSize", 36f..64f) ?: hitSizeDp).coerceAtLeast(hitSizeDp)
-    val size = style.number("iconSize", 10f..32f) ?: style.number("size", 10f..32f) ?: glyphSize
-    val visual = maxOf(28f, size + 6f, hit - 12f)
+    // capHit（输入栏）：主题 minSize/iconSize 不得把按钮撑出胶囊行高，图标封顶框内。
+    val hit = if (capHit) hitSizeDp
+        else (style.number("minSize", 36f..64f) ?: hitSizeDp).coerceAtLeast(hitSizeDp)
+    val rawSize = style.number("iconSize", 10f..32f) ?: style.number("size", 10f..32f) ?: glyphSize
+    val size = if (capHit) minOf(rawSize, glyphSize, hit - 14f).coerceAtLeast(12f) else rawSize
+    val visual = if (capHit) (hit - 4f).coerceAtLeast(size + 6f)
+        else maxOf(28f, size + 6f, hit - 12f)
     val shape = RoundedCornerShape((style.radius ?: visual / 2f).dp)
     val width = style.number("borderWidth", 0f..8f) ?: stroke
     Box(Modifier.size(hit.dp).clickable(interactionSource = interactions, indication = null, enabled = enabled,

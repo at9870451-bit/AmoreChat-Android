@@ -202,7 +202,24 @@ internal class CompletionParser(private val server: Boolean, private val emit: s
             val n = root.opt(key) as? Number
             if (server && n != null && n.toLong() >= 0) balance = n.toLong()
         }
-        val choices = root.optJSONArray("choices") ?: throw localFailure("protocol")
+        val choices = root.optJSONArray("choices") ?: run {
+            // 生图式响应 {data:[{url|b64_json}]}：没有 choices 也算正常完成。
+            val data = root.optJSONArray("data")
+            var emitted = false
+            if (data != null) for (i in 0 until minOf(data.length(), 8)) {
+                val item = data.optJSONObject(i) ?: continue
+                val url = item.optString("url").trim()
+                val b64 = item.optString("b64_json").trim()
+                when {
+                    url.startsWith("https://") -> { emit(ChatEvent.Image(url.take(2048))); emitted = true }
+                    b64.isNotBlank() -> { emit(ChatEvent.Image("data:image/png;base64,$b64")); emitted = true }
+                }
+            }
+            if (!emitted) throw localFailure("protocol")
+            visible = true
+            if (terminal == null) terminal = "stop"
+            return
+        }
         if (choices.length() > 8) throw localFailure("protocol")
         var selected = false
         for (i in 0 until choices.length()) {
@@ -214,6 +231,7 @@ internal class CompletionParser(private val server: Boolean, private val emit: s
             val refusal = delta.opt("refusal")
             if (refusal is String && refusal.isNotBlank()) throw localFailure("refusal")
             val content = content(delta.opt("content"))
+            mediaParts(delta)
             val reasoning = content(delta.opt("reasoning_content")).ifEmpty { content(delta.opt("reasoning")) }
             if (terminal != null && (content.isNotEmpty() || reasoning.isNotEmpty() || !choice.isNull("finish_reason"))) throw localFailure("protocol")
             if (content.isNotEmpty()) { if (content.isNotBlank()) visible = true; emit(ChatEvent.Text(content)) }
@@ -239,11 +257,55 @@ internal class CompletionParser(private val server: Boolean, private val emit: s
                         val text = part.opt("text") as? String ?: throw localFailure("protocol")
                         append(text)
                     }
+                    // image_url / audio 等 part 在 mediaParts 里透出，这里不拼进正文。
                 }
             }
         }
         else -> throw localFailure("protocol")
     }
+    /** 图片/音色模型回复的图片与音频 part 透出为事件，UI 落盘显示/播放。 */
+    private suspend fun mediaParts(delta: JSONObject) {
+        suspend fun image(value: String) {
+            val clean = value.trim()
+            if (clean.startsWith("https://") || clean.startsWith("data:image/")) {
+                visible = true; emit(ChatEvent.Image(clean))
+            }
+        }
+        suspend fun audio(value: String, format: String) {
+            val clean = value.trim()
+            if (clean.isBlank()) return
+            visible = true
+            emit(ChatEvent.Audio(if (clean.startsWith("data:audio/")) clean
+                else "data:audio/${format.ifBlank { "mpeg" }};base64,$clean"))
+        }
+        val parts = delta.optJSONArray("content")
+        if (parts != null) for (i in 0 until minOf(parts.length(), 64)) {
+            val part = parts.optJSONObject(i) ?: continue
+            when (part.optString("type")) {
+                "image_url", "output_image", "image" -> {
+                    val nested = part.optJSONObject("image_url") ?: part.optJSONObject("image")
+                    image(nested?.optString("url").orEmpty().ifBlank { part.optString("url") })
+                    val b64 = part.optString("b64_json").trim()
+                    if (b64.isNotBlank()) image("data:image/png;base64,$b64")
+                }
+                "audio", "output_audio", "input_audio" -> {
+                    val nested = part.optJSONObject("audio") ?: part
+                    audio(nested.optString("data"),
+                        nested.optString("format").ifBlank { part.optString("format") })
+                }
+            }
+        }
+        delta.optJSONArray("images")?.let { images ->
+            for (i in 0 until minOf(images.length(), 8)) {
+                val item = images.optJSONObject(i)
+                if (item != null) image(item.optString("url").ifBlank {
+                    item.optJSONObject("image_url")?.optString("url").orEmpty() })
+                else images.optString(i).takeIf { it.isNotBlank() }?.let { image(it) }
+            }
+        }
+        delta.optJSONObject("audio")?.let { audio(it.optString("data"), it.optString("format")) }
+    }
+
     private suspend fun collect(root: JSONObject) {
         val before = sources.toMap()
         for (key in listOf("citations", "sources", "annotations")) {

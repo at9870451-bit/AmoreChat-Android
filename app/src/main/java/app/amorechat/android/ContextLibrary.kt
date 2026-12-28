@@ -15,7 +15,18 @@ enum class GlobalInjectionType(val key: String, val label: String) {
 data class WorldBook(
     val id: String = newId(), val name: String = "", val description: String = "",
     val content: String = "", val enabled: Boolean = true,
+    /** 触发关键词（逗号/空格分隔，仅作标注与导入保留；启用即每轮注入，不靠命中才注入）。 */
+    val keywords: String = "",
+    /** 常驻条目。false = 关键词条目；两者启用后都每轮必注入。 */
+    val constant: Boolean = true,
 )
+
+/** 主动语音/图片频率：从不 / 偶尔 / 经常 / 每条。 */
+enum class ProactiveFrequency(val key: String, val label: String, val probability: Double) {
+    NEVER("never", "从不", 0.0), OCCASIONAL("occasional", "偶尔", 0.25),
+    OFTEN("often", "经常", 0.6), ALWAYS("always", "每条", 1.0);
+    companion object { fun from(v: String?) = entries.firstOrNull { it.key == v } ?: OCCASIONAL }
+}
 
 data class PersonaProfile(
     val id: String = newId(), val name: String = "", val description: String = "",
@@ -26,6 +37,12 @@ data class PersonaProfile(
     val memoryEnabled: Boolean = false, val recallPast: Boolean = false,
     val memoryCount: Int = 8, val worldBookCount: Int = 8,
     val globalInjectionType: GlobalInjectionType = GlobalInjectionType.IDENTITY,
+    /** 人设音色 id（空 = 跟随全局远程音色/系统朗读）。 */
+    val voiceId: String = "",
+    val proactiveVoice: Boolean = false,
+    val proactiveVoiceFrequency: ProactiveFrequency = ProactiveFrequency.OCCASIONAL,
+    val proactiveImage: Boolean = false,
+    val proactiveImageFrequency: ProactiveFrequency = ProactiveFrequency.OCCASIONAL,
 )
 
 data class ContextLibrary(
@@ -43,10 +60,15 @@ data class ContextLibrary(
             .put("instruction", p.instruction).put("instructionEnabled", p.instructionEnabled)
             .put("appendTime", p.appendTime).put("memoryEnabled", p.memoryEnabled)
             .put("recallPast", p.recallPast).put("memoryCount", p.memoryCount)
-            .put("worldBookCount", p.worldBookCount).put("globalInjectionType", p.globalInjectionType.key) }))
+            .put("worldBookCount", p.worldBookCount).put("globalInjectionType", p.globalInjectionType.key)
+            .put("voiceId", p.voiceId).put("proactiveVoice", p.proactiveVoice)
+            .put("proactiveVoiceFrequency", p.proactiveVoiceFrequency.key)
+            .put("proactiveImage", p.proactiveImage)
+            .put("proactiveImageFrequency", p.proactiveImageFrequency.key) }))
         .put("worldBooks", JSONArray(worldBooks.map { w -> JSONObject()
             .put("id", w.id).put("name", w.name).put("description", w.description)
-            .put("content", w.content).put("enabled", w.enabled) }))
+            .put("content", w.content).put("enabled", w.enabled)
+            .put("keywords", w.keywords).put("constant", w.constant) }))
         .put("selectedPersonaId", selectedPersonaId)
         .toString()
 
@@ -76,14 +98,17 @@ data class ContextLibrary(
                 if (memories.isNotEmpty()) parts.add("【长期记忆（来自本机过去对话）】\n${memories.joinToString("\n\n")}")
             }
         }
-        val limit = selectedPersona?.worldBookCount?.coerceIn(0, 50) ?: 50
-        worldBooks.filter { it.enabled && it.content.isNotBlank() }.take(limit).forEach { w ->
-            val head = if (w.name.isBlank()) "世界书" else "世界书：${w.name}"
+        // 启用的世界书全部注入：常驻与关键词条目每轮必注入，不按条数截断、
+        // 不靠关键词命中才注入（旧 worldBookCount 上限会静默丢掉后面的书，已废弃）。
+        worldBooks.filter { it.enabled && it.content.isNotBlank() }.forEach { w ->
+            val head = if (w.name.isBlank()) "世界书" else "世界书：${w.name.trim()}"
             val desc = w.description.takeIf { it.isNotBlank() }?.let { "简介：${it.trim()}\n" }.orEmpty()
-            parts.add("【$head】\n$desc${w.content.trim()}")
+            val kind = if (w.constant) "常驻" else "关键词：${w.keywords.trim().ifBlank { "（未填）" }}"
+            parts.add("【$head · $kind】\n$desc${w.content.trim()}")
         }
+        // 人设全文 + 世界书全文：不做长度截断（旧 take(2_000_000) 会先砍掉排在后面的世界书）。
         val joined = parts.joinToString("\n\n").trim()
-        return joined.takeIf { it.isNotEmpty() }?.take(2_000_000)
+        return joined.takeIf { it.isNotEmpty() }
     }
 
     private fun recall(query: String, sessions: List<ChatSession>, currentId: String, count: Int): List<String> {
@@ -143,6 +168,11 @@ data class ContextLibrary(
                         memoryCount = o.optInt("memoryCount", 8).coerceIn(0, 50),
                         worldBookCount = o.optInt("worldBookCount", 8).coerceIn(0, 50),
                         globalInjectionType = GlobalInjectionType.from(o.optString("globalInjectionType")),
+                        voiceId = o.optString("voiceId"),
+                        proactiveVoice = o.optBoolean("proactiveVoice"),
+                        proactiveVoiceFrequency = ProactiveFrequency.from(o.optString("proactiveVoiceFrequency")),
+                        proactiveImage = o.optBoolean("proactiveImage"),
+                        proactiveImageFrequency = ProactiveFrequency.from(o.optString("proactiveImageFrequency")),
                     )
                 }
             }.orEmpty()
@@ -150,7 +180,8 @@ data class ContextLibrary(
                 (0 until a.length()).mapNotNull { i ->
                     val o = a.optJSONObject(i) ?: return@mapNotNull null
                     WorldBook(o.optString("id").ifBlank { newId() }, o.optString("name"),
-                        o.optString("description"), o.optString("content"), o.optBoolean("enabled", true))
+                        o.optString("description"), o.optString("content"), o.optBoolean("enabled", true),
+                        o.optString("keywords"), o.optBoolean("constant", true))
                 }
             }.orEmpty()
             val selected = root.optString("selectedPersonaId").takeIf { id -> personas.any { it.id == id } }.orEmpty()

@@ -297,7 +297,7 @@ internal fun ThemeChatPreview(config: ThemeConfig, mode: String) {
             }
             PreviewBubble(config.userBubble, "你好，今天聊点什么？", Modifier.align(Alignment.End), palette.primaryContainer)
             PreviewBubble(config.assistantBubble, "你好！这条消息只用于预览。", Modifier, palette.surfaceContainer)
-            ThemeSurface(input, Modifier.fillMaxWidth(), palette.surface, 23f, palette.outline, 0.7f) {
+            ThemeSurface(input, Modifier.fillMaxWidth(), palette.surface, 23f, palette.outline, 0.7f, capsule = true) {
                 Column(Modifier.padding(horizontal = (input.number("paddingX", 0f..64f) ?: 10f).coerceAtMost(22f).dp,
                     vertical = (input.number("paddingY", 0f..64f) ?: 6f).coerceAtMost(20f).dp)) {
                     // 单行胶囊预览：左 +、中间输入、右麦克风/发送（深度思考/智能搜索已内置，无胶囊按钮）。

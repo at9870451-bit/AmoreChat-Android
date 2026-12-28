@@ -143,10 +143,11 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     ThemeSurface(style, Modifier.testTag("composer.surface").fillMaxWidth().padding(start = outer, end = outer,
         bottom = ((style.number("bottomInset", 0f..64f) ?: if (compact) 6f else 12f)
             .let { if (compact) it.coerceAtMost(8f) else it }).dp),
-        composerBg,24f,composerLine,0.65f, dashed = compact) {
+        composerBg,24f,composerLine,0.65f, dashed = compact, capsule = true) {
       // 单行胶囊高约 44dp（36 触控行 + 上下 4），左右边距 20dp；多行时随行数长高。
       Column(Modifier.fillMaxWidth().heightIn(min = (style.number("height", 32f..220f) ?: 0f).dp)
-          .padding(start = padX, end = padX, top = padY ?: 4.dp, bottom = padY ?: 4.dp)) {
+          .padding(start = padX, end = padX, top = padY ?: 4.dp, bottom = padY ?: 4.dp),
+          verticalArrangement = Arrangement.Center) {
         if (error.isNotBlank()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(error, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -175,14 +176,14 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
         @Composable fun AttachButton() {
             ThemeControlButton(controls.child("attach"),if(attachments)Icons.Outlined.Close else Icons.Outlined.Add,
                 tr(if(attachments)"收起附件选项" else "添加附件"),ready,paint=Color.Transparent,
-                tint=MaterialTheme.colorScheme.onSurface,glyphSize=20f,hitSizeDp=36f,onClick={
+                tint=MaterialTheme.colorScheme.onSurface,glyphSize=20f,hitSizeDp=36f,capHit=true,onClick={
                     focus.clearFocus();keyboard?.hide();attachments=!attachments
                 })
         }
         @Composable fun VoiceButton() {
             ThemeControlButton(controls.child("voice"),if(voiceMode)Icons.Outlined.Keyboard else Icons.Outlined.Mic,
                 tr(if(voiceMode)"键盘输入" else "按住说话"),!state.loading&&!state.generating,
-                onClick={voiceMode=!voiceMode},paint=Color.Transparent,tint=MaterialTheme.colorScheme.onSurface,glyphSize=20f,hitSizeDp=36f)
+                onClick={voiceMode=!voiceMode},paint=Color.Transparent,tint=MaterialTheme.colorScheme.onSurface,glyphSize=20f,hitSizeDp=36f,capHit=true)
         }
         @Composable fun SendButton() {
             ThemeControlButton(controls.child("send"),
@@ -195,7 +196,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
                     if (model != null && (draftState.value.isNotBlank() || state.pendingAttachments.isNotEmpty()))
                         draftState.value = ""
                 }
-                },paint=style.color("sendBg",Color(0xFF3B63D6)),tint=style.color("sendFg",Color.White),stroke=0f,glyphSize=if(state.generating)13f else 16f,hitSizeDp=36f)
+                },paint=style.color("sendBg",Color(0xFF3B63D6)),tint=style.color("sendFg",Color.White),stroke=0f,glyphSize=if(state.generating)13f else 16f,hitSizeDp=36f,capHit=true)
         }
         @Composable fun DraftField(modifier:Modifier=Modifier) {
             if(voiceMode)HoldToTalkInput(vm,state,onDraft={ setDraft(it) }){recording=it}
@@ -275,12 +276,12 @@ private fun AttachmentTile(label: String, icon: androidx.compose.ui.graphics.vec
     val pressed by touch.collectIsPressedAsState()
     val look = if (pressed) style.child("pressed").over(style) else style
     val amore = amoreStyle()
-    val shape = amore?.amoreShape((style.radius ?: 19f).dp)
-        ?: RoundedCornerShape((style.radius ?: 19f).dp)
+    // 附件格跟输入栏一样与主题异形解耦，只留主题边框色，不斜切溢出。
+    val shape = RoundedCornerShape((style.radius ?: 19f).dp)
     val stroke = style.number("borderWidth", 0f..8f) ?: 0f
     Column(modifier.heightIn(min = maxOf(64f, style.number("minSize", 36f..64f) ?: 64f).dp)
         .alpha(look.alpha ?: 1f).clip(shape).background(look.color("bg", fallback))
-        .then(if (amore != null) Modifier.amoreThemedDashed(amore, (style.radius ?: 19f).dp)
+        .then(if (amore != null) Modifier.amoreThemedDashed(amore, (style.radius ?: 19f).dp, AmoreShapeKind.ROUND)
             else if (stroke > 0f) Modifier.border(stroke.dp, style.color("borderColor", MaterialTheme.colorScheme.outline), shape) else Modifier)
         .clickable(interactionSource = touch, indication = null, onClick = onClick).padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {

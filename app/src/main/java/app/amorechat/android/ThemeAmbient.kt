@@ -195,8 +195,8 @@ private fun DrawScope.drawThemedParticles(style: AmoreStyle, t: Double) {
 }
 
 /**
- * 气泡角/输入栏小挂件：按主题形态画一个 12dp 小图形（瓣/叶/泡/线/星/云），
- * 纯绘制不占素材、不拦截触摸，放在角外不挡文字。
+ * 气泡角/输入栏小挂件：每主题独立形态（云/瓣/血滴/霓虹线/闪电/叶/竹叶/
+ * 金闪/盾/十字/泡/太阳），纯绘制不占素材、不拦截触摸，放在角外不挡文字。
  */
 @Composable
 internal fun AmoreThemeOrnament(style: AmoreStyle, modifier: Modifier = Modifier) {
@@ -204,27 +204,77 @@ internal fun AmoreThemeOrnament(style: AmoreStyle, modifier: Modifier = Modifier
         val c = Offset(size.width / 2f, size.height / 2f)
         val r = size.minDimension / 2f
         val color = style.primary.copy(alpha = 0.85f)
-        when (particleKind(style.category)) {
-            ParticleKind.CLOUD -> {
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.6f)
+        val cap = androidx.compose.ui.graphics.StrokeCap.Round
+        when (style.category) {
+            "amore-pink" -> { // 蜜桃云朵：双圆云
                 drawCircle(color, r * 0.62f, Offset(c.x - r * 0.3f, c.y + r * 0.15f))
                 drawCircle(color, r * 0.45f, Offset(c.x + r * 0.45f, c.y + r * 0.3f))
             }
-            ParticleKind.PETAL, ParticleKind.LEAF -> rotate(35f, c) {
+            "amore-yujie" -> rotate(35f, c) { // 玫瑰瓣
                 drawOval(color, topLeft = Offset(c.x - r * 0.45f, c.y - r * 0.9f),
                     size = Size(r * 0.9f, r * 1.8f))
             }
-            ParticleKind.BUBBLE -> drawCircle(color, r * 0.8f, c,
-                style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
-            ParticleKind.DUST -> drawCircle(color, r * 0.55f, c)
-            ParticleKind.LINE -> drawLine(style.accentText, Offset(1f, size.height - 2f),
-                Offset(size.width - 1f, 2f), 2.2f,
-                cap = androidx.compose.ui.graphics.StrokeCap.Round)
-            ParticleKind.SPARKLE -> {
-                drawLine(color, Offset(c.x - r, c.y), Offset(c.x + r, c.y), 1.8f,
-                    cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                drawLine(color, Offset(c.x, c.y - r), Offset(c.x, c.y + r), 1.8f,
-                    cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            "amore-vampire" -> { // 血滴
+                drawCircle(color, r * 0.55f, Offset(c.x, c.y + r * 0.35f))
+                drawLine(color, Offset(c.x, c.y - r), Offset(c.x - r * 0.45f, c.y + r * 0.3f), 1.8f, cap = cap)
+                drawLine(color, Offset(c.x, c.y - r), Offset(c.x + r * 0.45f, c.y + r * 0.3f), 1.8f, cap = cap)
             }
+            "amore-cyber" -> drawLine(style.accentText, Offset(1f, size.height - 2f),
+                Offset(size.width - 1f, 2f), 2.2f, cap = cap) // 霓虹斜线
+            "amore-cyberboy" -> { // 双霓虹线
+                drawLine(style.accentText, Offset(1f, size.height - 4f),
+                    Offset(size.width - 3f, 1f), 1.8f, cap = cap)
+                drawLine(color, Offset(3f, size.height - 1f),
+                    Offset(size.width - 1f, 4f), 1.8f, cap = cap)
+            }
+            "amore-esports" -> { // 闪电折线
+                drawLine(style.accentText, Offset(c.x + r * 0.4f, c.y - r),
+                    Offset(c.x - r * 0.4f, c.y + r * 0.1f), 2f, cap = cap)
+                drawLine(style.accentText, Offset(c.x - r * 0.4f, c.y + r * 0.1f),
+                    Offset(c.x + r * 0.3f, c.y + r * 0.1f), 2f, cap = cap)
+                drawLine(style.accentText, Offset(c.x + r * 0.3f, c.y + r * 0.1f),
+                    Offset(c.x - r * 0.3f, c.y + r), 2f, cap = cap)
+            }
+            "amore-senxi" -> rotate(-35f, c) { // 森系叶
+                drawOval(color, topLeft = Offset(c.x - r * 0.45f, c.y - r * 0.9f),
+                    size = Size(r * 0.9f, r * 1.8f))
+            }
+            "amore-guofeng", "amore-gongzi" -> { // 竹叶：竖叶+叶脉
+                drawOval(color, topLeft = Offset(c.x - r * 0.4f, c.y - r * 0.95f),
+                    size = Size(r * 0.8f, r * 1.9f))
+                drawLine(style.accentText, Offset(c.x, c.y - r * 0.8f),
+                    Offset(c.x, c.y + r * 0.8f), 1.2f, cap = cap)
+            }
+            "amore-bazong" -> { // 金闪四芒
+                drawLine(color, Offset(c.x - r, c.y), Offset(c.x + r, c.y), 1.8f, cap = cap)
+                drawLine(color, Offset(c.x, c.y - r), Offset(c.x, c.y + r), 1.8f, cap = cap)
+                drawCircle(color, r * 0.22f, c)
+            }
+            "amore-knight" -> { // 盾形轮廓
+                drawLine(color, Offset(c.x - r * 0.7f, c.y - r * 0.8f),
+                    Offset(c.x + r * 0.7f, c.y - r * 0.8f), 1.6f, cap = cap)
+                drawLine(color, Offset(c.x - r * 0.7f, c.y - r * 0.8f),
+                    Offset(c.x, c.y + r), 1.6f, cap = cap)
+                drawLine(color, Offset(c.x + r * 0.7f, c.y - r * 0.8f),
+                    Offset(c.x, c.y + r), 1.6f, cap = cap)
+            }
+            "amore-doctor" -> { // 十字
+                drawLine(color, Offset(c.x - r * 0.7f, c.y), Offset(c.x + r * 0.7f, c.y), 2.4f, cap = cap)
+                drawLine(color, Offset(c.x, c.y - r * 0.7f), Offset(c.x, c.y + r * 0.7f), 2.4f, cap = cap)
+            }
+            "amore-yangguang" -> { // 太阳：圆+短芒
+                drawCircle(color, r * 0.45f, c)
+                for (angle in listOf(0f, 90f, 180f, 270f)) {
+                    val rad = Math.toRadians(angle.toDouble())
+                    drawLine(color,
+                        Offset(c.x + (kotlin.math.cos(rad) * r * 0.65f).toFloat(),
+                            c.y + (kotlin.math.sin(rad) * r * 0.65f).toFloat()),
+                        Offset(c.x + (kotlin.math.cos(rad) * r).toFloat(),
+                            c.y + (kotlin.math.sin(rad) * r).toFloat()), 1.6f, cap = cap)
+                }
+            }
+            else -> drawCircle(color, r * 0.8f, c, style = stroke) // 少年：清风泡
         }
     }
 }
