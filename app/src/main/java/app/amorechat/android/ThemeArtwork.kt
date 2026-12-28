@@ -202,7 +202,7 @@ internal fun ThemeBackground(style: ThemeStyle, modifier: Modifier, fallback: Co
     val overlay = style.number("overlayAlpha", 0f..1f) ?: 0f
     Box(modifier.clip(RoundedCornerShape(0.dp)).semantics { hideFromAccessibility() }.background(fallback)) {
         // blur(0.dp) still installs a render-effect layer; only pay for it when asked.
-        val layer = Modifier.matchParentSize()
+        val layer = Modifier.matchParentSize().clip(shape)
             .then(if (blur > 0f) Modifier.blur(blur.dp) else Modifier)
             .graphicsLayer { this.alpha = alpha }
         when (style.text("type")) {
@@ -227,7 +227,11 @@ internal fun ThemeSurface(style: ThemeStyle, modifier: Modifier, fallback: Color
                           border: Color = Color.Transparent, width: Float = 0f, drawBorder: Boolean = true,
                           dashed: Boolean = false,
                           content: @Composable BoxScope.() -> Unit) {
-    val shape = RoundedCornerShape((style.radius ?: radius).dp)
+    // 角色主题：气泡/输入栏/卡片形状走主题视觉语言（切角/叶形/盾形/尖拱/
+    // 斜切/墨迹不对称圆角…），不再全是同一圆角；非角色主题保持 JSON 半径。
+    val amore = amoreStyle()
+    val shape = amore?.amoreShape((style.radius ?: radius).dp)
+        ?: RoundedCornerShape((style.radius ?: radius).dp)
     val shadow = (style.number("shadow", 0f..64f) ?: 0f).coerceAtMost(10f)
     val shadowColor = style.color("shadowColor", Color.Black)
     val stroke = style.number("borderWidth", 0f..8f) ?: width
@@ -235,25 +239,27 @@ internal fun ThemeSurface(style: ThemeStyle, modifier: Modifier, fallback: Color
     // shadow(0.dp)/blur(0.dp) still create layers; skip them when the theme
     // asks for none (the common case for bubbles). Dashed replaces the solid
     // border for the pink theme's cards and composer.
+    // 只裁背景层不裁内容：尖拱/盾形/斜切气泡的文字角不会被形状切掉。
     Box(modifier
         .then(if (shadow > 0f) Modifier.shadow(shadow.dp, shape, clip = false, ambientColor = shadowColor, spotColor = shadowColor) else Modifier)
-        .clip(shape)
         .then(when {
-            dashed -> amoreStyle()?.let { Modifier.amoreThemedDashed(it, (style.radius ?: radius).dp) }
-                ?: Modifier
+            // 角色主题边框走视觉语言：蜜桃虚线/御姐双线金边/赛博霓虹/
+            // 国风公子无边框留白/医生少年细线…（dashed 参数保留兼容旧调用）。
+            amore != null -> Modifier.amoreThemedDashed(amore, (style.radius ?: radius).dp)
+            dashed -> Modifier
             drawBorder && stroke > 0f -> Modifier.border(stroke.dp, style.color("borderColor", border), shape)
             else -> Modifier
         })) {
         val alpha = (style.alpha ?: 1f) * (style.number("glassAlpha", 0f..1f) ?: 1f)
         val blur = (style.number("blur", 0f..64f) ?: 0f).coerceAtMost(24f)
-        val layer = Modifier.matchParentSize()
+        val layer = Modifier.matchParentSize().clip(shape)
             .then(if (blur > 0f) Modifier.blur(blur.dp) else Modifier)
             .graphicsLayer { this.alpha = alpha }
         val side=style.text("operitSide")
         val o=renderTheme().operit
         val mode=operitGlassMode(o,side)
         val glass=mode!=null&&android.os.Build.VERSION.SDK_INT>=33&&LocalOperitBackdrop.current!=null
-        if(glass)OperitGlassLayer(requireNotNull(mode),Modifier.matchParentSize(),style.radius?:radius)
+        if(glass)OperitGlassLayer(requireNotNull(mode),Modifier.matchParentSize().clip(shape),style.radius?:radius)
         else {
             Box(layer.background(paint))
             if(side in listOf("user","ai")&&o.b("bubble_${side}_use_image")&&mode==null)

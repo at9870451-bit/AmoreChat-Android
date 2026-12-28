@@ -203,6 +203,8 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
                 }
             } else WhaleMark(38.dp)
             Text(tr("你好，有什么我能帮你的吗？"), fontSize = 20.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                fontFamily = amoreStyle()?.visual?.titleFont,
+                letterSpacing = amoreStyle()?.visual?.titleLetterSpacing ?: 0.sp,
                 textAlign = TextAlign.Center,
                 color = amoreStyle()?.text ?: MaterialTheme.colorScheme.onSurface)
             if (state.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -247,7 +249,8 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
             val style = ThemeManager.config.buttons.child("floating")
             Box(Modifier.align(Alignment.BottomEnd).padding(12.dp)) {
                 FilledIconButton(onClick = { follow = true; located = null }, modifier = Modifier.size(44.dp),
-                    shape = style.radius?.let { RoundedCornerShape(it.dp) } ?: CircleShape,
+                    shape = amoreStyle()?.let { it.amoreShape(22.dp, it.visual.iconShape) }
+                        ?: style.radius?.let { RoundedCornerShape(it.dp) } ?: CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = style.color("bg", MaterialTheme.colorScheme.primaryContainer),
                         contentColor = style.color("fg", MaterialTheme.colorScheme.onPrimaryContainer))) {

@@ -1,6 +1,5 @@
 package app.amorechat.android
 
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
@@ -422,14 +421,8 @@ private fun rememberMarketCover(raw: String): ImageBitmap? {
                     val body = response.body ?: return@useCall null
                     if (body.contentLength() > 8L * 1024 * 1024) return@useCall null
                     val bytes = BackgroundRefresh.readBounded(body.byteStream(), 8 * 1024 * 1024)
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                    if (bounds.outWidth !in 1..16384 || bounds.outHeight !in 1..16384)
-                        return@useCall null
-                    var sample = 1
-                    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 900) sample *= 2
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
-                        BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+                    // 宽容解码：HEIC/WebP/CMYK/超宽图都不再因 bounds 被误判。
+                    decodeCoverBytes(bytes, 900)?.asImageBitmap()
                 }
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { null }
@@ -658,35 +651,22 @@ private fun MarketCoverPicker(coverUri: Uri?, colors: MarketColors,
     val context = LocalContext.current
     fun accept(uri: Uri?) {
         if (uri == null) return
-        val type = runCatching { context.contentResolver.getType(uri) }.getOrNull()
-        if (type != null && !type.startsWith("image/")) {
-            onError(tr("所选文件不是图片，请选择 JPG、PNG 或 WebP 封面。")); return
-        }
+        // 不按 MIME 魔数拦截：HEIC 等格式不少 provider 报 octet-stream
+        // 或空类型，误判会把 iOS 能传的照片挡在门外。能不能用以下面的
+        // 宽容解码预览为准，解不出才报错。
         onError(""); onPick(uri)
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { accept(it) }
     val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { accept(it) }
     val preview by produceState<ImageBitmap?>(null, coverUri) {
         value = if (coverUri == null) null else withContext(Dispatchers.IO) {
-            runCatching {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                context.contentResolver.openInputStream(coverUri)?.use {
-                    BitmapFactory.decodeStream(it, null, bounds)
-                }
-                if (bounds.outWidth !in 1..16384 || bounds.outHeight !in 1..16384) null
-                else {
-                    var sample = 1
-                    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 450) sample *= 2
-                    context.contentResolver.openInputStream(coverUri)?.use {
-                        BitmapFactory.decodeStream(it, null,
-                            BitmapFactory.Options().apply { inSampleSize = sample })
-                    }?.asImageBitmap()
-                }
-            }.getOrNull()
+            // 与上传同一套宽容解码（HEIC/WebP/PNG/JPG、CMYK/灰度、大图
+            // 降采样、EXIF 转正），预览能显示就保证上传能转 JPEG。
+            decodeCoverBitmap(context, coverUri, 450)?.asImageBitmap()
         }
-        // 选了图却解不出来（HEIC/损坏等）：明确提示并清掉，避免发布时才失败。
+        // 选了图却所有路径都解不出来（真损坏）：明确提示并清掉。
         if (coverUri != null && value == null) {
-            onError(tr("封面图片无法识别，请换一张 JPG、PNG 或 WebP 图片。")); onPick(null)
+            onError(tr("封面图片无法识别，请换一张图片。")); onPick(null)
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
