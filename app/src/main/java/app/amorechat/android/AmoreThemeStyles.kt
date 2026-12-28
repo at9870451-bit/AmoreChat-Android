@@ -786,7 +786,7 @@ internal fun AmoreThemedBackground(style: AmoreStyle, modifier: Modifier = Modif
             center = Offset(full.width * style.glowCenterX, full.height * style.glowCenterY),
             radius = maxOf(full.width, full.height) * style.glowRadius,
         )
-        val texture = with(this) { buildTexturePath(style, full) }
+        val texture = buildTexturePath(style, full)
         onDrawBehind {
             translate(-origin.x, -origin.y) {
                 drawRect(gradient, size = full)
@@ -801,7 +801,7 @@ internal fun AmoreThemedBackground(style: AmoreStyle, modifier: Modifier = Modif
 }
 
 /** 纹理 Path 构建：返回 (path, 是否填充, 描边宽 px, 透明度系数)。 */
-private fun androidx.compose.ui.graphics.drawscope.ContentDrawScope.buildTexturePath(
+private fun DrawScope.buildTexturePath(
     style: AmoreStyle, full: Size,
 ): TextureSpec {
     val path = Path()
@@ -953,7 +953,7 @@ internal fun Modifier.amoreThemedDashed(style: AmoreStyle, radius: Dp = 28.dp,
             val outline = shape.createOutline(
                 Size((size.width - inset * 2).coerceAtLeast(0f),
                      (size.height - inset * 2).coerceAtLeast(0f)),
-                layoutDirection, this, this)
+                layoutDirection, this)
             val p = Path()
             when (outline) {
                 is Outline.Generic -> p.addPath(outline.path, Offset(inset, inset))
