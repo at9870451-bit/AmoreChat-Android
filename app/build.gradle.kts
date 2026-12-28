@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 android {
     namespace = "app.amorechat.android"
     compileSdk = 35
-    defaultConfig { applicationId = "app.amorechat.android"; minSdk = 26; targetSdk = 35; versionCode = 28; versionName = "0.1.27"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig { applicationId = "app.amorechat.android"; minSdk = 26; targetSdk = 35; versionCode = 81; versionName = "0.1.80"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     signingConfigs {
         create("release") {
             storeFile = System.getenv("SIGNING_STORE_PATH")?.let(::file)
@@ -28,7 +28,10 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     packaging { resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1") }
     lint { abortOnError = true; checkReleaseBuilds = true }
-    testOptions { unitTests.isReturnDefaultValues = true; unitTests.isIncludeAndroidResources = true }
+    testOptions { unitTests.isReturnDefaultValues = true; unitTests.isIncludeAndroidResources = true; animationsDisabled = true }
+}
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
 }
 configurations.configureEach { exclude(group = "org.jetbrains", module = "annotations-java5") }
 dependencies {
@@ -62,5 +65,12 @@ dependencies {
     testImplementation("androidx.test:core-ktx:1.6.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("androidx.compose.ui:ui-test-manifest")
+    androidTestImplementation(platform("androidx.compose:compose-bom:2025.04.01"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:rules:1.6.1")
+    // Official ComponentActivity test host; merged only into debug, never release.
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

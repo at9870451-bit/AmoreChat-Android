@@ -47,7 +47,16 @@ internal fun VoiceSettingsUi(vm: AmoreViewModel, state: AppState) {
                 engine?.stop(); vm.preferences { it.copy(muted = value) }
             }
         }
-        MutedNote(tr("只列出本机可用、无需网络的系统 TTS 语音。不调用外部语音服务。"))
+        SectionCard(tr("远程音色")) {
+            Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+                MutedNote(tr("人设可选自己的音色；这里选的是全局默认，人设未选时用它。合成失败会自动改用系统朗读。"))
+                RemoteVoicePicker(vm, state.preferences.remoteVoiceId,
+                    tr("不使用远程音色（系统朗读）")) { voiceId ->
+                    vm.preferences { it.copy(remoteVoiceId = voiceId) }
+                }
+            }
+        }
+        MutedNote(tr("系统音色只列出本机可用、无需网络的 TTS 语音；远程音色合成时才联网。"))
         if (!ready && error.isBlank()) CircularProgressIndicator()
         if (ready && voices.isEmpty()) MutedNote(tr("未找到可用的离线系统语音，请在 Android 系统设置安装语音数据。"))
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { selected = "" }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {

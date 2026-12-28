@@ -1,204 +1,199 @@
 package app.amorechat.android
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import java.time.Instant
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Theme protocol v1 parser. Every field is optional: a missing or malformed
- * value keeps the app's built-in default, unknown keys are ignored, and a
- * failed parse leaves the previous theme untouched.
- */
-data class ThemeInputControl(
-    val icon: String? = null, val bg: String? = null, val size: Float? = null,
-    val radius: Float? = null, val alpha: Float? = null, val borderColor: String? = null,
-    val borderWidth: Float? = null,
-)
+internal val themeButtons = listOf("attach", "send", "voice", "call", "thinking", "search", "image", "file")
+internal val themeInputStates = listOf("call", "recording", "sending", "expanded", "typing", "focus", "keyboard", "default")
+internal val themePages = listOf("chat", "sidebar", "settings")
 
-data class ThemeChipLabel(
-    val bg: String? = null, val onBg: String? = null, val fg: String? = null, val onFg: String? = null,
-    val icon: String? = null, val radius: Float? = null, val gap: Float? = null, val alpha: Float? = null,
-)
+/** Documents keep unknown fields through a local draft or cloud round-trip. */
+data class ThemeConfig internal constructor(private val document: String = "{}") {
+    private val root by lazy { operitProjection(JSONObject(document)) }
+    val operit by lazy { OperitValues(JSONObject(document).optJSONObject("operit")) }
+    val schemaVersion get() = root.integer("schema_version")?.coerceIn(1, 1000) ?: 1
+    val themeId get() = root.integer("theme_id")?.takeIf { it > 0 || it in -16L..-1L }
+    val themeName get() = root.string("theme_name")
+    val themeVersion get() = root.integer("theme_version")?.toInt()
+    val themeCategory get() = root.string("theme_category")
+    val startsAt get() = root.instant("theme_start_time")
+    val endsAt get() = root.instant("theme_end_time")
+    val canvas by lazy { ThemeStyle(root.optJSONObject("background")) }
+    val background get() = canvas.hex("color")
+    val userBubble by lazy { ThemeStyle(root.optJSONObject("user_bubble")) }
+    val assistantBubble by lazy { ThemeStyle(root.optJSONObject("assistant_bubble")) }
+    val inputBar by lazy { ThemeStyle(root.optJSONObject("input_bar")) }
+    val buttons by lazy { ThemeStyle(root.optJSONObject("buttons")) }
+    val icons by lazy { ThemeStyle(root.optJSONObject("icons")) }
+    val navigation by lazy { ThemeStyle(root.optJSONObject("navigation")) }
+    val cards by lazy { ThemeStyle(root.optJSONObject("cards")) }
+    val typography by lazy { ThemeStyle(root.optJSONObject("typography")) }
+    val glass by lazy { ThemeStyle(root.optJSONObject("glass_effect")) }
+    val animations by lazy { ThemeAnimations(ThemeStyle(root.optJSONObject("animations"))) }
+    val assets by lazy { ThemeStyle(root.optJSONObject("assets")) }
+    val accent get() = buttons.hex("primaryBg")
+    val cardBg get() = cards.bg
+    val cardFg get() = cards.fg
+    val divider get() = navigation.hex("divider") ?: cards.hex("borderColor")
+    val isDefault get() = root.length() == 0
 
-data class ThemeInputBar(
-    val bg: String? = null, val fg: String? = null, val placeholder: String? = null,
-    val borderColor: String? = null, val radius: Float? = null, val alpha: Float? = null,
-    val blur: Float? = null, val shadow: Float? = null,
-    val imageUrl: String? = null, val borderWidth: Float? = null, val height: Float? = null,
-    val paddingX: Float? = null, val paddingY: Float? = null, val fontSize: Float? = null,
-    val caret: String? = null, val lineHeight: Float? = null,
-    val buttons: Map<String, ThemeInputControl> = emptyMap(),
-    val labels: Map<String, ThemeChipLabel> = emptyMap(),
-)
+    fun available(now: Instant = Instant.now()): Boolean =
+        (startsAt?.let { now >= it } ?: true) && (endsAt?.let { now < it } ?: true)
 
-data class ThemeBubble(
-    val bg: String? = null, val fg: String? = null, val radius: Float? = null,
-    val alpha: Float? = null, val borderColor: String? = null, val borderWidth: Float? = null,
-    val maxWidthRatio: Float? = null,
-)
+    // page()/input() merge JSON documents field by field; they were rebuilt on
+    // every recomposition (chat page style on each stream tick / keystroke).
+    private val pageCache = HashMap<String, ThemeStyle>()
+    private val inputCache = HashMap<String, ThemeStyle>()
 
-data class ThemeAnimations(
-    val snow: Boolean = false, val snowDensity: Float = 30f, val snowSpeed: Float = 1f,
-    val fireworks: Boolean = false, val fireworkDensity: Float = 12f,
-)
+    fun page(name: String): ThemeStyle = pageCache.getOrPut(name) {
+        val override = canvas.child("perPage").child(name)
+        if (override.present) override.over(canvas) else canvas
+    }
 
-data class ThemeConfig(
-    val schemaVersion: Int = 1,
-    val themeId: Long? = null,
-    val themeName: String? = null,
-    val themeVersion: Int? = null,
-    val themeCategory: String? = null,
-    val background: String? = null,
-    val userBubble: ThemeBubble = ThemeBubble(),
-    val assistantBubble: ThemeBubble = ThemeBubble(),
-    val inputBar: ThemeInputBar = ThemeInputBar(),
-    val accent: String? = null,
-    val cardBg: String? = null,
-    val cardFg: String? = null,
-    val divider: String? = null,
-    val animations: ThemeAnimations = ThemeAnimations(),
-) {
-    val isDefault: Boolean get() = themeId == null && themeName == null
+    fun input(vararg active: String): ThemeStyle = inputCache.getOrPut(active.joinToString(",")) {
+        val states = inputBar.child("states")
+        themeInputStates.asReversed().filter { it == "default" || it in active }
+            .fold(inputBar) { base, state -> states.child(state).over(base) }
+            .over(navigation.child("bottom"))
+    }
+
+    fun toJson(): JSONObject = JSONObject(document)
+
+    internal fun editing(path: List<String>, key: String, value: Any?): ThemeConfig {
+        val copy = toJson()
+        var target = copy
+        path.forEach { name ->
+            target = target.optJSONObject(name) ?: JSONObject().also { target.put(name, it) }
+        }
+        if (value == null) target.remove(key) else target.put(key, value)
+        return ThemeCodec.parseObject(copy)
+    }
+
+    internal fun custom(name: String?): ThemeConfig {
+        val copy = toJson()
+        for (key in listOf("theme_id", "theme_status", "theme_start_time", "theme_end_time")) copy.remove(key)
+        if (name != null) copy.put("theme_name", name.trim().take(80))
+        copy.put("schema_version", schemaVersion).put("theme_category", "diy")
+        return ThemeCodec.parseObject(copy)
+    }
+}
+
+class ThemeStyle internal constructor(private val data: JSONObject? = null) {
+    val present get() = data != null && data.length() > 0
+    val bg get() = hex("bg")
+    val fg get() = hex("fg")
+    val radius get() = number("radius", 0f..64f)
+    val alpha get() = number("alpha", 0f..1f)
+    val imageUrl get() = text("imageUrl")?.takeIf(::themeImageReference)
+    val decoration get() = text("decoration")?.takeIf { it == "christmas" || it == "spring" }
+
+    private val childCache = HashMap<String, ThemeStyle>()
+    fun child(key: String): ThemeStyle = childCache.getOrPut(key) { ThemeStyle(data?.optJSONObject(key)) }
+    fun text(key: String): String? = data?.string(key)?.take(2048)
+    fun hex(key: String): String? = text(key)?.takeIf { parseThemeColor(it) != null }
+    fun color(key: String, fallback: Color) = parseThemeColor(hex(key)) ?: fallback
+    fun enabled(key: String = "enabled"): Boolean? = data?.opt(key) as? Boolean
+    fun number(key: String, range: ClosedFloatingPointRange<Float>): Float? =
+        (data?.opt(key) as? Number)?.toFloat()?.takeIf { it.isFinite() && it in range }
+
+    fun colors(): List<Color> {
+        val colors = data?.optJSONArray("colors") ?: return emptyList()
+        if (colors.length() !in 2..8) return emptyList()
+        return (0 until colors.length()).map { parseThemeColor(colors.opt(it) as? String) ?: return emptyList() }
+    }
+
+    private var overCache: Pair<ThemeStyle, ThemeStyle>? = null
+
+    /** The override is applied field by field; unsupported fields are harmless.
+     *  Merging copies the JSON document, so memoise per base instance:
+     *  buttons/tiles call this on every recomposition. */
+    internal fun over(base: ThemeStyle): ThemeStyle {
+        if (!present) return base
+        overCache?.let { if (it.first === base) return it.second }
+        val result = JSONObject()
+        for (source in listOfNotNull(base.data, data)) {
+            source.keys().forEach { key -> if (!source.isNull(key)) result.put(key, source.get(key)) }
+        }
+        return ThemeStyle(result).also { overCache = base to it }
+    }
 }
 
 data class ThemeSummary(
     val id: Long, val code: String, val name: String, val category: String,
     val version: Int, val previewUrl: String?, val official: Boolean,
-)
+    val startsAt: Instant? = null, val endsAt: Instant? = null,
+) {
+    val festival get() = category in listOf("christmas", "spring", "valentine", "summer", "festival")
+    fun scheduled(now: Instant = Instant.now()) = official && festival && startsAt != null && endsAt != null && now >= startsAt && now < endsAt
+}
 
-/** #RRGGBB / #RRGGBBAA → Color; anything else returns null so callers keep defaults. */
+class ThemeAnimations internal constructor(private val data: ThemeStyle) {
+    private val snowStyle = data.child("snow")
+    private val sparks = data.child("fireworks")
+    val snow get() = snowStyle.enabled() == true
+    val snowDensity get() = snowStyle.number("density", 1f..48f) ?: 30f
+    val snowSpeed get() = snowStyle.number("speed", 0.25f..3f) ?: 1f
+    val fireworks get() = sparks.enabled() == true
+    val fireworkDensity get() = sparks.number("density", 1f..48f) ?: 12f
+    val fireworkSpeed get() = sparks.number("speed", 0.25f..3f) ?: 1f
+    val splash = data.child("splash")
+}
+
+private val themeHex = Regex("#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?")
+private val localThemeImage = Regex("/(api/v1/public/theme-image|theme-presets)/[a-zA-Z0-9_-]{1,80}\\.(png|jpe?g|webp)")
+private val deviceThemeImage = Regex("amoretheme://local/[a-f0-9-]{36}\\.jpg")
+private val privateLocalThemeImage = Regex("local-theme://[0-9a-f]{64}\\.jpg")
+internal fun themeLocalImageReference(value: String): Boolean =
+    deviceThemeImage.matches(value) || privateLocalThemeImage.matches(value)
+
+// Colour strings are re-parsed (regex + hex) by every row/card on every
+// recomposition; the distinct set in a theme is tiny, so memoise it.
+private val themeColorCache = java.util.concurrent.ConcurrentHashMap<String, Color>()
+
 fun parseThemeColor(hex: String?): Color? {
-    if (hex.isNullOrBlank()) return null
-    val s = hex.trim().removePrefix("#")
-    if (s.length != 6 && s.length != 8) return null
-    val value = s.toLongOrNull(16) ?: return null
-    return if (s.length == 8) {
-        Color(
-            red = ((value shr 24) and 0xFF) / 255f,
-            green = ((value shr 16) and 0xFF) / 255f,
-            blue = ((value shr 8) and 0xFF) / 255f,
-            alpha = (value and 0xFF) / 255f,
-        )
-    } else {
-        Color(
-            red = ((value shr 16) and 0xFF) / 255f,
-            green = ((value shr 8) and 0xFF) / 255f,
-            blue = (value and 0xFF) / 255f,
-            alpha = 1f,
-        )
+    if (hex == null) return null
+    themeColorCache[hex]?.let { return it }
+    if (!themeHex.matches(hex)) return null
+    val n = hex.substring(1).toLong(16)
+    val argb = if (hex.length == 9) ((n and 255) shl 24) or (n shr 8) else n or 0xFF000000
+    return Color(argb).also {
+        if (themeColorCache.size > 256) themeColorCache.clear()
+        themeColorCache[hex] = it
     }
+}
+
+internal fun themeImageReference(value: String): Boolean {
+    if (value.length > 2048 || '\\' in value) return false
+    if (localThemeImage.matches(value) || themeLocalImageReference(value) || OperitAssets.reference(value)) return true
+    val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
+    return uri.scheme.equals("https", true) && uri.host != null && uri.rawUserInfo == null && uri.fragment == null
 }
 
 object ThemeCodec {
     fun parseObject(root: JSONObject): ThemeConfig {
-        val bg = root.optJSONObject("background")
-        val bubbles = root.optJSONObject("user_bubble")?.let(::bubble) ?: ThemeBubble()
-        val assistant = root.optJSONObject("assistant_bubble")?.let(::bubble) ?: ThemeBubble()
-        val input = root.optJSONObject("input_bar")?.let(::inputBar) ?: ThemeInputBar()
-        val cards = root.optJSONObject("cards")
-        val nav = root.optJSONObject("navigation")
-        return ThemeConfig(
-            schemaVersion = root.optInt("schema_version", 1),
-            themeId = root.optLongOrNull("theme_id"),
-            themeName = root.optString("theme_name").takeIf { it.isNotBlank() && it != "null" },
-            themeVersion = root.optIntOrNull("theme_version"),
-            themeCategory = root.optString("theme_category").takeIf { it.isNotBlank() && it != "null" },
-            background = bg?.optString("color")?.takeIf { it.isNotBlank() },
-            userBubble = bubbles,
-            assistantBubble = assistant,
-            inputBar = input,
-            accent = root.optJSONObject("buttons")?.optString("primaryBg")?.takeIf { it.isNotBlank() },
-            cardBg = cards?.optString("bg")?.takeIf { it.isNotBlank() },
-            cardFg = cards?.optString("fg")?.takeIf { it.isNotBlank() },
-            divider = nav?.optString("divider")?.takeIf { it.isNotBlank() },
-            animations = root.optJSONObject("animations")?.let { a ->
-                ThemeAnimations(
-                    snow = a.optJSONObject("snow")?.optBoolean("enabled", false) == true,
-                    snowDensity = a.optJSONObject("snow")?.optDouble("density", 30.0)?.toFloat() ?: 30f,
-                    snowSpeed = a.optJSONObject("snow")?.optDouble("speed", 1.0)?.toFloat() ?: 1f,
-                    fireworks = a.optJSONObject("fireworks")?.optBoolean("enabled", false) == true,
-                    fireworkDensity = a.optJSONObject("fireworks")?.optDouble("density", 12.0)?.toFloat() ?: 12f,
-                )
-            } ?: ThemeAnimations(),
-        )
-    }
-
-    private fun bubble(o: JSONObject) = ThemeBubble(
-        bg = o.optString("bg").takeIf { it.isNotBlank() && it != "null" },
-        fg = o.optString("fg").takeIf { it.isNotBlank() && it != "null" },
-        radius = o.optFloatOrNull("radius"),
-        alpha = o.optFloatOrNull("alpha"),
-        borderColor = o.optString("borderColor").takeIf { it.isNotBlank() && it != "null" },
-        borderWidth = o.optFloatOrNull("borderWidth"),
-        maxWidthRatio = o.optFloatOrNull("maxWidthRatio"),
-    )
-
-    private fun inputBar(o: JSONObject) = ThemeInputBar(
-        bg = o.str("bg"), fg = o.str("fg"), placeholder = o.str("placeholder"),
-        borderColor = o.str("borderColor"), radius = o.optFloatOrNull("radius"),
-        alpha = o.optFloatOrNull("alpha"), blur = o.optFloatOrNull("blur"),
-        shadow = o.optFloatOrNull("shadow"), imageUrl = o.str("imageUrl"),
-        borderWidth = o.optFloatOrNull("borderWidth"), height = o.optFloatOrNull("height"),
-        paddingX = o.optFloatOrNull("paddingX"), paddingY = o.optFloatOrNull("paddingY"),
-        fontSize = o.optFloatOrNull("fontSize"), caret = o.str("caret"),
-        lineHeight = o.optFloatOrNull("lineHeight"),
-        buttons = controls(o.optJSONObject("buttons")),
-        labels = labels(o.optJSONObject("labels")),
-    )
-
-    private fun controls(o: JSONObject?): Map<String, ThemeInputControl> {
-        if (o == null) return emptyMap()
-        val out = mutableMapOf<String, ThemeInputControl>()
-        for (key in o.keys()) {
-            val c = o.optJSONObject(key) ?: continue
-            out[key] = ThemeInputControl(
-                icon = c.str("icon"), bg = c.str("bg"), size = c.optFloatOrNull("size"),
-                radius = c.optFloatOrNull("radius"), alpha = c.optFloatOrNull("alpha"),
-                borderColor = c.str("borderColor"), borderWidth = c.optFloatOrNull("borderWidth"),
-            )
-        }
-        return out
-    }
-
-    private fun labels(o: JSONObject?): Map<String, ThemeChipLabel> {
-        if (o == null) return emptyMap()
-        val out = mutableMapOf<String, ThemeChipLabel>()
-        for (key in o.keys()) {
-            val c = o.optJSONObject(key) ?: continue
-            out[key] = ThemeChipLabel(
-                bg = c.str("bg"), onBg = c.str("onBg"), fg = c.str("fg"), onFg = c.str("onFg"),
-                icon = c.str("icon"), radius = c.optFloatOrNull("radius"), gap = c.optFloatOrNull("gap"),
-                alpha = c.optFloatOrNull("alpha"),
-            )
-        }
-        return out
+        val value = root.toString()
+        require(value.toByteArray(Charsets.UTF_8).size <= 512 * 1024)
+        return ThemeConfig(value)
     }
 
     fun summaries(array: JSONArray): List<ThemeSummary> = buildList {
-        for (i in 0 until array.length()) {
-            val o = array.optJSONObject(i) ?: continue
-            val id = o.optLongOrNull("id") ?: continue
-            add(ThemeSummary(
-                id = id, code = o.optString("code"), name = o.optString("name"),
-                category = o.optString("category"), version = o.optInt("version", 1),
-                previewUrl = o.optString("previewUrl").takeIf { it.isNotBlank() && it != "null" },
-                official = o.optBoolean("official", true),
-            ))
+        for (i in 0 until minOf(array.length(), 500)) {
+            val row = array.optJSONObject(i) ?: continue
+            val id = row.integer("id")?.takeIf { it > 0 } ?: continue
+            val title = row.string("name") ?: continue
+            add(ThemeSummary(id, row.string("code").orEmpty(), title, row.string("category").orEmpty(),
+                row.integer("version")?.toInt() ?: 1, row.string("previewUrl")?.takeIf(::themeImageReference),
+                row.opt("official") == true, row.instant("startAt"), row.instant("endAt")))
         }
     }
-
-    private fun JSONObject.str(key: String): String? =
-        optString(key).takeIf { it.isNotBlank() && it != "null" }
-
-    private fun JSONObject.optLongOrNull(key: String): Long? =
-        if (has(key) && !isNull(key)) optLong(key) else null
-
-    private fun JSONObject.optIntOrNull(key: String): Int? =
-        if (has(key) && !isNull(key)) optInt(key) else null
-
-    private fun JSONObject.optFloatOrNull(key: String): Float? =
-        if (has(key) && !isNull(key)) optDouble(key).toFloat() else null
 }
+
+private fun JSONObject.string(key: String): String? = (opt(key) as? String)?.takeIf { it.isNotBlank() && it != "null" }
+private fun JSONObject.integer(key: String): Long? = when (val value = opt(key)) {
+    is Int -> value.toLong()
+    is Long -> value
+    else -> null
+}
+private fun JSONObject.instant(key: String): Instant? = string(key)?.let { runCatching { Instant.parse(it) }.getOrNull() }

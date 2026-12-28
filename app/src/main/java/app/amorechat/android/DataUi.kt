@@ -59,10 +59,10 @@ internal fun DataUi(vm: AmoreViewModel, state: AppState) {
         }
         SectionCard(tr("备份与迁移")) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(tr("从 JSON 或 DeepSeek ZIP 导入"), style = MaterialTheme.typography.titleMedium)
-                MutedNote(tr("通过系统文件选择器读取兼容的 AmoreChat JSON。先预览对话数量、重复记录及警告，再由你确认合并；不会直接覆盖本机记录。"))
+                Text(tr("从 Markdown、JSON 或 DeepSeek ZIP 导入"), style = MaterialTheme.typography.titleMedium)
+                MutedNote(tr("选择 UTF-8 格式的 .md、.markdown 或聊天备份。先预览对话数量、重复记录及警告，再由你确认合并；不会直接覆盖本机记录。"))
                 OutlinedButton(onClick = {
-                    runCatching { input.launch(arrayOf("application/json", "text/json", "application/zip", "application/x-zip-compressed", "text/plain", "application/octet-stream")) }
+                    runCatching { input.launch(arrayOf("*/*")) }
                         .onFailure { pickerError = tr("无法打开系统文件选择器。") }
                 }, enabled = ready, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Icon(Icons.Outlined.FileOpen, null); Spacer(Modifier.width(8.dp)); T("选择文件并预览")

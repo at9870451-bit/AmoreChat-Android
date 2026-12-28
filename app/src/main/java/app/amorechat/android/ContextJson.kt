@@ -22,18 +22,27 @@ internal object ContextJson {
         val example = o.optString("mes_example")
         val system = o.optString("system_prompt")
         val instruction = o.optString("post_history_instructions")
-        if (listOf(name, description, personality, scenario, first, example, system, instruction).all { it.isBlank() }) {
+        if (listOf(name, description, personality, scenario, first, example, system, instruction).all { it.isBlank() }
+            && o.optJSONObject("character_book") == null) {
             return null
         }
+        // 角色卡内嵌世界书（character_book）以前被整段丢弃，现全文并入基础设定。
+        val book = o.optJSONObject("character_book")?.let { cb ->
+            val entries = cb.optJSONArray("entries") ?: return@let ""
+            (0 until entries.length()).mapNotNull { i ->
+                entries.optJSONObject(i)?.let { formatEntry("${i + 1}", it) }
+            }.filter { it.isNotBlank() }.joinToString("\n\n")
+        }.orEmpty()
         val basic = buildString {
             if (personality.isNotBlank()) append("性格：").append(personality.trim()).append('\n')
             if (scenario.isNotBlank()) append("场景：").append(scenario.trim()).append('\n')
             if (first.isNotBlank()) append("开场白：").append(first.trim()).append('\n')
-            if (example.isNotBlank()) append("对话示例：\n").append(example.trim())
+            if (example.isNotBlank()) append("对话示例：\n").append(example.trim()).append('\n')
+            if (book.isNotBlank()) append("内嵌世界书：\n").append(book)
         }.trim()
         return PersonaProfile(
             name = name.take(120),
-            description = description.take(1000),
+            description = description,
             basic = basic,
             systemPrompt = system,
             independentPrompt = "",
@@ -77,16 +86,26 @@ internal object ContextJson {
     }
 
     private fun formatEntry(fallback: String, entry: JSONObject): String {
+        // 禁用条目以前会被当启用内容导入；现跳过。标题/关键词/常驻标注保留在正文头，
+        // 不再静默丢弃（启用后常驻与关键词条目都每轮注入）。
+        if (entry.optBoolean("disable") || entry.optBoolean("disabled") ||
+            (entry.has("enabled") && !entry.optBoolean("enabled", true))) return ""
         val title = entry.optString("comment").ifBlank { entry.optString("name").ifBlank { fallback } }
-        val keys = when (val k = entry.opt("key")) {
-            is JSONArray -> (0 until k.length()).mapNotNull { k.optString(it).takeIf(String::isNotBlank) }
-            is String -> listOfNotNull(k.takeIf(String::isNotBlank))
-            else -> emptyList()
-        }
+        val keys = listOf("key", "keys", "keywords").flatMap { field ->
+            when (val k = entry.opt(field)) {
+                is JSONArray -> (0 until k.length()).mapNotNull { k.optString(it).takeIf(String::isNotBlank) }
+                is String -> k.split(',', '，', ';').map { it.trim() }.filter { it.isNotBlank() }
+                else -> emptyList()
+            }
+        }.distinct()
         val content = entry.optString("content").ifBlank { entry.optString("text") }
         if (content.isBlank()) return ""
-        // Only the entry body is model-facing; comments and trigger keys stay metadata.
-        return content.trim()
+        val constant = entry.optBoolean("constant") || keys.isEmpty()
+        val head = buildString {
+            append("【").append(title.trim()).append(" · ")
+            append(if (constant) "常驻" else "关键词：${keys.joinToString("、")}").append("】")
+        }
+        return head + "\n" + content.trim()
     }
 
     private fun readable(o: JSONObject): String {

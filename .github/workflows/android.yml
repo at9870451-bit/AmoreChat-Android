@@ -3,13 +3,20 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      appearance_emulator:
+        description: 'Run offline appearance instrumentation on a real API 35 emulator (skip release/signing)'
+        type: boolean
+        required: false
+        default: false
 permissions:
-  contents: read
+  contents: write
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-${{ github.ref }}-${{ inputs.appearance_emulator && 'appearance' || 'release' }}
   cancel-in-progress: true
 jobs:
   release:
+    if: ${{ !inputs.appearance_emulator }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -41,8 +48,33 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > manifest-summary.txt
           sha256sum "$APK" > SHA256SUMS
           git rev-parse HEAD > SOURCE-COMMIT.txt
+      - name: Publish signed APK to GitHub Releases
+        if: ${{ success() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          TAG="android-build-${GITHUB_SHA::12}"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "AmoreChat Android ${GITHUB_SHA::12}" \
+              --notes "Signed APK built from $GITHUB_SHA"
+          gh release upload "$TAG" "$APK" SHA256SUMS signature.txt manifest-summary.txt SOURCE-COMMIT.txt \
+            --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Publish test results to release on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="android-build-${GITHUB_SHA::12}"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "AmoreChat Android ${GITHUB_SHA::12}" --notes "Failed build diagnostics for $GITHUB_SHA" >/dev/null 2>&1 || true
+          find app/build/test-results app/build/reports -type f -print0 2>/dev/null | tar --null -T - -czf /tmp/amore-test-diagnostics.tgz || true
+          if [ -s /tmp/amore-test-diagnostics.tgz ]; then
+            gh release upload "$TAG" /tmp/amore-test-diagnostics.tgz --repo "$GITHUB_REPOSITORY" --clobber
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true
         with:
           name: AmoreChat-Android
           path: |
@@ -58,3 +90,62 @@ jobs:
       - name: Remove signing material
         if: always()
         run: rm -f "$RUNNER_TEMP/amorechat-release.p12"
+
+  appearance-emulator:
+    if: ${{ inputs.appearance_emulator }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare emulator disk and KVM
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /usr/local/.ghcup /opt/ghc
+          df -h /
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Build debug app and offline instrumentation
+        run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest
+      - name: API 35 Pixel 7 appearance assertions
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disk-size: 2048M
+          ram-size: 2048M
+          heap-size: 512M
+          emulator-boot-timeout: 300
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: |
+            mkdir -p emulator-evidence/screenshots
+            adb shell settings put global window_animation_scale 0
+            adb shell settings put global transition_animation_scale 0
+            adb shell settings put global animator_duration_scale 0
+            adb shell settings put secure show_ime_with_hard_keyboard 0
+            adb shell ime list -s | while read -r ime; do adb shell ime disable "$ime" || true; done
+            adb logcat -c
+            bash -o pipefail -c 'result=0; ./gradlew --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.package=app.amorechat.android 2>&1 | tee emulator-evidence/gradle.log || result=$?; adb logcat -d -v threadtime > emulator-evidence/logcat.txt || true; adb pull /sdcard/Android/data/app.amorechat.android/files/screenshots/. emulator-evidence/screenshots/ || true; adb shell dumpsys window > emulator-evidence/window.txt || true; exit "$result"'
+      - name: Upload emulator reports and visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AmoreChat-Android-Appearance-API35
+          path: |
+            emulator-evidence/
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
+            app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 14

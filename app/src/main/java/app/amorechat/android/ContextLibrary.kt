@@ -15,7 +15,25 @@ enum class GlobalInjectionType(val key: String, val label: String) {
 data class WorldBook(
     val id: String = newId(), val name: String = "", val description: String = "",
     val content: String = "", val enabled: Boolean = true,
+    /** 触发关键词（逗号/空格分隔，仅作标注与导入保留；启用即每轮注入，不靠命中才注入）。 */
+    val keywords: String = "",
+    /** 常驻条目。false = 关键词条目；两者启用后都每轮必注入。 */
+    val constant: Boolean = true,
 )
+
+/** 主动语音/图片频率：从不 / 偶尔 / 经常 / 每条。 */
+enum class ProactiveFrequency(val key: String, val label: String, val probability: Double) {
+    NEVER("never", "从不", 0.0), OCCASIONAL("occasional", "偶尔", 0.25),
+    OFTEN("often", "经常", 0.6), ALWAYS("always", "每条", 1.0);
+    companion object { fun from(v: String?) = entries.firstOrNull { it.key == v } ?: OCCASIONAL }
+}
+
+/** 自主模式生成频率。 */
+enum class AutonomousInterval(val key: String, val label: String, val minutes: Int) {
+    HOURLY("1h", "1小时", 60), THREE_HOURS("3h", "3小时", 180),
+    SIX_HOURS("6h", "6小时", 360), DAILY("1d", "每天", 1440);
+    companion object { fun from(v: String?) = entries.firstOrNull { it.key == v } ?: THREE_HOURS }
+}
 
 data class PersonaProfile(
     val id: String = newId(), val name: String = "", val description: String = "",
@@ -26,6 +44,17 @@ data class PersonaProfile(
     val memoryEnabled: Boolean = false, val recallPast: Boolean = false,
     val memoryCount: Int = 8, val worldBookCount: Int = 8,
     val globalInjectionType: GlobalInjectionType = GlobalInjectionType.IDENTITY,
+    /** 人设音色 id（空 = 跟随全局远程音色/系统朗读）。 */
+    val voiceId: String = "",
+    val proactiveVoice: Boolean = false,
+    val proactiveVoiceFrequency: ProactiveFrequency = ProactiveFrequency.OCCASIONAL,
+    val proactiveImage: Boolean = false,
+    val proactiveImageFrequency: ProactiveFrequency = ProactiveFrequency.OCCASIONAL,
+    /** 自主模式：开启后按频率真调当前模型，在小手机里轮换写笔记/日记/假微信/动态。 */
+    val autonomousEnabled: Boolean = false,
+    val autonomousInterval: AutonomousInterval = AutonomousInterval.THREE_HOURS,
+    /** 人设引擎（活人感+记忆短版）对该人设是否开启，默认开，人设设置里可关。 */
+    val engineEnabled: Boolean = true,
 )
 
 data class ContextLibrary(
@@ -43,14 +72,29 @@ data class ContextLibrary(
             .put("instruction", p.instruction).put("instructionEnabled", p.instructionEnabled)
             .put("appendTime", p.appendTime).put("memoryEnabled", p.memoryEnabled)
             .put("recallPast", p.recallPast).put("memoryCount", p.memoryCount)
-            .put("worldBookCount", p.worldBookCount).put("globalInjectionType", p.globalInjectionType.key) }))
+            .put("worldBookCount", p.worldBookCount).put("globalInjectionType", p.globalInjectionType.key)
+            .put("voiceId", p.voiceId).put("proactiveVoice", p.proactiveVoice)
+            .put("proactiveVoiceFrequency", p.proactiveVoiceFrequency.key)
+            .put("proactiveImage", p.proactiveImage)
+            .put("proactiveImageFrequency", p.proactiveImageFrequency.key)
+            .put("autonomousEnabled", p.autonomousEnabled)
+            .put("autonomousInterval", p.autonomousInterval.key)
+            .put("engineEnabled", p.engineEnabled) }))
         .put("worldBooks", JSONArray(worldBooks.map { w -> JSONObject()
             .put("id", w.id).put("name", w.name).put("description", w.description)
-            .put("content", w.content).put("enabled", w.enabled) }))
+            .put("content", w.content).put("enabled", w.enabled)
+            .put("keywords", w.keywords).put("constant", w.constant) }))
         .put("selectedPersonaId", selectedPersonaId)
         .toString()
 
-    fun injectionText(query: String, sessions: List<ChatSession>, currentSessionId: String, now: Long): String? {
+    /**
+     * 组装本轮注入。engineEnabled=true（人设引擎开）时省 token：
+     * 关键记忆只带本地提取的上限 20 条，世界书按常驻/关键词相关性排序
+     * +正文上限注入（超限列索引）；引擎短版提示词本身由 ChatRequest
+     * .personaEngine 在请求层注入。引擎关时保持旧行为（世界书全文+回忆检索）。
+     */
+    fun injectionText(query: String, sessions: List<ChatSession>, currentSessionId: String, now: Long,
+                      engineEnabled: Boolean = false): String? {
         val parts = mutableListOf<String>()
         selectedPersona?.let { p ->
             val block = StringBuilder()
@@ -71,19 +115,33 @@ data class ContextLibrary(
                 val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.getDefault()).format(Date(now))
                 parts.add("【当前时间】\n$time")
             }
-            if (p.memoryEnabled && p.recallPast && p.memoryCount > 0) {
+            if (!engineEnabled && p.memoryEnabled && p.recallPast && p.memoryCount > 0) {
                 val memories = recall(query, sessions, currentSessionId, p.memoryCount.coerceIn(1, 50))
                 if (memories.isNotEmpty()) parts.add("【长期记忆（来自本机过去对话）】\n${memories.joinToString("\n\n")}")
             }
         }
-        val limit = selectedPersona?.worldBookCount?.coerceIn(0, 50) ?: 50
-        worldBooks.filter { it.enabled && it.content.isNotBlank() }.take(limit).forEach { w ->
-            val head = if (w.name.isBlank()) "世界书" else "世界书：${w.name}"
-            val desc = w.description.takeIf { it.isNotBlank() }?.let { "简介：${it.trim()}\n" }.orEmpty()
-            parts.add("【$head】\n$desc${w.content.trim()}")
+        if (engineEnabled) {
+            // 关键记忆条：本地规则提取维护，每轮只带上限 20 条，不塞历史全文。
+            val items = PersonaEngine.memoryItems(sessions)
+            if (items.isNotEmpty()) parts.add(
+                "【关键记忆（本机提取，翻旧账带细节用这些）】\n" + items.joinToString("\n"))
+            // 世界书：常驻优先、关键词按本轮+最近对话相关性排序，正文有上限，
+            // 超限条目列索引不静默丢弃（见 PersonaEngine.worldBookText）。
+            val recent = sessions.firstOrNull { it.id == currentSessionId }
+                ?.messages?.takeLast(6)?.joinToString("\n") { it.content }.orEmpty()
+            PersonaEngine.worldBookText(worldBooks, query + "\n" + recent)
+                ?.let { parts.add(it) }
+        } else {
+            // 引擎关：启用的世界书全部全文注入（旧行为）。
+            worldBooks.filter { it.enabled && it.content.isNotBlank() }.forEach { w ->
+                val head = if (w.name.isBlank()) "世界书" else "世界书：${w.name.trim()}"
+                val desc = w.description.takeIf { it.isNotBlank() }?.let { "简介：${it.trim()}\n" }.orEmpty()
+                val kind = if (w.constant) "常驻" else "关键词：${w.keywords.trim().ifBlank { "（未填）" }}"
+                parts.add("【$head · $kind】\n$desc${w.content.trim()}")
+            }
         }
         val joined = parts.joinToString("\n\n").trim()
-        return joined.takeIf { it.isNotEmpty() }?.take(2_000_000)
+        return joined.takeIf { it.isNotEmpty() }
     }
 
     private fun recall(query: String, sessions: List<ChatSession>, currentId: String, count: Int): List<String> {
@@ -143,6 +201,14 @@ data class ContextLibrary(
                         memoryCount = o.optInt("memoryCount", 8).coerceIn(0, 50),
                         worldBookCount = o.optInt("worldBookCount", 8).coerceIn(0, 50),
                         globalInjectionType = GlobalInjectionType.from(o.optString("globalInjectionType")),
+                        voiceId = o.optString("voiceId"),
+                        proactiveVoice = o.optBoolean("proactiveVoice"),
+                        proactiveVoiceFrequency = ProactiveFrequency.from(o.optString("proactiveVoiceFrequency")),
+                        proactiveImage = o.optBoolean("proactiveImage"),
+                        proactiveImageFrequency = ProactiveFrequency.from(o.optString("proactiveImageFrequency")),
+                        autonomousEnabled = o.optBoolean("autonomousEnabled"),
+                        autonomousInterval = AutonomousInterval.from(o.optString("autonomousInterval")),
+                        engineEnabled = o.optBoolean("engineEnabled", true),
                     )
                 }
             }.orEmpty()
@@ -150,7 +216,8 @@ data class ContextLibrary(
                 (0 until a.length()).mapNotNull { i ->
                     val o = a.optJSONObject(i) ?: return@mapNotNull null
                     WorldBook(o.optString("id").ifBlank { newId() }, o.optString("name"),
-                        o.optString("description"), o.optString("content"), o.optBoolean("enabled", true))
+                        o.optString("description"), o.optString("content"), o.optBoolean("enabled", true),
+                        o.optString("keywords"), o.optBoolean("constant", true))
                 }
             }.orEmpty()
             val selected = root.optString("selectedPersonaId").takeIf { id -> personas.any { it.id == id } }.orEmpty()

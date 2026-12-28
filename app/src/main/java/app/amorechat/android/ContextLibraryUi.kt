@@ -55,7 +55,7 @@ internal fun WorldBookScreen(vm: AmoreViewModel, onBack: () -> Unit) {
         } else LazyColumn(Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
-                Text(tr("启用的世界书会作为独立系统上下文注入每次请求，不显示在聊天正文。"),
+                Text(tr("启用的世界书（常驻与关键词条目）全文注入每次请求，不截断、不显示在聊天正文。"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             }
             items(library.worldBooks, key = { it.id }) { book ->
@@ -69,7 +69,8 @@ internal fun WorldBookScreen(vm: AmoreViewModel, onBack: () -> Unit) {
                             if (book.description.isNotBlank()) Text(book.description,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(if (book.content.isBlank()) tr("暂无正文") else tr("${book.content.length} 字"),
+                            Text((if (book.constant) tr("常驻") else tr("关键词：") + book.keywords.ifBlank { tr("未填") }) +
+                                " · " + if (book.content.isBlank()) tr("暂无正文") else tr("${book.content.length} 字"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                         }
                         Switch(checked = book.enabled, onCheckedChange = { on ->
@@ -123,8 +124,20 @@ private fun WorldBookEditor(vm: AmoreViewModel, initial: WorldBook, onDismiss: (
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(value.name, { value = value.copy(name = it.take(120)) },
                 label = { Text(tr("名称")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value.description, { value = value.copy(description = it.take(1000)) },
+            OutlinedTextField(value.description, { value = value.copy(description = it) },
                 label = { Text(tr("简介")) }, minLines = 2, modifier = Modifier.fillMaxWidth())
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("常驻条目"))
+                    Text(tr("关掉则为关键词条目；启用后两者都每轮全文注入。"),
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = value.constant, onCheckedChange = { value = value.copy(constant = it) })
+            }
+            if (!value.constant) OutlinedTextField(value.keywords,
+                { value = value.copy(keywords = it) },
+                label = { Text(tr("触发关键词（逗号分隔）")) }, singleLine = true,
+                modifier = Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
                     runCatching { picker.launch("*/*") }.onFailure { error = tr("无法打开文件选择器。") }
@@ -231,7 +244,7 @@ private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: (
             }.onFailure { importError = it.message ?: tr("导入失败。") }
         }
     }
-    val tabs = listOf(tr("基础设置"), tr("提示词"), tr("记忆"))
+    val tabs = listOf(tr("基础设置"), tr("提示词"), tr("记忆"), tr("音色与主动"))
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         PageHeader(if (initial.name.isBlank()) tr("新增人设") else tr("编辑人设"), onBack = onBack, trailing = {
             TextButton(onClick = {
@@ -248,7 +261,7 @@ private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: (
                 0 -> {
                     OutlinedTextField(value.name, { value = value.copy(name = it.take(120)) },
                         label = { Text(tr("人设名称")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value.description, { value = value.copy(description = it.take(1000)) },
+                    OutlinedTextField(value.description, { value = value.copy(description = it) },
                         label = { Text(tr("简介")) }, minLines = 2, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value.basic, { value = value.copy(basic = it) },
                         label = { Text(tr("基础设置")) }, minLines = 6, modifier = Modifier.fillMaxWidth())
@@ -292,7 +305,7 @@ private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: (
                         Switch(checked = value.appendTime, onCheckedChange = { value = value.copy(appendTime = it) })
                     }
                 }
-                else -> {
+                2 -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) { Text(tr("使用长期记忆")); Text(tr("保存并启用记忆检索"),
                             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -305,9 +318,76 @@ private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: (
                             enabled = value.memoryEnabled)
                     }
                     NumberField(tr("记忆注入条数"), value.memoryCount, 0, 50) { value = value.copy(memoryCount = it) }
-                    NumberField(tr("世界书注入条数"), value.worldBookCount, 0, 50) { value = value.copy(worldBookCount = it) }
+                    Text(tr("启用的世界书（常驻与关键词条目）全部全文注入，不再按条数截断。"),
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(tr("记忆检索只读取本机已有会话，按当前问题做有限关键词匹配，不请求服务器，也不上传统计。"),
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                else -> {
+                    Text(tr("人设音色"), fontWeight = FontWeight.SemiBold)
+                    Text(tr("朗读与主动语音按这个音色合成；不选则跟随全局远程音色，再不行改系统朗读。"),
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    RemoteVoicePicker(vm, value.voiceId, tr("跟随全局音色")) { voiceId ->
+                        value = value.copy(voiceId = voiceId)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text(tr("主动语音"))
+                            Text(tr("回复后按频率自动用音色朗读（静音时不播）。"),
+                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Switch(checked = value.proactiveVoice,
+                            onCheckedChange = { value = value.copy(proactiveVoice = it) })
+                    }
+                    if (value.proactiveVoice) FrequencyChips(value.proactiveVoiceFrequency) {
+                        value = value.copy(proactiveVoiceFrequency = it)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text(tr("主动图片"))
+                            Text(tr("回复后按频率自动生成配图并显示在消息下。"),
+                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Switch(checked = value.proactiveImage,
+                            onCheckedChange = { value = value.copy(proactiveImage = it) })
+                    }
+                    if (value.proactiveImage) FrequencyChips(value.proactiveImageFrequency) {
+                        value = value.copy(proactiveImageFrequency = it)
+                    }
+                    HorizontalDivider()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text(tr("人设引擎（活人感 + 记忆）"))
+                            Text(tr("默认开启：说话口语半截话、具体动作禁抽象词、记仇记恩翻旧账带细节；关键记忆本地提取、世界书按相关性注入。全局开关在设置里。"),
+                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Switch(checked = value.engineEnabled,
+                            onCheckedChange = { value = value.copy(engineEnabled = it) })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text(tr("自主模式"))
+                            Text(tr("你没对话时，TA 也会自己在小手机里活动：按频率真调当前模型，轮换写笔记、日记、假微信消息和动态，存本机并横幅提醒你。"),
+                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Switch(checked = value.autonomousEnabled,
+                            onCheckedChange = { value = value.copy(autonomousEnabled = it) })
+                    }
+                    if (value.autonomousEnabled) {
+                        Text(tr("生成频率"), fontWeight = FontWeight.SemiBold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AutonomousInterval.entries.forEach { interval ->
+                                FilterChip(selected = value.autonomousInterval == interval,
+                                    onClick = { value = value.copy(autonomousInterval = interval) },
+                                    label = { Text(tr(interval.label)) })
+                            }
+                        }
+                        Text(tr("App 打开时定时循环生成；后台由系统周期任务尽力生成（可能被系统推迟），重新打开会补跑错过的轮次（最多补 3 轮，防刷额度）。每次生成都会消耗当前模型的额度，失败会静默重试、不写假内容。"),
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(vm.autonomousStatus(value.id), fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedButton(onClick = {
+                            // 先保存当前设置，再立即生成一轮试运行（结果横幅提醒）。
+                            onSave(value.copy(name = value.name.trim()
+                                .ifBlank { tr("未命名人设") }))
+                            vm.generateAutonomousNow(value.id)
+                        }) {
+                            Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(17.dp))
+                            Spacer(Modifier.width(5.dp)); Text(tr("保存并立即生成一次"))
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(40.dp))
@@ -320,4 +400,15 @@ private fun NumberField(label: String, value: Int, min: Int, max: Int, onChange:
     OutlinedTextField(value.toString(), { raw ->
         raw.filter { it.isDigit() }.take(2).toIntOrNull()?.let { onChange(it.coerceIn(min, max)) }
     }, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+}
+
+@Composable
+private fun FrequencyChips(selected: ProactiveFrequency, onSelect: (ProactiveFrequency) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ProactiveFrequency.entries.forEach { frequency ->
+            FilterChip(selected = selected == frequency,
+                onClick = { onSelect(frequency) },
+                label = { Text(tr(frequency.label)) })
+        }
+    }
 }

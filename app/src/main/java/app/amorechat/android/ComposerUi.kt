@@ -5,11 +5,14 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
@@ -21,11 +24,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.filled.*
@@ -36,11 +37,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
@@ -50,17 +53,21 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     var attachments by remember { mutableStateOf(false) }
     var voiceMode by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    var searchConsent by remember { mutableStateOf(false) }
-    var feeConsent by remember { mutableStateOf(false) }
-    var approvedTarget by rememberSaveable { mutableStateOf("") }
     var cameraPath by rememberSaveable { mutableStateOf("") }
     var cameraBusy by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val dark = when (state.preferences.appearance) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
-    val composerBg = ThemeManager.inputBg ?: if (dark) Color(0xFF28282A) else Color(0xFFF2F2F5)
-    val composerLine = ThemeManager.inputBorder ?: if (dark) Color(0xFF4D4D4D) else Color(0xFFCCCCCC)
-    val composerRadius = ThemeManager.inputRadius.dp
-    val composerBorder = ThemeManager.inputBorderWidth.dp
+    // 角色主题强制浅/深色（见 AmoreTheme），输入栏跟随不串色。
+    val appliedStyle = AmoreStyles.current
+    val dark = appliedStyle?.dark
+        ?: when (state.preferences.appearance) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
+    // Always keep the input container visible; a theme may override it, but its
+    // absence must not make the composer disappear in light or dark mode.
+    val composerBg = when { appliedStyle?.dark == true -> appliedStyle.card; dark -> Color(0xFF1A1A1A); else -> Color(0xFFFFFFFF) }
+    val composerLine = when { appliedStyle?.dark == true -> appliedStyle.dash; dark -> Color(0xFF303030); else -> Color(0xFFE4E4E4) }
+    var focused by remember { mutableStateOf(false) }
+    var recording by remember { mutableStateOf(false) }
+    var lines by remember { mutableIntStateOf(1) }
+    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val lifecycle = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
@@ -97,8 +104,12 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
             }
         }
     }
-    val draft = state.current?.draft.orEmpty()
-    val latestDraft by rememberUpdatedState(draft)
+    // Local draft: seeded from the session, written back through the
+    // ViewModel's debounced pending draft. Only DraftField reads the text;
+    // the rest of the composer sees the derived typing flag below.
+    val draftState = remember(state.currentSessionId) { mutableStateOf(vm.currentDraft()) }
+    val typing by remember(state.currentSessionId) { derivedStateOf { draftState.value.isNotBlank() } }
+    fun setDraft(text: String) { draftState.value = text; vm.updateDraft(text) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.addAttachment(uri)
     }
@@ -108,19 +119,45 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
-            if (text.isNotBlank()) vm.updateDraft(latestDraft + if (latestDraft.isBlank()) text else " $text")
+            if (text.isNotBlank()) setDraft(draftState.value + if (draftState.value.isBlank()) text else " $text")
         }
     }
     val model = state.selectedModel
     val ready = !state.loading && !state.generating && !cameraBusy
-    val canSend = ready && model != null && (draft.isNotBlank() || state.pendingAttachments.isNotEmpty())
-    val costTarget = "${model?.id}:${state.account?.id}:${state.preferences.search}:${state.preferences.thinking}"
     var previewAttachment by remember { mutableStateOf<Attachment?>(null) }
-    LaunchedEffect(state.currentSessionId, model?.id, state.account?.id) { searchConsent = false; error = "" }
-    Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
-        .clip(RoundedCornerShape(composerRadius)).background(composerBg)
-        .border(composerBorder, composerLine, RoundedCornerShape(composerRadius))
-        .padding(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 8.dp)) {
+    LaunchedEffect(state.currentSessionId, model?.id, state.account?.id) { error = "" }
+    val cfg = renderTheme()
+    val o=cfg.operit
+    // cfg.input() merges JSON documents field by field; recomputing it on every
+    // keystroke/stream tick is wasted work. Only the state flags below change it.
+    val expanded = attachments || lines > 1
+    val style = remember(cfg, recording, voiceMode, state.generating, expanded, typing, focused, keyboardOpen) {
+        cfg.input(*listOfNotNull(
+            "recording".takeIf { recording && voiceMode }, "sending".takeIf { state.generating },
+            "expanded".takeIf { expanded }, "typing".takeIf { typing },
+            "focus".takeIf { focused }, "keyboard".takeIf { keyboardOpen },
+        ).toTypedArray())
+    }
+    val controls = remember(style) { style.child("buttons") }
+    val style2 = AmoreStyles.forConfig(cfg)
+    val compact = style2 != null
+    val padX = (style.number("paddingX", 0f..64f) ?: if (compact) 6f else 8f).coerceAtMost(32f).dp
+    val padY = style.number("paddingY", 0f..64f)?.coerceAtMost(24f)?.dp
+    val outer = if (compact) 20.dp else o.inputOuterInset.dp
+    Box(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth()) {
+    // 输入栏上方像素小人挂件行：小尺寸趴在胶囊上方左侧，不挡 +/麦克风/发送。
+    Row(Modifier.fillMaxWidth().height(40.dp).padding(start = outer + 10.dp),
+        verticalAlignment = Alignment.Bottom) {
+        PokeBuddy(vm, style2)
+    }
+    ThemeSurface(style, Modifier.testTag("composer.surface").fillMaxWidth().padding(start = outer, end = outer,
+        bottom = ((style.number("bottomInset", 0f..64f) ?: if (compact) 6f else 12f)
+            .let { if (compact) it.coerceAtMost(8f) else it }).dp),
+        composerBg,24f,composerLine,0.65f, dashed = compact, capsule = true) {
+      // 单行胶囊高约 44dp（36 触控行 + 上下 4），左右边距 20dp；多行时随行数长高。
+      Column(Modifier.fillMaxWidth().heightIn(min = (style.number("height", 32f..220f) ?: 0f).dp)
+          .padding(start = padX, end = padX, top = padY ?: 4.dp, bottom = padY ?: 4.dp)) {
         if (error.isNotBlank()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(error, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -143,40 +180,54 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
                 }
             }
         }
-        if(voiceMode)HoldToTalkInput(vm,state) else BasicTextField(value = draft, onValueChange = vm::updateDraft,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
-                .semantics { contentDescription = tr("消息草稿") },
-            textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.5.sp, color = MaterialTheme.colorScheme.onSurface),
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), maxLines = 5,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            decorationBox = { inner ->
-                Box { if (draft.isEmpty()) Text(tr("发消息或按住说话"), fontSize = 16.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant); inner() }
-            })
-        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).heightIn(min = 44.dp).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                BluePill(tr("深度思考"), Icons.Outlined.AutoAwesome, state.preferences.thinking && model?.thinking == true,
-                    enabled = !state.loading && model?.thinking == true) { vm.preferences { it.copy(thinking = !it.thinking) } }
-                BluePill(tr("智能搜索"), Icons.Outlined.Language, state.preferences.search && model?.search == true,
-                    enabled = !state.loading && model?.search == true) {
-                        if (state.preferences.search) vm.preferences { it.copy(search = false) } else searchConsent = true
-                    }
-            }
-            OutlineRoundButton(if (attachments) Icons.Outlined.Close else Icons.Outlined.Add,
-                tr(if (attachments) "收起附件选项" else "添加附件"), enabled = ready) {
-                focus.clearFocus(); keyboard?.hide(); attachments = !attachments
-            }
-            OutlineRoundButton(if(voiceMode)Icons.Outlined.Keyboard else Icons.Outlined.Mic,
-                tr(if(voiceMode)"键盘输入" else "按住说话"), enabled=!state.loading&&!state.generating) { voiceMode=!voiceMode }
-            if (state.generating || canSend) RoundSendAction(generating = state.generating, onClick = {
-                if (state.generating) vm.stop() else { focus.clearFocus(); keyboard?.hide(); vm.send() }
-            })
+        if (state.pendingAttachments.any { it.mime == ZipAttachmentText.MIME }) {
+            MutedNote("将发送 ZIP 中文件名和 UTF-8 正文。可在首行写 @zip 1/4 只发送第 1 段。")
+        }
+        @Composable fun AttachButton() {
+            ThemeControlButton(controls.child("attach"),if(attachments)Icons.Outlined.Close else Icons.Outlined.Add,
+                tr(if(attachments)"收起附件选项" else "添加附件"),ready,paint=Color.Transparent,
+                tint=MaterialTheme.colorScheme.onSurface,glyphSize=20f,hitSizeDp=36f,capHit=true,onClick={
+                    focus.clearFocus();keyboard?.hide();attachments=!attachments
+                })
+        }
+        @Composable fun VoiceButton() {
+            ThemeControlButton(controls.child("voice"),if(voiceMode)Icons.Outlined.Keyboard else Icons.Outlined.Mic,
+                tr(if(voiceMode)"键盘输入" else "按住说话"),!state.loading&&!state.generating,
+                onClick={voiceMode=!voiceMode},paint=Color.Transparent,tint=MaterialTheme.colorScheme.onSurface,glyphSize=20f,hitSizeDp=36f,capHit=true)
+        }
+        @Composable fun SendButton() {
+            ThemeControlButton(controls.child("send"),
+                if(state.generating)Icons.Filled.Stop else Icons.Outlined.ArrowUpward,
+                tr(if(state.generating)"停止生成" else "发送消息"),state.generating||ready,onClick={
+                    if(state.generating)vm.stop() else {
+                    focus.clearFocus();keyboard?.hide();vm.send()
+                    // Clear locally only when the send actually went through
+                    // (a missing model keeps the draft for the user to fix).
+                    if (model != null && (draftState.value.isNotBlank() || state.pendingAttachments.isNotEmpty()))
+                        draftState.value = ""
+                }
+                },paint=style.color("sendBg",Color(0xFF3B63D6)),tint=style.color("sendFg",Color.White),stroke=0f,glyphSize=if(state.generating)13f else 16f,hitSizeDp=36f,capHit=true)
+        }
+        @Composable fun DraftField(modifier:Modifier=Modifier) {
+            if(voiceMode)HoldToTalkInput(vm,state,onDraft={ setDraft(it) }){recording=it}
+            else ThemeInputField(draftState.value,{ setDraft(it) },style,modifier.testTag("composer.draft").semantics { contentDescription=tr("消息草稿") },
+                focusChanged={focused=it},linesChanged={lines=it},drawInnerBackground=false,minHeightDp=36f)
+        }
+        // 单行胶囊：左 +、中间输入、右麦克风（有字/有附件变发送，生成中变停止）。
+        // 深度思考/智能搜索已内置默认开启（发送时强制，见 AmoreViewModel.generate），
+        // 不再放胶囊按钮；模型入口在底部「设置」tab。
+        Row(Modifier.testTag("composer.actions").fillMaxWidth().heightIn(min = 36.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            AttachButton()
+            Box(Modifier.weight(1f)) { DraftField() }
+            if (!voiceMode && (state.generating || typing || state.pendingAttachments.isNotEmpty()))
+                SendButton()
+            else VoiceButton()
         }
         if (attachments) {
             Spacer(Modifier.height(15.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AttachmentTile("拍照", Icons.Outlined.PhotoCamera, Modifier.weight(1f)) {
+                AttachmentTile("拍照", Icons.Outlined.PhotoCamera, Modifier.weight(1f), controls.child("image")) {
                     attachments = false; cameraBusy = true
                     scope.launch {
                         try {
@@ -191,12 +242,12 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
                         }
                     }
                 }
-                AttachmentTile("相册", Icons.Outlined.PhotoLibrary, Modifier.weight(1f)) {
+                AttachmentTile("相册", Icons.Outlined.PhotoLibrary, Modifier.weight(1f), controls.child("image")) {
                     attachments = false
                     runCatching { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                         .onFailure { error = tr("无法打开照片选择器，请改用文件选择。") }
                 }
-                AttachmentTile("文件", Icons.Outlined.AttachFile, Modifier.weight(1f)) {
+                AttachmentTile("文件", Icons.Outlined.AttachFile, Modifier.weight(1f), controls.child("file")) {
                     attachments = false
                     runCatching { filePicker.launch(arrayOf("*/*")) }
                         .onFailure { error = tr("设备没有可用的文件选择器。") }
@@ -210,67 +261,115 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
                 Text(tr("本机导入文件夹"), style = MaterialTheme.typography.labelSmall)
             }
         }
+      }
     }
-    if (searchConsent) ConfirmAction(tr("开启智能搜索？"), tr("搜索会随消息发送给当前模型接口，可能额外计费。服务商需实际支持搜索；可随时关闭。"), tr("开启"),
-        onDismiss = { searchConsent = false }) { searchConsent = false; vm.preferences { it.copy(search = true) } }
+    }
+    ComposerStickers(style2, outer)
+    }
 }
 
-/** iOS mode chip: blue outline pill, tinted when on, disabled dimmed; 44dp touch area. */
+/**
+ * 像素小人挂件：每主题一个纯绘制像素小人（PixelBuddy 网格数据，
+ * AI 自定义主题用其 mascot 款，无主题默认蜜桃猫耳），趴在输入栏上方。
+ * 1.5 秒内连点 3 下触发戳一戳（vm.pokeBuddy：系统小条 + 人设回复，
+ * 8 秒冷却）；触发时冒玻璃气泡 + 感叹号弹跳。单点小人会晃一下。
+ */
 @Composable
-private fun BluePill(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, on: Boolean,
-                     enabled: Boolean, onClick: () -> Unit) {
-    val blue = MaterialTheme.colorScheme.primary
-    val darkBg = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    Box(Modifier.heightIn(min = 44.dp).clickable(enabled = enabled, onClick = onClick).then(if (!enabled) Modifier.alpha(0.42f) else Modifier), contentAlignment = Alignment.Center) {
-        Surface(shape = RoundedCornerShape(50), color = if (on) (if (darkBg) Color(0xFF303F5E) else Color(0xFFD1E3FF)) else Color.Transparent,
-            border = androidx.compose.foundation.BorderStroke(0.8.dp, if (on) (if (darkBg) Color(0xFF33528A) else Color(0xFF8CABED)) else (if (darkBg) Color(0xFF4D4D4D) else Color(0xFFCCCCCC)))) {
-            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Box(Modifier.width(19.dp).height(20.dp), contentAlignment = Alignment.Center) {
-                    Icon(icon, null, Modifier.size(16.dp),
-                        tint = (if (on) blue else MaterialTheme.colorScheme.onSurface).copy(alpha = if (enabled) 1f else 0.42f))
-                }
-                Text(label, style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.5.sp),
-                    color = (if (on) blue else MaterialTheme.colorScheme.onSurface).copy(alpha = if (enabled) 1f else 0.42f))
+private fun PokeBuddy(vm: AmoreViewModel, style: AmoreStyle?) {
+    val buddyCategory = style?.category ?: renderTheme().aiMascotCategory
+    var taps by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var bubble by remember { mutableStateOf("") }
+    var wiggle by remember { mutableIntStateOf(0) }
+    var excited by remember { mutableStateOf(false) }
+    LaunchedEffect(bubble) {
+        if (bubble.isNotBlank()) { delay(2_600); bubble = ""; excited = false }
+    }
+    val wiggleAnim by animateFloatAsState(
+        targetValue = if (wiggle % 2 == 0) 0f else 1f,
+        animationSpec = tween(160, easing = FastOutSlowInEasing), label = "pokeWiggle")
+    val bangScale by animateFloatAsState(
+        targetValue = if (excited) 1.35f else 0.6f,
+        animationSpec = tween(260, easing = FastOutSlowInEasing), label = "pokeBang")
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(40.dp).testTag("composer.poke.buddy")
+            .clip(RoundedCornerShape(percent = 50))
+            .clickable {
+                wiggle++
+                val now = System.currentTimeMillis()
+                val recent = taps.filter { now - it <= 1_500L } + now
+                if (recent.size >= 3) {
+                    taps = emptyList()
+                    if (vm.pokeBuddy()) {
+                        bubble = listOf("戳三下干嘛", "嗯？").random()
+                        excited = true
+                    } else {
+                        bubble = "等一下嘛"
+                        excited = false
+                    }
+                } else taps = recent
+            },
+            contentAlignment = Alignment.BottomCenter) {
+            PixelBuddy(buddyCategory,
+                Modifier.size(width = 36.dp, height = 40.dp).graphicsLayer {
+                    rotationZ = (wiggleAnim - 0.5f) * 14f
+                    val scale = 1f + wiggleAnim * 0.08f
+                    scaleX = scale; scaleY = scale
+                })
+            if (excited) Box(
+                Modifier.align(Alignment.TopEnd).size(18.dp)
+                    .graphicsLayer { scaleX = bangScale; scaleY = bangScale }
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(style?.primary ?: MaterialTheme.colorScheme.primary),
+                contentAlignment = Alignment.Center) {
+                Text("!", fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    color = style?.selectedFg ?: Color.White)
             }
         }
+        if (bubble.isNotBlank()) {
+            Text(bubble,
+                Modifier.padding(bottom = 14.dp)
+                    .then(style?.let { Modifier.amoreGlass(it, 16.dp, AmoreShapeKind.ROUND, elevation = 4.dp) }
+                        ?: Modifier.amoreGlass(MaterialTheme.colorScheme.surfaceContainer,
+                            16.dp, elevation = 4.dp))
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                    .testTag("composer.poke.bubble"),
+                fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                color = style?.text ?: MaterialTheme.colorScheme.onSurface)
+        }
     }
+}
+
+/**
+ * 输入栏小挂件：只在胶囊右上外侧放一个 12dp 主题小图形（瓣/叶/泡/线/星），
+ * 不再把主题主图当贴纸贴在左右挡 + 与麦克风；不拦截触摸、不挡文字。
+ */
+@Composable
+private fun BoxScope.ComposerStickers(style: AmoreStyle?, outer: androidx.compose.ui.unit.Dp) {
+    if (style != null) AmoreThemeOrnament(style,
+        Modifier.align(Alignment.TopEnd).offset(x = -(outer + 6.dp), y = (-7).dp))
 }
 
 @Composable
 private fun AttachmentTile(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier,
-                           onClick: () -> Unit) {
+                           style: ThemeStyle, onClick: () -> Unit) {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    Column(modifier.height(86.dp).clip(RoundedCornerShape(19.dp))
-        .background(if (dark) Color(0xFF333333) else Color(0xFFEBEBEB)).clickable(onClick = onClick),
+    val fallback = if (dark) Color(0xFF333333) else Color(0xFFEBEBEB)
+    val touch = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by touch.collectIsPressedAsState()
+    val look = if (pressed) style.child("pressed").over(style) else style
+    val amore = amoreStyle()
+    // 附件格跟输入栏一样与主题异形解耦，只留主题边框色，不斜切溢出。
+    val shape = RoundedCornerShape((style.radius ?: 19f).dp)
+    val stroke = style.number("borderWidth", 0f..8f) ?: 0f
+    Column(modifier.heightIn(min = maxOf(64f, style.number("minSize", 36f..64f) ?: 64f).dp)
+        .alpha(look.alpha ?: 1f).clip(shape).background(look.color("bg", fallback))
+        .then(if (amore != null) Modifier.amoreThemedDashed(amore, (style.radius ?: 19f).dp, AmoreShapeKind.ROUND)
+            else if (stroke > 0f) Modifier.border(stroke.dp, style.color("borderColor", MaterialTheme.colorScheme.outline), shape) else Modifier)
+        .clickable(interactionSource = touch, indication = null, onClick = onClick).padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface)
+        Icon(style.glyph(icon), null, Modifier.size((style.number("iconSize", 10f..32f) ?: style.number("size", 10f..32f) ?: 22f).dp),
+            tint = look.color("icon", MaterialTheme.colorScheme.onSurface))
         Spacer(Modifier.height(7.dp))
-        Text(label, fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
-    }
-}
-
-/** Black 1.4dp outline circle with glyph, matching the composer's plus/voice buttons. */
-@Composable
-private fun OutlineRoundButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
-                               enabled: Boolean = true, onClick: () -> Unit) {
-    Box(Modifier.size(44.dp).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(30.dp).clip(CircleShape)
-            .border(1.4.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.35f), CircleShape),
-            contentAlignment = Alignment.Center) {
-            Icon(icon, label, Modifier.size(19.dp),
-                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.35f))
-        }
-    }
-}
-
-@Composable
-private fun RoundSendAction(generating: Boolean, onClick: () -> Unit) {
-    Box(Modifier.size(44.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(30.dp).clip(CircleShape).background(Color(0xFF3B63D6)), contentAlignment = Alignment.Center) {
-            Icon(if (generating) Icons.Filled.Stop else Icons.Outlined.ArrowUpward,
-                if (generating) "停止生成" else "发送消息", Modifier.size(if (generating) 14.dp else 17.dp),
-                tint = Color.White)
-        }
+        Text(tr(label), fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
     }
 }

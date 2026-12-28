@@ -15,6 +15,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -68,7 +69,31 @@ internal fun AttachmentUi(item: Attachment, modifier: Modifier = Modifier) {
     val file by produceState<File?>(null, item.localPath, item.missing) {
         value = withContext(Dispatchers.IO) { if (item.missing) null else localAttachmentFile(context, item.localPath) }
     }
-    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    // 图片/音频附件直接在气泡里显示/播放（图片回复、TTS 与音色模型回复）。
+    if (item.mime.startsWith("image/") && !item.missing) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val bitmap by produceState<ImageBitmap?>(null, file?.path) {
+                value = withContext(Dispatchers.IO) {
+                    val target = file ?: return@withContext null
+                    runCatching {
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(target.path, bounds)
+                        var sample = 1
+                        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
+                        BitmapFactory.decodeFile(target.path,
+                            BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+                    }.getOrNull()
+                }
+            }
+            if (bitmap != null) Image(bitmap!!, tr("图片回复"),
+                Modifier.fillMaxWidth().heightIn(max = 360.dp)
+                    .clip(RoundedCornerShape(14.dp)).clickable { preview = true },
+                contentScale = ContentScale.Fit)
+            else MutedNote(tr("图片加载中…"))
+        }
+    } else if (item.mime.startsWith("audio/")) {
+        AudioAttachmentRow(item.name, file, modifier)
+    } else Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = modifier.clickable { preview = true }) {
         Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (item.mime.startsWith("image/")) Icons.Outlined.Image else Icons.Outlined.Description, null, Modifier.size(20.dp))
@@ -95,6 +120,12 @@ internal fun AttachmentUi(item: Attachment, modifier: Modifier = Modifier) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (image != null) Image(image!!, tr("本机附件预览"), Modifier.fillMaxWidth().heightIn(max = 360.dp), contentScale = ContentScale.Fit)
                 if (file == null) MutedNote(tr("本机原文件缺失或不在允许的媒体目录中，不能预览或分享。"))
+                if (item.mime == ZipAttachmentText.MIME && file != null && !item.localOnly) {
+                    TextButton(onClick = {
+                        val text = runCatching { ZipAttachmentText.ownedText(File(context.noBackupFilesDir, "amore-local/media"), item) }.getOrNull()
+                        if (text != null) attachmentAction(context, item.copy(localPath=text.path, name=item.name+".txt", mime="text/plain"), false)
+                    }) { Text(tr("查看解压后的完整正文")) }
+                }
                 if (item.text.isNotEmpty()) TextButton(onClick = { selection = true }) { Text(tr("查看并选择完整提取文本")) }
                 if (file != null) TextButton(onClick = { attachmentAction(context, item, false) }) { Text(tr("用本机应用打开")) }
                 if (item.localOnly) MutedNote(tr("原附件仅保存在本机；只向模型发送已提取的文本（若有）。"))

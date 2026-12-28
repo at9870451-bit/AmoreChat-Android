@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Deliberately exported synthetic-only fixtures. This component is absent from the app APK. -->
+        <provider android:name="app.amorechat.android.AppearanceFixtureProvider"
+            android:authorities="app.amorechat.android.test.appearance-fixtures"
+            android:exported="true" android:grantUriPermissions="true" />
+    </application>
+</manifest>

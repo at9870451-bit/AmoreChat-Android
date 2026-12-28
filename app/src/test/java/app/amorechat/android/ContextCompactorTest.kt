@@ -7,49 +7,76 @@ class ContextCompactorTest {
     private fun history(turns:Int=16)=(0 until turns).flatMap { i->listOf(
         ChatMessage(id="u$i",role="user",content="问$i"+"文".repeat(2000)),
         ChatMessage(id="a$i",role="assistant",content="答$i"+"文".repeat(2000))) }
-    @Test fun shortHistoryAndLastSixTurnsAreProtected() {
-        assertNull(ContextCompactor.plan(listOf(ChatMessage(role="user",content="hi")),null))
-        val rows=history();val plan=ContextCompactor.plan(rows,null)!!
-        assertTrue(plan.retained.size>=12)
-        assertTrue(plan.retained.takeLast(12)==rows.takeLast(12))
-        assertTrue(plan.source.all { it.status=="done" })
-        assertTrue(ContextCompactor.tokens(ContextCompactor.prompt(plan))<40000)
-        assertEquals(rows.size,plan.source.size+plan.retained.size)
+    private fun cache(plan: ContextCompactor.Plan, text: String = "只保留事实") =
+        CompactionState(text, plan.covered, plan.digest, plan.latestUser, plan.revisionIds, plan.revisionDigest)
+
+    @Test fun defaultsDoubleBoundaryAndUserCountMatchOperit() {
+        val defaults=SummarySettings()
+        assertEquals(64*1024,defaults.capacity)
+        assertEquals(200*1024,defaults.copy(maxMode=true).capacity)
+        assertEquals(512*1024,defaults.copy(contextKi=512).checked().capacity)
+        assertEquals(8,ContextCompactor.tokens("中文abcdefghijabcdefghij"))
+        val boundary=defaults.copy(contextKi=5,threshold=.8,byCount=false)
+        assertFalse(ContextCompactor.shouldGenerateSummary(boundary,4095,99))
+        assertTrue(ContextCompactor.shouldGenerateSummary(boundary,4096,0))
+        assertFalse(ContextCompactor.shouldGenerateSummary(defaults,0,15))
+        assertTrue(ContextCompactor.shouldGenerateSummary(defaults,0,16))
+        assertFalse(ContextCompactor.shouldGenerateSummary(defaults.copy(enabled=false),100000,99))
+        val tiny=history().map { it.copy(content="hi") }
+        assertNull(ContextCompactor.plan(tiny.take(30),null))
+        assertNotNull(ContextCompactor.plan(tiny,null))
     }
-    @Test fun cacheReuseDoesNotChargeSameRegenerationTwiceAndSummaryIsUntrustedAssistant() {
-        val rows=history();val first=ContextCompactor.plan(rows,null)!!
-        val state=CompactionState("只保留事实",first.covered,first.digest,first.latestUser)
+    @Test fun latestUserIsRetainedAndOriginalHistoryIsNeverMutated() {
+        val rows=history()+ChatMessage(id="latest",role="user",content="new request")
+        val original=rows.toList();val plan=ContextCompactor.plan(rows,null)!!
+        assertEquals(rows.dropLast(1),plan.source)
+        assertEquals(rows.takeLast(1),plan.retained)
+        assertEquals(original,rows)
+        assertEquals(rows,plan.source+plan.retained)
+    }
+    @Test fun cachedSummaryReusesSameUserButDisabledMeansFullHistory() {
+        val rows=history();val first=ContextCompactor.plan(rows,null)!!;val state=cache(first)
         assertTrue(ContextCompactor.valid(state,rows))
-        val reused=ContextCompactor.plan(rows,state)!!
-        assertEquals(state,reused.cached)
-        val request=reused.request(state)
-        assertEquals("assistant",request.first().role)
-        assertTrue(request.first().content.contains(ContextCompactor.HEADER))
-        assertEquals(rows.takeLast(12),request.takeLast(12))
-        assertEquals(32,rows.size)
+        assertEquals(state,ContextCompactor.plan(rows,state)!!.cached)
+        val runtime=ContextCompactor.runtime(rows,state)
+        assertEquals("user",runtime.first().role)
+        assertTrue(runtime.first().content.contains(ContextCompactor.HEADER))
+        assertEquals(rows,ContextCompactor.runtime(rows,state,SummarySettings(enabled=false)))
+        assertNull(ContextCompactor.plan(rows,state,SummarySettings(enabled=false),manual=true))
+        assertEquals(state,ContextCompactor.plan(rows+ChatMessage(role="user",content="new"),state,allowNew=false)!!.cached)
     }
-    @Test fun changedSourceDuplicateIdsAndPartialTurnsInvalidateCache() {
-        val rows=history();val plan=ContextCompactor.plan(rows,null)!!
-        val state=CompactionState("safe summary",plan.covered,plan.digest,plan.latestUser)
-        assertFalse(ContextCompactor.valid(state,rows.mapIndexed { i,m->if(i==0)m.copy(content="edited") else m }))
+    @Test fun changedDeletedReorderedOrLiveSourceInvalidatesCache() {
+        val rows=history();val plan=ContextCompactor.plan(rows,null)!!;val state=cache(plan)
+        val edited=rows.mapIndexed { i,m->if(i==0)m.copy(content="edited") else m }
+        assertFalse(ContextCompactor.valid(state,edited))
+        assertFalse(ContextCompactor.sourceStillMatches(plan,edited))
+        assertFalse(ContextCompactor.valid(state,rows.drop(1)))
+        assertFalse(ContextCompactor.valid(state,rows.reversed()))
         assertFalse(ContextCompactor.valid(state,rows+rows.first()))
-        assertFalse(ContextCompactor.valid(state.copy(coveredIds=state.coveredIds.dropLast(1)),rows))
-        assertFalse(ContextCompactor.valid(state.copy(summary="x".repeat(4001)),rows))
+        assertFalse(ContextCompactor.valid(state.copy(summary="x".repeat(ContextCompactor.MAX_SUMMARY+1)),rows))
+        assertNull(ContextCompactor.plan(rows.mapIndexed { i,m->if(i==3)m.copy(status="streaming") else m },null,manual=true))
     }
-    @Test fun failedAndVisibleAttachmentTurnsRemainInOriginalOrder() {
-        val rows=history().mapIndexed { i,m->when(i) {
-            0->m.copy(attachments=listOf(Attachment(name="x",mime="image/png",localPath="never-read")))
-            2->m.copy(status="failed")
-            else->m
-        } }
+    @Test fun oldFailedReplyDoesNotPermanentlyBlockAutomaticOrManualSummary() {
+        val rows=history().mapIndexed { i,m->if(i==3)m.copy(status="failed",content="partial result") else m }
+        val auto=ContextCompactor.plan(rows,null)!!
+        assertEquals(rows,auto.source)
+        assertNotNull(ContextCompactor.plan(rows,null,manual=true))
+        assertTrue(OperitSummaryPrompt.data(auto).contains("assistant [failed]: partial result"))
+        assertEquals("partial result",rows[3].content)
+    }
+    @Test fun unextractedAttachmentAndAllLaterHistoryRemainVisible() {
+        val rows=history().mapIndexed { i,m->if(i==4)m.copy(attachments=listOf(Attachment(name="photo",mime="image/png",localPath="never-read"))) else m }
         val plan=ContextCompactor.plan(rows,null)!!
-        assertTrue(plan.retained.containsAll(rows.take(4)))
-        assertEquals(rows.filter { it.id !in plan.covered },plan.retained)
-        assertEquals(rows.filter { it.id in plan.covered },plan.source)
+        assertEquals(rows.take(4),plan.source)
+        assertEquals(rows.drop(4),plan.retained)
+        assertEquals(plan.retained,ContextCompactor.runtime(rows,cache(plan)).drop(1))
+        assertNull(ContextCompactor.plan(rows.drop(4),null,manual=true))
     }
-    @Test fun giantSingleTurnIsNeverSilentlyCutOrSkipped() {
-        val rows=history(8).mapIndexed { i,m->if(i==0)m.copy(content="文".repeat(100000)) else m }
-        assertNull(ContextCompactor.plan(rows,null))
+    @Test fun giantTurnIsSummarizedWithoutSilentlyTruncatingInput() {
+        val rows=history(1).mapIndexed { i,m->if(i==0)m.copy(content="文".repeat(100000)) else m }
+        val plan=ContextCompactor.plan(rows,null)!!
+        assertEquals(rows,plan.source)
+        assertTrue(OperitSummaryPrompt.data(plan).contains("文".repeat(100000)))
         assertEquals(100000,rows.first().content.length)
     }
 }

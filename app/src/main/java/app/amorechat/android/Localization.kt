@@ -10,7 +10,14 @@ import java.util.Locale
 object Localization {
     var language by mutableStateOf("system")
         private set
-    fun applyLanguage(value: String) { language = normalize(value) }
+    // Cached resolve(): tr() runs in almost every composable, and resolving
+    // hit Locale.getDefault() on every single call.
+    var resolved by mutableStateOf(resolve("system"))
+        private set
+    fun applyLanguage(value: String) {
+        val next = normalize(value)
+        if (next != language || resolved != resolve(next)) { language = next; resolved = resolve(next) }
+    }
     fun normalize(value: String) = value.takeIf { it in setOf("system", "zh-Hans", "zh-Hant", "en") } ?: "system"
     fun resolve(value: String, locale: Locale = Locale.getDefault()): String = when (normalize(value)) {
         // The product's UI source is Chinese; "system" keeps Chinese buttons on both
@@ -28,7 +35,11 @@ object Localization {
     internal val traditional: Map<String, String> = baseTraditional + AndroidUiTranslations.traditional + UiTranslations.traditional
 }
 
-fun tr(text: String): String = Localization.translate(text, Localization.language)
+fun tr(text: String): String = when (Localization.resolved) {
+    "en" -> Localization.english[text] ?: text
+    "zh-Hant" -> Localization.traditional[text] ?: text
+    else -> text
+}
 
 /** Reading snapshot + configuration makes language/system-locale changes recompose immediately. */
 @Composable

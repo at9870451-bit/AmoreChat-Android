@@ -10,14 +10,18 @@ import org.w3c.dom.Node
 internal object DocxText {
     const val MAX_XML = 16 * 1024 * 1024
 
-    fun extract(bytes: ByteArray): String {
+    fun extract(bytes: ByteArray): String = bytes.inputStream().buffered().use(::extract)
+
+    fun extract(file: java.io.File): String = file.inputStream().buffered().use(::extract)
+
+    private fun extract(input: java.io.InputStream): String {
         var xml: ByteArray? = null
-        ZipInputStream(bytes.inputStream().buffered()).use { zip ->
+        ZipInputStream(input).use { zip ->
             var entries = 0
             while (true) {
                 val entry = zip.nextEntry ?: break
                 if (++entries > 4096) Wire.fail("attachment_limit")
-                if (entry.name == "word/document.xml") {
+                if (entry.name.trimStart('/').equals("word/document.xml", ignoreCase = true)) {
                     val out = ByteArrayOutputStream()
                     val buffer = ByteArray(16 * 1024)
                     while (true) {

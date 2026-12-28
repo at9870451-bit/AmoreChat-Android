@@ -3,6 +3,8 @@ package app.amorechat.android
 /** Static app labels only; never applied to chat/model/server content. */
 internal object UiTranslations {
     val english = mapOf(
+        "导入到人设库并开始聊天" to "Add to personas and start chat",
+        "导入到世界书库并开始聊天" to "Add to world books and start chat",
         "编辑内容" to "Edit message",
         "消息内容" to "Message text",
         "消息操作" to "Message actions",
@@ -283,6 +285,8 @@ internal object UiTranslations {
         "静音朗读" to "Mute Reading",
     )
     val traditional = mapOf(
+        "导入到人设库并开始聊天" to "匯入到人設庫並開始聊天",
+        "导入到世界书库并开始聊天" to "匯入到世界書庫並開始聊天",
         "编辑内容" to "編輯內容",
         "消息内容" to "訊息內容",
         "消息操作" to "訊息操作",
