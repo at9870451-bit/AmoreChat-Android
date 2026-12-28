@@ -274,11 +274,14 @@ private fun AttachmentTile(label: String, icon: androidx.compose.ui.graphics.vec
     val touch = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by touch.collectIsPressedAsState()
     val look = if (pressed) style.child("pressed").over(style) else style
-    val shape = RoundedCornerShape((style.radius ?: 19f).dp)
+    val amore = amoreStyle()
+    val shape = amore?.amoreShape((style.radius ?: 19f).dp)
+        ?: RoundedCornerShape((style.radius ?: 19f).dp)
     val stroke = style.number("borderWidth", 0f..8f) ?: 0f
     Column(modifier.heightIn(min = maxOf(64f, style.number("minSize", 36f..64f) ?: 64f).dp)
         .alpha(look.alpha ?: 1f).clip(shape).background(look.color("bg", fallback))
-        .then(if (stroke > 0f) Modifier.border(stroke.dp, style.color("borderColor", MaterialTheme.colorScheme.outline), shape) else Modifier)
+        .then(if (amore != null) Modifier.amoreThemedDashed(amore, (style.radius ?: 19f).dp)
+            else if (stroke > 0f) Modifier.border(stroke.dp, style.color("borderColor", MaterialTheme.colorScheme.outline), shape) else Modifier)
         .clickable(interactionSource = touch, indication = null, onClick = onClick).padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Icon(style.glyph(icon), null, Modifier.size((style.number("iconSize", 10f..32f) ?: style.number("size", 10f..32f) ?: 22f).dp),

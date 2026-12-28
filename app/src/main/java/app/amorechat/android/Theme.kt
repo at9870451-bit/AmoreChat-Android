@@ -115,7 +115,21 @@ fun AmoreTheme(preferences: Preferences, content: @Composable () -> Unit) {
         val typeface=androidx.compose.runtime.remember(o,context) { operitTypeface(context,o) }
         val family=remember(typeface) { typeface?.let { androidx.compose.ui.text.font.FontFamily(it) } }
         val scheme=remember(theme,dark) { paletteFor(theme,dark) }
-        val typography=remember(family) { val base=androidx.compose.material3.Typography(); if(family==null)base else base.copy(
+        val amoreVisual=AmoreStyles.forConfig(theme)?.visual
+        val typography=remember(family,theme.themeCategory) { val base=androidx.compose.material3.Typography()
+            // 角色主题标题字体：御姐/国风/骑士/血族/霸总衬线、赛博电竞等宽、
+            // 阳光手写体；霸总大字距。正文保持易读字体不跟随。
+            val titled=if(amoreVisual==null)base else base.copy(
+            displayLarge=base.displayLarge.copy(fontFamily=amoreVisual.titleFont,letterSpacing=amoreVisual.titleLetterSpacing),
+            displayMedium=base.displayMedium.copy(fontFamily=amoreVisual.titleFont,letterSpacing=amoreVisual.titleLetterSpacing),
+            displaySmall=base.displaySmall.copy(fontFamily=amoreVisual.titleFont,letterSpacing=amoreVisual.titleLetterSpacing),
+            headlineLarge=base.headlineLarge.copy(fontFamily=amoreVisual.titleFont,letterSpacing=amoreVisual.titleLetterSpacing),
+            headlineMedium=base.headlineMedium.copy(fontFamily=amoreVisual.titleFont,letterSpacing=amoreVisual.titleLetterSpacing),
+            headlineSmall=base.headlineSmall.copy(fontFamily=amoreVisual.titleFont,letterSpacing=amoreVisual.titleLetterSpacing),
+            titleLarge=base.titleLarge.copy(fontFamily=amoreVisual.titleFont,letterSpacing=amoreVisual.titleLetterSpacing),
+            titleMedium=base.titleMedium.copy(fontFamily=amoreVisual.titleFont,letterSpacing=amoreVisual.titleLetterSpacing),
+            titleSmall=base.titleSmall.copy(fontFamily=amoreVisual.titleFont,letterSpacing=amoreVisual.titleLetterSpacing))
+            if(family==null)titled else titled.copy(
             displayLarge=base.displayLarge.copy(fontFamily=family),displayMedium=base.displayMedium.copy(fontFamily=family),
             displaySmall=base.displaySmall.copy(fontFamily=family),headlineLarge=base.headlineLarge.copy(fontFamily=family),
             headlineMedium=base.headlineMedium.copy(fontFamily=family),headlineSmall=base.headlineSmall.copy(fontFamily=family),
@@ -125,13 +139,14 @@ fun AmoreTheme(preferences: Preferences, content: @Composable () -> Unit) {
             labelLarge=base.labelLarge.copy(fontFamily=family),labelMedium=base.labelMedium.copy(fontFamily=family),labelSmall=base.labelSmall.copy(fontFamily=family)) }
         // 角色主题弹窗/菜单圆角：DropdownMenu 用 extraSmall、AlertDialog 用
         // large，粉主题时统一大圆角，不再是纯白直角矩形。
-        val themedShapes = AmoreStyles.forConfig(theme) != null
-        val shapes=remember(themedShapes) { if(themedShapes) androidx.compose.material3.Shapes(
-            extraSmall=androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
-            small=androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
-            medium=androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
-            large=androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
-            extraLarge=androidx.compose.foundation.shape.RoundedCornerShape(32.dp),
+        val amoreStyleForShapes = AmoreStyles.forConfig(theme)
+        // 弹窗/菜单形状跟随主题视觉语言（切角/叶形/盾形/尖拱…），不再统一大圆角。
+        val shapes=remember(amoreStyleForShapes?.category) { if(amoreStyleForShapes!=null) androidx.compose.material3.Shapes(
+            extraSmall=amoreStyleForShapes.amoreCornerShape(20.dp),
+            small=amoreStyleForShapes.amoreCornerShape(20.dp),
+            medium=amoreStyleForShapes.amoreCornerShape(24.dp),
+            large=amoreStyleForShapes.amoreCornerShape(28.dp),
+            extraLarge=amoreStyleForShapes.amoreCornerShape(32.dp),
         ) else androidx.compose.material3.Shapes() }
         MaterialTheme(colorScheme = scheme, typography=typography, shapes=shapes, content = content)
     }

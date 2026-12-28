@@ -31,11 +31,13 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun HeaderGlassSurface(backdrop: OperitBackdrop, dark: Boolean, tint: Color,
                                 modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
-    val shape = RoundedCornerShape(22.dp)
-    amoreStyle()?.let { style ->
-        // 顶部实心胶囊：角色主题用主题卡底 + 虚线色边，不采样/模糊背景（也省 GPU）。
+    val amore = amoreStyle()
+    val shape = amore?.amoreShape(22.dp, amore.visual.tabShape) ?: RoundedCornerShape(22.dp)
+    amore?.let { style ->
+        // 顶部实心胶囊：角色主题用主题卡底 + 主题边框/形状（切角/叶形/盾形…），
+        // 不采样/模糊背景（也省 GPU）。
         Box(modifier.clip(shape).background(style.headerColor, shape)
-            .border(1.dp, style.dash, shape), content = content)
+            .amoreThemedDashed(style, 22.dp, style.visual.tabShape), content = content)
         return
     }
     var position by remember { mutableStateOf(Offset.Zero) }

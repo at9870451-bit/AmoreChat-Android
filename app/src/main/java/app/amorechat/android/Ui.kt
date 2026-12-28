@@ -100,7 +100,16 @@ fun AmoreApp(vm: AmoreViewModel) {
     val focus=LocalFocusManager.current
     val density=LocalDensity.current
     val scope = rememberCoroutineScope()
-    val width = minOf(320.dp, LocalConfiguration.current.screenWidthDp.dp * 0.84f)
+    // 抽屉宽约 82% 屏宽，聊天卡右移后右侧露出约 18%。
+    val width = minOf(360.dp, LocalConfiguration.current.screenWidthDp.dp * 0.82f)
+    val drawerProgress = animateFloatAsState(
+        targetValue = if (drawerOpen) 1f else 0f,
+        animationSpec = tween(280, easing = FastOutSlowInEasing),
+        label = "drawer",
+    )
+    val drawerPx = with(density) { width.toPx() }
+    val drawerVisible by remember { derivedStateOf { drawerProgress.value > 0.001f } }
+    var drawerDrag by remember { mutableFloatStateOf(0f) }
     // 设置 tab 的返回由 SettingsUi/IosSettingsSheet 自己处理（子页→首页→会话）；
     // 模型/人设/世界书覆盖层各有 BackHandler。这里只管市场 tab 与侧栏抽屉。
     BackHandler(enabled = tab == 1 || (tab == 0 && !models && contextPage.isBlank() && drawerOpen)) {
@@ -130,6 +139,48 @@ fun AmoreApp(vm: AmoreViewModel) {
             val onMute = remember(vm) { { vm.preferences { it.copy(muted = !it.muted) } } }
             val onNew = remember(vm) { { vm.newSession() } }
             CompositionLocalProvider(LocalMiniAppLauncher provides miniLauncher) {
+            // 抽屉在底层（fix1 原抽屉：主题渐变波点背景、顶部搜索胶囊、
+            // 会话列表、底部访客行），聊天整页（含底部 tab）右移+微缩成
+            // 圆角卡盖在上面，右侧露出约 18%。动画每帧只改 graphicsLayer，
+            // 不触发整页重组/重排。
+            val drawerThemeStyle = amoreStyle()
+            if (drawerVisible) Box(Modifier.fillMaxSize().zIndex(0f)
+                .background(drawerThemeStyle?.sheetBackground
+                    ?: MaterialTheme.colorScheme.background)
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { drawerDrag = 0f },
+                        onDragEnd = { if (drawerDrag < -with(density) { 72.dp.toPx() }) drawerOpen = false },
+                        onHorizontalDrag = { change, amount -> drawerDrag += amount; change.consume() })
+                }) {
+                // fix1 原版抽屉背景层：主题渐变+波点/纹理（windowAligned=false，
+                // 在抽屉层内起渐变），其上叠 sidebar 主题背景；主题生效时
+                // ThemeBackground 直接返回不重画，非主题时由它画 sidebar。
+                if (drawerThemeStyle != null) AmoreThemedBackground(drawerThemeStyle, Modifier.matchParentSize(), windowAligned = false)
+                val drawer = ThemeManager.config.navigation.child("drawer")
+                ThemeBackground(ThemeManager.config.page("sidebar"), Modifier.matchParentSize(),
+                    drawer.color("bg", MaterialTheme.colorScheme.background))
+                Box(Modifier.width(width).fillMaxHeight().safeDrawingPadding()) {
+                    CompositionLocalProvider(LocalContentColor provides drawer.color("fg", MaterialTheme.colorScheme.onBackground)) {
+                        if(ThemeManager.config.operit.b("navigation_drawer_water_glass")&&android.os.Build.VERSION.SDK_INT>=33)
+                            OperitGlassLayer("water",Modifier.matchParentSize(),0f)
+                        HistoryDrawer(vm,state,onSelect={drawerOpen=false},onSettings={tab=2;drawerOpen=false})
+                    }
+                }
+            }
+            Box(Modifier.fillMaxSize().zIndex(1f)
+                .graphicsLayer {
+                    val progress = drawerProgress.value
+                    translationX = progress * drawerPx
+                    scaleX = 1f - 0.02f * progress
+                    scaleY = 1f - 0.045f * progress
+                    shape = RoundedCornerShape(28.dp * progress)
+                    clip = progress > 0.001f
+                    shadowElevation = 14.dp.toPx() * progress
+                }
+                .background(drawerThemeStyle?.sheetBackground
+                    ?: MaterialTheme.colorScheme.background)) {
+            drawerThemeStyle?.let { AmoreThemedBackground(it, Modifier.fillMaxSize(), windowAligned = false) }
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             // imePadding 只加在内容区：键盘升起时输入栏贴键盘上沿，
             // 底部 tab 栏留在原位被键盘盖住，不被顶起。
@@ -143,28 +194,6 @@ fun AmoreApp(vm: AmoreViewModel) {
                             Modifier.clearAndSetSemantics { } else Modifier)) {
                         val themeStyle = amoreStyle()
                         val themedTheme = themeStyle != null
-                        // 覆盖式抽屉：聊天页原地不动（输入栏/tab 不被右移切边，
-                        // 也不缩放糊字），抽屉从左侧滑入盖在聊天页上，中间夹
-                        // 一层随进度淡入的遮罩。动画每帧只改 graphicsLayer 的
-                        // translationX/alpha（在 layer 阶段读进度），不触发整页
-                        // 重组/重排；drawerVisible 只在开/关两端各翻一次。
-                        val drawerProgress = animateFloatAsState(
-                            targetValue = if (drawerOpen) 1f else 0f,
-                            animationSpec = tween(240, easing = FastOutSlowInEasing),
-                            label = "drawer",
-                        )
-                        val drawerPx = with(density) { width.toPx() }
-                        val drawerVisible by remember {
-                            derivedStateOf { drawerProgress.value > 0.001f }
-                        }
-                        var drag by remember { mutableFloatStateOf(0f) }
-                        // 遮罩盖满：用主题底色近不透明盖住聊天层，抽屉打开时
-                        // 右侧不露出被切边的聊天/输入栏；非主题用深色高 alpha。
-                        val scrimColor = themeStyle?.sheetBackground ?: Color.Black
-                        val scrimMaxAlpha = if (themeStyle != null) 0.94f else 0.72f
-                        // 聊天层：形状/内边距/颜色都不随抽屉开关跳变（旧实现
-                        // 按 drawerOpen 布尔切 padding/圆角/边框，动画首尾帧
-                        // 整页重排跳动）。粉/御姐保持透明透出根部全屏渐变。
                         Surface(color = if (themedTheme) Color.Transparent
                                 else MaterialTheme.colorScheme.background,
                             shape = RoundedCornerShape(0.dp),
@@ -203,60 +232,6 @@ fun AmoreApp(vm: AmoreViewModel) {
                                 generating=state.generating, backdrop=headerBackdrop,onHistory=onHistory,
                                 onNew=onNew, onPersona=onPersona,
                                 onWorldBook=onWorldBook, onMute=onMute)
-                            }
-                        }
-                        // 左缘 16dp 拖拽条：右滑开抽屉。只占最左缘（顶栏菜单钮
-                        // 从 16dp 起，不挡点按），不再在整页聊天上挂横拖检测
-                        // 与列表/输入抢手势。
-                        Box(Modifier.align(Alignment.CenterStart).width(16.dp).fillMaxHeight().zIndex(1f)
-                            .pointerInput(Unit) {
-                                detectHorizontalDragGestures(
-                                    onDragStart = { drag = 0f },
-                                    onDragEnd = { if (drag > with(density) { 56.dp.toPx() }) drawerOpen = true },
-                                    onHorizontalDrag = { change, amount -> drag += amount; change.consume() })
-                            })
-                        // 遮罩：只在抽屉打开/动画中组合，alpha 随进度在 layer
-                        // 阶段淡入淡出；点按或左滑关闭，同时挡住聊天层触摸。
-                        if (drawerVisible) Box(Modifier.fillMaxSize().zIndex(2f)
-                            .graphicsLayer { alpha = drawerProgress.value * scrimMaxAlpha }
-                            .background(scrimColor)
-                            .semantics { contentDescription = tr("关闭历史对话") }
-                            .clickable { drawerOpen = false }
-                            .pointerInput(Unit) {
-                                detectHorizontalDragGestures(
-                                    onDragStart = { drag = 0f },
-                                    onDragEnd = { if (drag < -with(density) { 56.dp.toPx() }) drawerOpen = false },
-                                    onHorizontalDrag = { change, amount -> drag += amount; change.consume() })
-                            })
-                        // 抽屉层：不透明底（主题渐变+波点/金闪在其上，drawWithCache
-                        // 缓存），关严时 alpha=0 且内容不组合——既不透字到透明
-                        // 聊天层，也不让不可见行拦截触摸，流式/打字时更不会
-                        // 带着整张历史列表一起重组。打开首帧它几乎全在屏外，
-                        // 内容组合的开销落在动画最不显眼的几帧。
-                        Box(Modifier.width(width).fillMaxHeight().zIndex(3f)
-                            .graphicsLayer {
-                                translationX = -drawerPx * (1f - drawerProgress.value)
-                                alpha = if (drawerProgress.value <= 0.001f) 0f else 1f
-                                shadowElevation = 3.dp.toPx()
-                                shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
-                                clip = true
-                            }
-                            .background(themeStyle?.sheetBackground
-                                ?: MaterialTheme.colorScheme.background)
-                            .then(if (drawerVisible) Modifier.pointerInput(Unit) {
-                                detectHorizontalDragGestures(
-                                    onDragStart = { drag = 0f },
-                                    onDragEnd = { if (drag < -with(density) { 72.dp.toPx() }) drawerOpen = false },
-                                    onHorizontalDrag = { change, amount -> drag += amount; change.consume() })
-                            } else Modifier)) {
-                            if (themeStyle != null) AmoreThemedBackground(themeStyle, Modifier.matchParentSize(), windowAligned = false)
-                            val drawer = ThemeManager.config.navigation.child("drawer")
-                            ThemeBackground(ThemeManager.config.page("sidebar"), Modifier.matchParentSize(),
-                                drawer.color("bg", MaterialTheme.colorScheme.background))
-                            if (drawerVisible) CompositionLocalProvider(LocalContentColor provides drawer.color("fg", MaterialTheme.colorScheme.onBackground)) {
-                                if(ThemeManager.config.operit.b("navigation_drawer_water_glass")&&android.os.Build.VERSION.SDK_INT>=33)
-                                    OperitGlassLayer("water",Modifier.matchParentSize(),0f)
-                                HistoryDrawer(vm,state,onSelect={drawerOpen=false},onSettings={tab=2;drawerOpen=false})
                             }
                         }
                     }
@@ -303,6 +278,27 @@ fun AmoreApp(vm: AmoreViewModel) {
             AmoreBottomTabs(tab, onTabSelect)
             }
             }
+            // 左缘 16dp 拖拽条：右滑开抽屉（只占最左缘，不挡顶栏菜单钮点按）。
+            if (!drawerOpen && tab == 0 && !models && contextPage.isBlank()) Box(Modifier.align(Alignment.CenterStart).width(16.dp)
+                .fillMaxHeight().zIndex(2f)
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { drawerDrag = 0f },
+                        onDragEnd = { if (drawerDrag > with(density) { 56.dp.toPx() }) drawerOpen = true },
+                        onHorizontalDrag = { change, amount -> drawerDrag += amount; change.consume() })
+                })
+            // 露出的聊天卡：点按或左滑关闭抽屉，同时挡住聊天层触摸。
+            if (drawerVisible) Box(Modifier.fillMaxSize().zIndex(2f)
+                .padding(start = width)
+                .semantics { contentDescription = tr("关闭历史对话") }
+                .clickable { drawerOpen = false }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { drawerDrag = 0f },
+                        onDragEnd = { if (drawerDrag < -with(density) { 56.dp.toPx() }) drawerOpen = false },
+                        onHorizontalDrag = { change, amount -> drawerDrag += amount; change.consume() })
+                })
+            }
             openedMiniApp?.let { launch ->
                 MiniAppActivity.open(LocalContext.current, launch)
                 openedMiniApp = null
@@ -345,11 +341,15 @@ private fun AmoreBottomTabs(tab: Int, onSelect: (Int) -> Unit) {
     }
     val barBg = style?.let { it.card.copy(alpha = it.barAlpha) }
         ?: MaterialTheme.colorScheme.surfaceContainer
+    // tab 形状跟随主题视觉语言：蜜桃圆胶囊虚线/赛博切角/电竞斜切/骑士盾形/
+    // 血族尖拱/森系叶形/霸总极简微圆/医生微圆方…
+    val barShape = style?.amoreShape(23.dp, style.visual.tabShape) ?: RoundedCornerShape(23.dp)
+    val pillShape = style?.amoreShape(20.dp, style.visual.tabShape) ?: RoundedCornerShape(20.dp)
     Box(Modifier.fillMaxWidth().padding(vertical = 5.dp), contentAlignment = Alignment.Center) {
     Row(
         Modifier.fillMaxWidth(0.6f).testTag("bottom.tabs")
-            .height(46.dp).clip(RoundedCornerShape(23.dp)).background(barBg)
-            .then(style?.let { Modifier.amoreThemedDashed(it, 23.dp) }
+            .height(46.dp).clip(barShape).background(barBg)
+            .then(style?.let { Modifier.amoreThemedDashed(it, 23.dp, it.visual.tabShape) }
                 ?: Modifier.border(0.65.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(23.dp)))
             .padding(horizontal = 4.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -368,7 +368,7 @@ private fun AmoreBottomTabs(tab: Int, onSelect: (Int) -> Unit) {
             }
             Box(
                 Modifier.weight(1f).fillMaxHeight().padding(horizontal = 3.dp).testTag(tag)
-                    .clip(RoundedCornerShape(20.dp)).background(pillBg)
+                    .clip(pillShape).background(pillBg)
                     .semantics { this.selected = selected; contentDescription = tr(label) }
                     .clickable(role = Role.Tab) { onSelect(index) },
                 contentAlignment = Alignment.Center,

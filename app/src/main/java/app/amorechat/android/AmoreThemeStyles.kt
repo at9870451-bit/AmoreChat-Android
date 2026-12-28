@@ -31,6 +31,11 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -38,7 +43,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -623,8 +630,144 @@ internal object AmoreStyles {
 internal fun amoreStyle(): AmoreStyle? = AmoreStyles.forConfig(renderTheme())
 
 /**
- * 主题背景：对角渐变 + 角落光晕 + 点缀点阵。画刷与点阵 Path 在
- * drawWithCache 里按尺寸构建一次并缓存，滚动/重组只重放绘制。
+ * 每套主题的独立视觉语言（不再是同一张虚线卡换色）：背景纹理 / 卡片边框 /
+ * 气泡与卡片形状 / 图标形状 / tab 形状 / 标题字体至少三处结构差异。
+ * 蜜桃虚线波点圆气泡；御姐实线金边微圆衬线；赛博霓虹描边切角等宽；
+ * 国风宣纸墨迹无边框留白；森系叶形圆角；骑士银蓝盾形；血族哥特尖拱；
+ * 阳光笔记本横线；霸总黑金极简大字距；少年蓝白细线；公子墨绿竖排点缀；
+ * 医生白青十字极简；电竞紫蓝斜切发光；赛博少年蓝霓虹斜切。
+ */
+internal enum class AmoreTexture { DOTS, SPARKLE, GRID, DIAGONAL, RULED, BAMBOO, LEAVES, LATTICE, CROSS, SLASH, INK }
+internal enum class AmoreBorder { DASHED, SOLID, DOUBLE, NEON, THIN, NONE }
+internal enum class AmoreShapeKind { ROUND, SOFT_SQUARE, MINIMAL, NOTEBOOK, INK, LEAF, CUT, SLANT, SHIELD, ARCH }
+
+internal class AmoreVisual(
+    val texture: AmoreTexture,
+    val border: AmoreBorder,
+    val shape: AmoreShapeKind,
+    val iconShape: AmoreShapeKind,
+    val tabShape: AmoreShapeKind,
+    val titleFont: FontFamily,
+    val titleLetterSpacing: TextUnit = 0.sp,
+    val borderWidth: Dp = 1.2.dp,
+)
+
+internal val AmoreStyle.visual: AmoreVisual
+    get() = when (category) {
+        "amore-yujie" -> AmoreVisual(AmoreTexture.SPARKLE, AmoreBorder.DOUBLE,
+            AmoreShapeKind.SOFT_SQUARE, AmoreShapeKind.ROUND, AmoreShapeKind.SOFT_SQUARE,
+            FontFamily.Serif, 0.5.sp, 1.2.dp)
+        "amore-shaonian" -> AmoreVisual(AmoreTexture.DIAGONAL, AmoreBorder.THIN,
+            AmoreShapeKind.ROUND, AmoreShapeKind.ROUND, AmoreShapeKind.ROUND,
+            FontFamily.SansSerif, 0.sp, 0.8.dp)
+        "amore-guofeng" -> AmoreVisual(AmoreTexture.BAMBOO, AmoreBorder.NONE,
+            AmoreShapeKind.INK, AmoreShapeKind.LEAF, AmoreShapeKind.INK,
+            FontFamily.Serif, 1.sp)
+        "amore-cyber" -> AmoreVisual(AmoreTexture.GRID, AmoreBorder.NEON,
+            AmoreShapeKind.CUT, AmoreShapeKind.CUT, AmoreShapeKind.CUT,
+            FontFamily.Monospace, 0.5.sp, 1.4.dp)
+        "amore-senxi" -> AmoreVisual(AmoreTexture.LEAVES, AmoreBorder.SOLID,
+            AmoreShapeKind.LEAF, AmoreShapeKind.LEAF, AmoreShapeKind.LEAF,
+            FontFamily.Serif, 0.sp, 1.dp)
+        "amore-bazong" -> AmoreVisual(AmoreTexture.SPARKLE, AmoreBorder.SOLID,
+            AmoreShapeKind.MINIMAL, AmoreShapeKind.SOFT_SQUARE, AmoreShapeKind.MINIMAL,
+            FontFamily.Serif, 2.sp, 1.dp)
+        "amore-yangguang" -> AmoreVisual(AmoreTexture.RULED, AmoreBorder.DASHED,
+            AmoreShapeKind.NOTEBOOK, AmoreShapeKind.ROUND, AmoreShapeKind.NOTEBOOK,
+            FontFamily.Cursive, 0.sp, 1.2.dp)
+        "amore-gongzi" -> AmoreVisual(AmoreTexture.BAMBOO, AmoreBorder.NONE,
+            AmoreShapeKind.INK, AmoreShapeKind.LEAF, AmoreShapeKind.SOFT_SQUARE,
+            FontFamily.Serif, 1.5.sp)
+        "amore-cyberboy" -> AmoreVisual(AmoreTexture.GRID, AmoreBorder.NEON,
+            AmoreShapeKind.SLANT, AmoreShapeKind.CUT, AmoreShapeKind.SLANT,
+            FontFamily.Monospace, 0.5.sp, 1.4.dp)
+        "amore-knight" -> AmoreVisual(AmoreTexture.LATTICE, AmoreBorder.DOUBLE,
+            AmoreShapeKind.SHIELD, AmoreShapeKind.SHIELD, AmoreShapeKind.SHIELD,
+            FontFamily.Serif, 0.5.sp, 1.2.dp)
+        "amore-vampire" -> AmoreVisual(AmoreTexture.INK, AmoreBorder.SOLID,
+            AmoreShapeKind.ARCH, AmoreShapeKind.ARCH, AmoreShapeKind.ARCH,
+            FontFamily.Serif, 1.sp, 1.2.dp)
+        "amore-doctor" -> AmoreVisual(AmoreTexture.CROSS, AmoreBorder.THIN,
+            AmoreShapeKind.SOFT_SQUARE, AmoreShapeKind.SOFT_SQUARE, AmoreShapeKind.SOFT_SQUARE,
+            FontFamily.SansSerif, 0.sp, 0.8.dp)
+        "amore-esports" -> AmoreVisual(AmoreTexture.SLASH, AmoreBorder.NEON,
+            AmoreShapeKind.SLANT, AmoreShapeKind.SLANT, AmoreShapeKind.SLANT,
+            FontFamily.Monospace, 0.5.sp, 1.4.dp)
+        else -> AmoreVisual(AmoreTexture.DOTS, AmoreBorder.DASHED, // 蜜桃云朵
+            AmoreShapeKind.ROUND, AmoreShapeKind.ROUND, AmoreShapeKind.ROUND,
+            FontFamily.SansSerif, 0.sp, 1.5.dp)
+    }
+
+/** 按主题形状语言生成 Shape：气泡/卡片/tab/图标共用，radius 为基准圆角。 */
+internal fun AmoreStyle.amoreShape(radius: Dp, kind: AmoreShapeKind = visual.shape): Shape =
+    when (kind) {
+        AmoreShapeKind.ROUND -> RoundedCornerShape(radius)
+        AmoreShapeKind.SOFT_SQUARE -> RoundedCornerShape(radius * 0.45f)
+        AmoreShapeKind.MINIMAL -> RoundedCornerShape(minOf(radius, 4.dp))
+        AmoreShapeKind.NOTEBOOK -> RoundedCornerShape(
+            topStart = radius * 0.5f, topEnd = radius,
+            bottomEnd = radius * 0.5f, bottomStart = radius)
+        AmoreShapeKind.INK -> RoundedCornerShape(
+            topStart = radius * 1.5f, topEnd = radius * 0.55f,
+            bottomEnd = radius * 1.5f, bottomStart = radius * 0.55f)
+        AmoreShapeKind.LEAF -> RoundedCornerShape(
+            topStart = radius * 1.6f, topEnd = radius * 0.22f,
+            bottomEnd = radius * 1.6f, bottomStart = radius * 0.22f)
+        AmoreShapeKind.CUT -> GenericShape { size, _ ->
+            val c = minOf(size.minDimension * 0.30f, size.width * 0.16f)
+            moveTo(c, 0f); lineTo(size.width, 0f); lineTo(size.width, size.height - c)
+            lineTo(size.width - c, size.height); lineTo(0f, size.height); lineTo(0f, c)
+            close()
+        }
+        AmoreShapeKind.SLANT -> GenericShape { size, _ ->
+            val s = minOf(size.width * 0.09f, size.height * 0.42f)
+            moveTo(s, 0f); lineTo(size.width, 0f)
+            lineTo(size.width - s, size.height); lineTo(0f, size.height)
+            close()
+        }
+        AmoreShapeKind.SHIELD -> GenericShape { size, _ ->
+            val w = size.width; val h = size.height
+            val depth = minOf(h * 0.18f, w * 0.12f)
+            val corner = minOf(w * 0.07f, h * 0.18f)
+            moveTo(corner, 0f); lineTo(w - corner, 0f)
+            quadraticTo(w, 0f, w, corner)
+            lineTo(w, h - depth)
+            quadraticTo(w, h - depth * 0.25f, w / 2f, h)
+            quadraticTo(0f, h - depth * 0.25f, 0f, h - depth)
+            lineTo(0f, corner)
+            quadraticTo(0f, 0f, corner, 0f)
+            close()
+        }
+        AmoreShapeKind.ARCH -> GenericShape { size, _ ->
+            val w = size.width; val h = size.height
+            val rise = minOf(h * 0.26f, w * 0.16f)
+            val corner = minOf(w * 0.06f, h * 0.16f)
+            moveTo(0f, h - corner)
+            quadraticTo(0f, h, corner, h)
+            lineTo(w - corner, h)
+            quadraticTo(w, h, w, h - corner)
+            lineTo(w, rise)
+            quadraticTo(w, rise * 0.35f, w / 2f, 0f)
+            quadraticTo(0f, rise * 0.35f, 0f, rise)
+            close()
+        }
+    }
+
+/** MaterialTheme.shapes 只接受 CornerBasedShape：异形主题用相近的切角/圆角代替。 */
+internal fun AmoreStyle.amoreCornerShape(radius: Dp): CornerBasedShape = when (visual.shape) {
+    AmoreShapeKind.CUT, AmoreShapeKind.SLANT -> CutCornerShape(
+        topStart = radius * 0.6f, topEnd = 0.dp, bottomEnd = radius * 0.6f, bottomStart = 0.dp)
+    AmoreShapeKind.SHIELD -> RoundedCornerShape(
+        topStart = radius * 0.3f, topEnd = radius * 0.3f, bottomEnd = radius, bottomStart = radius)
+    AmoreShapeKind.ARCH -> RoundedCornerShape(
+        topStart = radius, topEnd = radius, bottomEnd = radius * 0.3f, bottomStart = radius * 0.3f)
+    else -> amoreShape(radius) as CornerBasedShape
+}
+
+/**
+ * 主题背景：对角渐变 + 角落光晕 + 每主题独立纹理（波点/网格/横线/竹节/
+ * 叶形/菱格/十字/斜切线/墨晕/金闪）。纹理 Path 在 drawWithCache 里按
+ * 尺寸构建一次并缓存，滚动/重组只重放绘制。
  */
 @Composable
 internal fun AmoreThemedBackground(style: AmoreStyle, modifier: Modifier = Modifier,
@@ -649,80 +792,255 @@ internal fun AmoreThemedBackground(style: AmoreStyle, modifier: Modifier = Modif
             center = Offset(full.width * style.glowCenterX, full.height * style.glowCenterY),
             radius = maxOf(full.width, full.height) * style.glowRadius,
         )
-        val spacing = style.dotSpacing.toPx()
-        val dots = Path()
-        var row = 0
-        var y = spacing / 2f
-        while (y < full.height + spacing) {
-            var x = if (row % 2 == 0) spacing / 2f else spacing
-            var col = 0
-            while (x < full.width + spacing) {
-                val diameter = (if ((row + col) % 3 == 0) style.dotLarge else style.dotSmall).toPx()
-                dots.addOval(Rect(Offset(x - diameter / 2f, y - diameter / 2f), Size(diameter, diameter)))
-                x += spacing
-                col++
-            }
-            y += spacing
-            row++
-        }
+        val texture = buildTexturePath(style, full)
         onDrawBehind {
             translate(-origin.x, -origin.y) {
                 drawRect(gradient, size = full)
                 drawRect(glow, size = full)
-                drawPath(dots, style.dotColor)
+                val (path, filled, strokeWidth, alphaScale) = texture
+                val color = style.dotColor.copy(alpha = style.dotColor.alpha * alphaScale)
+                if (filled) drawPath(path, color)
+                else drawPath(path, color, style = Stroke(width = strokeWidth))
             }
         }
     })
 }
 
-/** 主题虚线边框：1.5dp、dash 7/5。Path 与 PathEffect 按尺寸缓存。 */
-internal fun Modifier.amoreThemedDashed(style: AmoreStyle, radius: Dp = 28.dp): Modifier = drawWithCache {
-    val stroke = 1.5.dp.toPx()
-    val inset = stroke / 2f
-    val path = Path().apply {
-        addRoundRect(
-            RoundRect(
-                rect = Rect(inset, inset, size.width - inset, size.height - inset),
-                cornerRadius = CornerRadius(radius.toPx()),
-            ),
-        )
+/** 纹理 Path 构建：返回 (path, 是否填充, 描边宽 px, 透明度系数)。 */
+private fun androidx.compose.ui.unit.Density.buildTexturePath(
+    style: AmoreStyle, full: Size,
+): TextureSpec {
+    val path = Path()
+    fun grid(spacingDp: Float, block: (Float, Float, Int, Int) -> Unit) {
+        val spacing = spacingDp.dp.toPx()
+        var row = 0; var y = spacing / 2f
+        while (y < full.height + spacing) {
+            var col = 0
+            var x = if (row % 2 == 0) spacing / 2f else spacing
+            while (x < full.width + spacing) { block(x, y, row, col); x += spacing; col++ }
+            y += spacing; row++
+        }
     }
-    val effect = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 5.dp.toPx()))
-    onDrawWithContent {
-        drawContent()
-        drawPath(path, style.dash, style = Stroke(width = stroke, pathEffect = effect))
+    return when (style.visual.texture) {
+        AmoreTexture.DOTS -> {
+            val spacing = style.dotSpacing.toPx()
+            var row = 0; var y = spacing / 2f
+            while (y < full.height + spacing) {
+                var col = 0
+                var x = if (row % 2 == 0) spacing / 2f else spacing
+                while (x < full.width + spacing) {
+                    val d = (if ((row + col) % 3 == 0) style.dotLarge else style.dotSmall).toPx()
+                    path.addOval(Rect(Offset(x - d / 2f, y - d / 2f), Size(d, d)))
+                    x += spacing; col++
+                }
+                y += spacing; row++
+            }
+            TextureSpec(path, true, 0f, 1f)
+        }
+        AmoreTexture.SPARKLE -> {
+            grid(64f) { x, y, row, col ->
+                if ((row + col) % 2 != 0) return@grid
+                val r = (if ((row * 3 + col) % 4 == 0) 5.dp else 3.dp).toPx()
+                path.moveTo(x, y - r); path.lineTo(x + r * 0.35f, y - r * 0.35f)
+                path.lineTo(x + r, y); path.lineTo(x + r * 0.35f, y + r * 0.35f)
+                path.lineTo(x, y + r); path.lineTo(x - r * 0.35f, y + r * 0.35f)
+                path.lineTo(x - r, y); path.lineTo(x - r * 0.35f, y - r * 0.35f)
+                path.close()
+            }
+            TextureSpec(path, true, 0f, 0.9f)
+        }
+        AmoreTexture.GRID -> {
+            val s = 36.dp.toPx()
+            var x = s; while (x < full.width) { path.moveTo(x, 0f); path.lineTo(x, full.height); x += s }
+            var y = s; while (y < full.height) { path.moveTo(0f, y); path.lineTo(full.width, y); y += s }
+            TextureSpec(path, false, 1.dp.toPx(), 0.32f)
+        }
+        AmoreTexture.DIAGONAL -> {
+            val s = 46.dp.toPx()
+            var d = -full.height
+            while (d < full.width) { path.moveTo(d, full.height); path.lineTo(d + full.height, 0f); d += s }
+            TextureSpec(path, false, 1.dp.toPx(), 0.30f)
+        }
+        AmoreTexture.RULED -> {
+            val s = 34.dp.toPx()
+            var y = s; while (y < full.height) { path.moveTo(0f, y); path.lineTo(full.width, y); y += s }
+            val margin = 38.dp.toPx()
+            path.moveTo(margin, 0f); path.lineTo(margin, full.height)
+            TextureSpec(path, false, 1.dp.toPx(), 0.55f)
+        }
+        AmoreTexture.BAMBOO -> {
+            // 竖排竹节：竖线 + 错落的节横纹（公子/国风的竖排点缀）。
+            val s = 76.dp.toPx()
+            var x = s * 0.7f; var col = 0
+            while (x < full.width + s) {
+                path.moveTo(x, 0f); path.lineTo(x, full.height)
+                var y = (col % 3) * 90.dp.toPx() + 70.dp.toPx()
+                while (y < full.height) {
+                    path.moveTo(x - 5.dp.toPx(), y); path.lineTo(x + 5.dp.toPx(), y)
+                    y += 180.dp.toPx()
+                }
+                x += s; col++
+            }
+            TextureSpec(path, false, 1.1.dp.toPx(), 0.34f)
+        }
+        AmoreTexture.LEAVES -> {
+            grid(58f) { x, y, row, col ->
+                if ((row + col) % 2 != 0) return@grid
+                val len = 11.dp.toPx(); val wid = 4.5.dp.toPx()
+                val angle = if ((row + col) % 4 == 0) -0.7f else 0.7f
+                val cos = kotlin.math.cos(angle); val sin = kotlin.math.sin(angle)
+                fun pt(lx: Float, ly: Float) = Offset(x + lx * cos - ly * sin, y + lx * sin + ly * cos)
+                val tip = pt(len, 0f); val tail = pt(-len, 0f)
+                val sideA = pt(0f, wid); val sideB = pt(0f, -wid)
+                path.moveTo(tail.x, tail.y)
+                path.quadraticTo(sideA.x, sideA.y, tip.x, tip.y)
+                path.quadraticTo(sideB.x, sideB.y, tail.x, tail.y)
+                path.close()
+            }
+            TextureSpec(path, true, 0f, 0.55f)
+        }
+        AmoreTexture.LATTICE -> {
+            val s = 42.dp.toPx()
+            var d = -full.height
+            while (d < full.width + full.height) {
+                path.moveTo(d, full.height); path.lineTo(d + full.height, 0f)
+                path.moveTo(d, 0f); path.lineTo(d + full.height, full.height)
+                d += s
+            }
+            TextureSpec(path, false, 0.9.dp.toPx(), 0.26f)
+        }
+        AmoreTexture.CROSS -> {
+            grid(56f) { x, y, row, col ->
+                if ((row + col) % 2 != 0) return@grid
+                val r = 5.dp.toPx()
+                path.moveTo(x - r, y); path.lineTo(x + r, y)
+                path.moveTo(x, y - r); path.lineTo(x, y + r)
+            }
+            TextureSpec(path, false, 2.dp.toPx(), 0.5f)
+        }
+        AmoreTexture.SLASH -> {
+            grid(52f) { x, y, row, col ->
+                val len = 13.dp.toPx()
+                path.moveTo(x - len * 0.4f, y + len * 0.5f)
+                path.lineTo(x + len * 0.4f, y - len * 0.5f)
+                if ((row + col) % 3 == 0) {
+                    path.moveTo(x + 6.dp.toPx(), y + len * 0.5f)
+                    path.lineTo(x + 6.dp.toPx() + len * 0.8f, y - len * 0.5f)
+                }
+            }
+            TextureSpec(path, false, 1.6.dp.toPx(), 0.5f)
+        }
+        AmoreTexture.INK -> {
+            grid(150f) { x, y, row, col ->
+                val r = (if ((row + col) % 2 == 0) 52.dp else 34.dp).toPx()
+                path.addOval(Rect(Offset(x - r, y - r * 0.7f), Size(r * 2f, r * 1.4f)))
+            }
+            TextureSpec(path, true, 0f, 0.16f)
+        }
     }
 }
 
-/** 主题虚线卡片：半透明卡底、圆角、1.5dp 虚线、主题色阴影。 */
+private data class TextureSpec(val path: Path, val filled: Boolean,
+                               val strokeWidth: Float, val alphaScale: Float)
+
+/**
+ * 主题边框（旧名 amoreThemedDashed 保留给全部调用点）：按视觉语言画
+ * 虚线/实线/双线金边/霓虹发光/细线/无边框，轮廓跟随主题形状。
+ * 国风/公子 NONE = 宣纸留白，不画边。
+ */
+internal fun Modifier.amoreThemedDashed(style: AmoreStyle, radius: Dp = 28.dp,
+                                       kind: AmoreShapeKind = style.visual.shape): Modifier {
+    val visual = style.visual
+    if (visual.border == AmoreBorder.NONE) return this
+    return drawWithCache {
+        val stroke = visual.borderWidth.toPx()
+        fun outlinePath(inset: Float): Path {
+            val shape = style.amoreShape(radius, kind)
+            val outline = shape.createOutline(
+                Size((size.width - inset * 2).coerceAtLeast(0f),
+                     (size.height - inset * 2).coerceAtLeast(0f)),
+                layoutDirection, this)
+            val local = Path()
+            when (outline) {
+                is Outline.Generic -> local.addPath(outline.path)
+                is Outline.Rounded -> local.addRoundRect(outline.roundRect)
+                is Outline.Rectangle -> local.addRect(outline.rect)
+            }
+            return Path().apply { addPath(local, Offset(inset, inset)) }
+        }
+        val main = outlinePath(stroke / 2f)
+        val inner = if (visual.border == AmoreBorder.DOUBLE) outlinePath(3.5.dp.toPx()) else null
+        val dashEffect = if (visual.border == AmoreBorder.DASHED)
+            PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 5.dp.toPx())) else null
+        onDrawWithContent {
+            drawContent()
+            when (visual.border) {
+                AmoreBorder.NEON -> {
+                    drawPath(main, style.dash.copy(alpha = 0.28f),
+                        style = Stroke(width = stroke * 3.2f))
+                    drawPath(main, style.dash, style = Stroke(width = stroke))
+                }
+                AmoreBorder.THIN -> drawPath(main, style.dash.copy(alpha = 0.85f),
+                    style = Stroke(width = stroke))
+                else -> {
+                    drawPath(main, style.dash,
+                        style = Stroke(width = stroke, pathEffect = dashEffect))
+                    inner?.let {
+                        drawPath(it, style.dash.copy(alpha = 0.65f),
+                            style = Stroke(width = 0.7.dp.toPx()))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 主题卡片：主题形状 + 半透明卡底 + 主题边框 + 主题色阴影（无边框主题靠阴影分层）。 */
 internal fun Modifier.amoreThemedCard(style: AmoreStyle, radius: Dp = 28.dp): Modifier {
-    val shape = RoundedCornerShape(radius)
-    return shadow(1.dp, shape, clip = false,
+    val shape = style.amoreShape(radius)
+    return shadow(if (style.visual.border == AmoreBorder.NONE) 2.dp else 1.dp, shape, clip = false,
             ambientColor = style.cardShadow,
             spotColor = style.cardShadow)
         .background(style.card.copy(alpha = style.cardAlpha), shape)
         .amoreThemedDashed(style, radius)
 }
 
-/** 设置行分隔虚线（1.5dp、dash 7/5）。 */
+/** 分隔线：虚线主题画虚线、双线主题画双线、霓虹画发光线、无边框主题画淡墨线。 */
 @Composable
 internal fun AmoreThemedDashedLine(style: AmoreStyle, modifier: Modifier = Modifier) {
-    Box(modifier.height(1.5.dp).drawWithCache {
-        val effect = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 5.dp.toPx()))
-        val y = size.height / 2f
+    Box(modifier.height(4.dp).drawWithCache {
+        val dashEffect = if (style.visual.border == AmoreBorder.DASHED)
+            PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 5.dp.toPx())) else null
         onDrawBehind {
-            drawLine(style.dash.copy(alpha = 0.7f), Offset(0f, y), Offset(size.width, y),
-                strokeWidth = size.height, pathEffect = effect)
+            val y = size.height / 2f
+            when (style.visual.border) {
+                AmoreBorder.DOUBLE -> {
+                    drawLine(style.dash.copy(alpha = 0.8f), Offset(0f, y - 1.2.dp.toPx()),
+                        Offset(size.width, y - 1.2.dp.toPx()), 1.dp.toPx())
+                    drawLine(style.dash.copy(alpha = 0.5f), Offset(0f, y + 1.2.dp.toPx()),
+                        Offset(size.width, y + 1.2.dp.toPx()), 0.7.dp.toPx())
+                }
+                AmoreBorder.NEON -> {
+                    drawLine(style.dash.copy(alpha = 0.3f), Offset(0f, y),
+                        Offset(size.width, y), 3.5.dp.toPx())
+                    drawLine(style.dash, Offset(0f, y), Offset(size.width, y), 1.2.dp.toPx())
+                }
+                AmoreBorder.NONE -> drawLine(style.dash.copy(alpha = 0.35f), Offset(0f, y),
+                    Offset(size.width, y), 1.dp.toPx())
+                else -> drawLine(style.dash.copy(alpha = 0.7f), Offset(0f, y),
+                    Offset(size.width, y), 1.5.dp.toPx(), pathEffect = dashEffect)
+            }
         }
     })
 }
 
-/** 设置页图标圆：直径 44dp，主题三色交替底。 */
+/** 设置页图标：直径 44dp，形状按主题（圆/叶/盾/尖拱/切角/斜切/微圆方），三色交替底。 */
 @Composable
 internal fun AmoreThemedIconCircle(style: AmoreStyle, icon: ImageVector, index: Int) {
     Box(
-        Modifier.size(44.dp).clip(CircleShape)
+        Modifier.size(44.dp).clip(style.amoreShape(22.dp, style.visual.iconShape))
             .background(style.iconBackground(index))
+            .amoreThemedDashed(style, 22.dp, style.visual.iconShape)
             .semantics { hideFromAccessibility() },
         contentAlignment = Alignment.Center,
     ) {
@@ -730,17 +1048,18 @@ internal fun AmoreThemedIconCircle(style: AmoreStyle, icon: ImageVector, index: 
     }
 }
 
-/** 设置页文字图标圆（字体大小行「格式」字）：44dp 交替底色。 */
+/** 设置页文字图标（字体大小行「格式」字）：44dp 交替底色，形状同上。 */
 @Composable
 internal fun AmoreThemedIconCircleText(style: AmoreStyle, label: String, index: Int) {
     Box(
-        Modifier.size(44.dp).clip(CircleShape)
+        Modifier.size(44.dp).clip(style.amoreShape(22.dp, style.visual.iconShape))
             .background(style.iconBackground(index))
+            .amoreThemedDashed(style, 22.dp, style.visual.iconShape)
             .semantics { hideFromAccessibility() },
         contentAlignment = Alignment.Center,
     ) {
         Text(label, color = style.iconForeground(index), fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold)
+            fontWeight = FontWeight.SemiBold, fontFamily = style.visual.titleFont)
     }
 }
 

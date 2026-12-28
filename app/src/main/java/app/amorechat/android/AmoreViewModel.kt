@@ -781,37 +781,11 @@ class AmoreViewModel private constructor(application: Application,
      * 读不了/识别不了直接抛中文错误，不静默丢图。
      */
     private fun prepareMarketCover(context: Application, uri: Uri, output: File) {
-        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        // Bounds-only decoding always returns null, so only a null stream means "unreadable".
-        val boundsStream = context.contentResolver.openInputStream(uri)
-            ?: throw AppFailure("file", "无法读取所选封面，请重新选择图片。")
-        boundsStream.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth !in 1..16384 || bounds.outHeight !in 1..16384)
-            throw AppFailure("file", "封面图片无法识别，请换一张 JPG、PNG 或 WebP 图片。")
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1200) sample *= 2
-        val decoded = context.contentResolver.openInputStream(uri)?.use {
-            android.graphics.BitmapFactory.decodeStream(it, null,
-                android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
-        } ?: throw AppFailure("file", "无法读取所选封面，请重新选择图片。")
-        // EXIF 旋转（相机竖拍图常见）：读不到方向就按原图。
-        val rotation = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                when (android.media.ExifInterface(input).getAttributeInt(
-                    android.media.ExifInterface.TAG_ORIENTATION,
-                    android.media.ExifInterface.ORIENTATION_NORMAL)) {
-                    android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                    android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                    android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                    else -> 0f
-                }
-            } ?: 0f
-        }.getOrDefault(0f)
-        val upright = if (rotation == 0f) decoded else {
-            val matrix = android.graphics.Matrix().apply { postRotate(rotation) }
-            android.graphics.Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
-                .also { if (it !== decoded) decoded.recycle() }
-        }
+        // 宽容解码（HEIC/WebP/PNG/JPG、CMYK/灰度、超大图降采样、EXIF 转正）
+        // 见 CoverImage.decodeCoverBitmap；全部路径都解不出才算真损坏。
+        val upright = (decodeCoverBitmap(context, uri, 1600)
+            ?: throw AppFailure("file", "封面图片无法识别，请换一张图片。"))
+            .flattenOnWhite()
         try {
             val targetRatio = 3f / 4f
             val ratio = upright.width.toFloat() / upright.height
