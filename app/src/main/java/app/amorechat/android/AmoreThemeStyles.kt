@@ -711,7 +711,7 @@ internal fun AmoreStyle.amoreShape(radius: Dp, kind: AmoreShapeKind = visual.sha
             topStart = radius * 1.6f, topEnd = radius * 0.22f,
             bottomEnd = radius * 1.6f, bottomStart = radius * 0.22f)
         AmoreShapeKind.CUT -> object : Shape {
-            override fun createOutline(size: Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection): Outline = Outline.Generic(Path().apply {
+            override fun createOutline(size: Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density): Outline = Outline.Generic(Path().apply {
             val c = minOf(size.minDimension * 0.30f, size.width * 0.16f)
             moveTo(c, 0f); lineTo(size.width, 0f); lineTo(size.width, size.height - c)
             lineTo(size.width - c, size.height); lineTo(0f, size.height); lineTo(0f, c)
@@ -719,7 +719,7 @@ internal fun AmoreStyle.amoreShape(radius: Dp, kind: AmoreShapeKind = visual.sha
             })
         }
         AmoreShapeKind.SLANT -> object : Shape {
-            override fun createOutline(size: Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection): Outline = Outline.Generic(Path().apply {
+            override fun createOutline(size: Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density): Outline = Outline.Generic(Path().apply {
             val s = minOf(size.width * 0.09f, size.height * 0.42f)
             moveTo(s, 0f); lineTo(size.width, 0f)
             lineTo(size.width - s, size.height); lineTo(0f, size.height)
@@ -727,7 +727,7 @@ internal fun AmoreStyle.amoreShape(radius: Dp, kind: AmoreShapeKind = visual.sha
             })
         }
         AmoreShapeKind.SHIELD -> object : Shape {
-            override fun createOutline(size: Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection): Outline = Outline.Generic(Path().apply {
+            override fun createOutline(size: Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density): Outline = Outline.Generic(Path().apply {
             val w = size.width; val h = size.height
             val depth = minOf(h * 0.18f, w * 0.12f)
             val corner = minOf(w * 0.07f, h * 0.18f)
@@ -742,7 +742,7 @@ internal fun AmoreStyle.amoreShape(radius: Dp, kind: AmoreShapeKind = visual.sha
             })
         }
         AmoreShapeKind.ARCH -> object : Shape {
-            override fun createOutline(size: Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection): Outline = Outline.Generic(Path().apply {
+            override fun createOutline(size: Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density): Outline = Outline.Generic(Path().apply {
             val w = size.width; val h = size.height
             val rise = minOf(h * 0.26f, w * 0.16f)
             val corner = minOf(w * 0.06f, h * 0.16f)
@@ -953,7 +953,7 @@ internal fun Modifier.amoreThemedDashed(style: AmoreStyle, radius: Dp = 28.dp,
             val outline = shape.createOutline(
                 Size((size.width - inset * 2).coerceAtLeast(0f),
                      (size.height - inset * 2).coerceAtLeast(0f)),
-                layoutDirection, this)
+                layoutDirection, this, this)
             val p = Path()
             when (outline) {
                 is Outline.Generic -> p.addPath(outline.path, Offset(inset, inset))
