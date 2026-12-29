@@ -979,6 +979,7 @@ class AmoreViewModel private constructor(application: Application,
     }
 
     private var lastPokeAt = 0L
+    private var lastPokeAction = ""
 
     /**
      * 戳一戳：输入栏像素小人连点 3 下触发。聊天流先插入系统小条，
@@ -993,24 +994,23 @@ class AmoreViewModel private constructor(application: Application,
         val now = System.currentTimeMillis()
         if (mutable.value.generating || now - lastPokeAt < 3_000L) return false
         lastPokeAt = now
-        val strip = ChatMessage(role = "system",
-            content = "小人互动：对方刚才连续戳了你趴在输入栏上的像素小人（3下）")
+        val actions = listOf("戳了戳小人","捏了捏小人的脸","揉了揉小人的头","挠了挠小人痒痒","把小人抱起来晃了晃","让小人转了个圈","戳了戳小人的肚子","摸了摸小人的耳朵","轻轻弹了下小人额头","拉了拉小人的小手")
+        var action = actions.random()
+        if (action == lastPokeAction) action = actions.filter { it != action }.random()
+        lastPokeAction = action
+        val strip = ChatMessage(role = "system", content = "小人互动 · $action")
         val history = session.messages + strip
-        val fallback = listOf(
-            "戳三下干嘛……我都看见了，陪你闹一会儿。",
-            "嗯？连戳三下，是想我了还是手痒了？",
-            "被你戳醒啦。说吧，找我什么事？",
-            "好啦好啦，别戳了，我在这儿呢。",
-        ).random()
+        val fallback = listOf("嗯？","干嘛呀","被你发现啦","别闹~","想我啦？","再来一下？","哼，记下了","好痒！","抱抱？","你手好欠","哎呀！","在呢在呢","戳上瘾了？","陪你闹会儿","轻点嘛","抓到你了").random()
         if (mutable.value.selectedModel == null) {
             updateSession(session.id) { it.copy(messages = history + ChatMessage(role = "assistant", content = fallback),
                 updatedAt = now, title = if (it.messages.isEmpty()) "小人互动" else it.title) }
             return true
         }
         updateSession(session.id) { it.copy(title = if (it.messages.isEmpty()) "小人互动" else it.title) }
+        val mood = listOf("撒娇","傲娇","逗他","温柔","坏笑","困倦","吃醋","宠溺").random()
         generate(session.id, history,
             hiddenTrigger = ChatMessage(role = "user",
-                content = "（小人互动）对方刚才连续戳了你趴在输入栏上的像素小人（3下）。请以你的人设自然地回应一句，简短一点，不要提系统提示或隐藏消息。"),
+                content = "（小人互动）对方$action。以你的人设$mood地回一句，20字内，每次换说法，别提系统/隐藏消息。"),
             fallbackContent = fallback)
         return true
     }

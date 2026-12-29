@@ -300,7 +300,7 @@ private fun PokeBuddy(vm: AmoreViewModel, style: AmoreStyle?) {
                 if (recent.size >= 3) {
                     taps = emptyList()
                     if (vm.pokeBuddy()) {
-                        bubble = listOf("戳三下干嘛", "嗯？").random()
+                        bubble = listOf("嗯？","干嘛","哎呀","别闹","嘿嘿","抓到啦").random()
                         excited = true
                     } else {
                         bubble = "等一下嘛"
@@ -310,7 +310,7 @@ private fun PokeBuddy(vm: AmoreViewModel, style: AmoreStyle?) {
                     taps = recent
                     // 每戳一下都有气泡+弹跳反馈，连戳 3 下触发互动，
                     // 不再出现安卓挂件戳了没反应的情况。
-                    bubble = if (recent.size == 1) "嗯？" else "再戳一下"
+                    bubble = listOf("嗯？","痒~","哎","再来？","嘿").random()
                     excited = recent.size == 2
                 }
             },

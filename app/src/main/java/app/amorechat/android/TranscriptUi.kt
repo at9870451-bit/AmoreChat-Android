@@ -348,7 +348,9 @@ private fun MessageRow(vm: AmoreViewModel, row: TranscriptRow, active: Boolean,
                     val shownContent = if (draft != null) {
                         if (firstContent) MiniAppExtractor.visibleChatText(message.content) else ""
                     } else content
-                    if (shownContent.isNotEmpty()) AssistantMessageBubble(shownContent, renderTheme().assistantBubble)
+                    // AI 语音条默认不显示转文字：正文藏起，长按语音条点「转文字」才看。
+                    val hasVoice = message.attachments.any { it.mime.startsWith("audio/") }
+                    if (shownContent.isNotEmpty() && !hasVoice) AssistantMessageBubble(shownContent, renderTheme().assistantBubble)
                     // 图片回复显示：正文里的 Markdown/裸图片链接直接渲染（失败中文占位）。
                     if (firstContent) extractImageUrls(message.content).forEach { url ->
                         RemoteImage(url, Modifier.padding(top = 8.dp).widthIn(max = 420.dp))

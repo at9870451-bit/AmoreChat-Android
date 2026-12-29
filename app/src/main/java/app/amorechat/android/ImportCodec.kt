@@ -71,11 +71,34 @@ object ImportCodec {
 
     private fun finish(sessions: List<ChatSession>, warnings: MutableSet<String>,
                        originals: Map<String, ImportOriginal>, existing: List<ChatSession>): ImportPlan {
-        val seen = existing.mapTo(HashSet()) { it.id.lowercase(Locale.ROOT) }
-        val result = sessions.filter { seen.add(it.id.lowercase(Locale.ROOT)) }
+        // 导回兼容：同 ID 且内容一致才算重复跳过；同 ID 但内容不同（本机改过/删过消息）
+        // 换新 ID 作为副本导入，不再整段丢弃导致“导出文件导不回去”。
+        fun fingerprint(s: ChatSession) = s.messages.joinToString("|") { "${it.id}:${it.role}:${it.content.hashCode()}" }
+        val known = existing.associateBy { it.id.lowercase(Locale.ROOT) }.toMutableMap()
+        var duplicates = 0
+        val result = sessions.mapNotNull { s ->
+            val key = s.id.lowercase(Locale.ROOT)
+            val clash = known[key]
+            when {
+                clash == null -> { known[key] = s; s }
+                fingerprint(clash) == fingerprint(s) -> { duplicates++; null }
+                else -> {
+                    var n = 1
+                    var copy = s.copy(id = stable("reimport|${s.id}|${fingerprint(s).hashCode()}"),
+                        title = if (s.title.endsWith("（导入）")) s.title else s.title + "（导入）")
+                    while (known.containsKey(copy.id.lowercase(Locale.ROOT)) &&
+                        fingerprint(known.getValue(copy.id.lowercase(Locale.ROOT))) != fingerprint(copy)) {
+                        n++; copy = copy.copy(id = stable("reimport|${s.id}|${fingerprint(s).hashCode()}|$n"))
+                    }
+                    if (known.containsKey(copy.id.lowercase(Locale.ROOT))) { duplicates++; null }
+                    else { known[copy.id.lowercase(Locale.ROOT)] = copy
+                        warnings.add("与本机同名会话内容不同，已作为副本导入，未覆盖原对话。"); copy }
+                }
+            }
+        }
         val retained = result.asSequence().flatMap { it.messages.asSequence() }
             .flatMap { it.attachments.asSequence() }.mapNotNull { originals[it.id] }.distinctBy { it.attachmentId }.toList()
-        return ImportPlan(ImportPreview(result, sessions.size - result.size, warnings.toList()), retained)
+        return ImportPlan(ImportPreview(result, duplicates, warnings.toList()), retained)
     }
 
     private fun json(value: Any, warnings: MutableSet<String>): List<ChatSession> {

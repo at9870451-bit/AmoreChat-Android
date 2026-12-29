@@ -105,11 +105,11 @@ object ArchiveCodec {
     private fun fromParts(root: JSONObject, sessions: List<ChatSession>): Archive {
         if (Wire.string(root, "format") != FORMAT) Wire.fail("archive_version")
         if (!root.has("models") || !root.has("preferences")) Wire.fail("archive_corrupt")
-        val models = Wire.list(root, "models").map { readModel(Wire.obj(it)) }
-        Wire.unique(models.map { it.id })
+        // 容错：旧导出里单个模型配置损坏只丢该模型，不整包导不回。
+        val models = Wire.list(root, "models").mapNotNull { runCatching { readModel(Wire.obj(it)) }.getOrNull() }
+            .distinctBy { it.id }
         val p = Wire.objectOrEmpty(root, "preferences")
-        val scale = Wire.decimal(p, "fontScale", 1.0).toFloat()
-        if (!scale.isFinite() || scale !in 0.5f..3f) Wire.fail("archive_corrupt")
+        val scale = Wire.decimal(p, "fontScale", 1.0).toFloat().let { if (it.isFinite()) it.coerceIn(0.5f, 3f) else 1f }
         val preferences = Preferences(Wire.string(p, "appearance", "system"), scale,
             Wire.bool(p, "foldReasoning", true), Wire.bool(p, "thinking", false),
             Wire.bool(p, "search", false), Wire.string(p, "selectedModelId"), Wire.string(p, "avatarPath"),
@@ -133,8 +133,7 @@ object ArchiveCodec {
             val m = Wire.obj(item)
             val id = Wire.id(m)
             if (!ids.add(id)) Wire.fail("archive_corrupt")
-            val role = Wire.string(m, "role")
-            if (role != "user" && role != "assistant" && role != "system") Wire.fail("archive_role")
+            val role = Wire.string(m, "role").let { if (it in setOf("user", "assistant", "system")) it else "assistant" }
             val reply = readReply(m)
             val versions = Wire.list(m, "otherReplyVersions").map { readReply(Wire.obj(it)) }
             val versionIndex = Wire.long(m, "replyVersionIndex", 0)
@@ -164,14 +163,15 @@ object ArchiveCodec {
             "streaming" -> "failed"
             "complete" -> "done"
             "done", "failed" -> rawStatus
-            else -> Wire.fail("archive_status")
+            else -> "failed"
         }
         val attachments = Wire.list(m, "attachments").map(::readAttachment)
-        val sources = Wire.list(m, "sources").map {
-            val source = Wire.obj(it)
-            val url = Wire.string(source, "url")
-            if (!Wire.safeLink(url)) Wire.fail("archive_url")
-            WebSource(Wire.string(source, "title"), url)
+        val sources = Wire.list(m, "sources").mapNotNull {
+            runCatching {
+                val source = Wire.obj(it)
+                val url = Wire.string(source, "url")
+                if (Wire.safeLink(url)) WebSource(Wire.string(source, "title"), url) else null
+            }.getOrNull()
         }
         return ReplyVersion(Wire.string(m, "content"), Wire.string(m, "reasoning"), Wire.long(m, "createdAt", 0), status,
             if (rawStatus == "streaming") INTERRUPTED else Wire.string(m, "failure"), attachments, sources,

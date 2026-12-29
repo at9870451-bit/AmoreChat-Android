@@ -588,11 +588,11 @@ private fun ClockWidget(vm: AmoreViewModel, style: AmoreStyle?) {
                 val recent = taps.filter { t - it <= 1_500L } + t
                 if (recent.size >= 3) {
                     taps = emptyList()
-                    bubble = if (vm.pokeBuddy()) listOf("戳三下干嘛", "嗯？").random() else "等一下嘛"
+                    bubble = if (vm.pokeBuddy()) listOf("嗯？","干嘛","哎呀","别闹","嘿嘿","抓到啦").random() else "等一下嘛"
                 } else {
                     taps = recent
                     // 每戳一下都有气泡反馈，不再连戳没反应。
-                    bubble = if (recent.size == 1) "嗯？" else "再戳一下"
+                    bubble = listOf("嗯？","痒~","哎","再来？","嘿").random()
                 }
             }, contentAlignment = Alignment.Center) {
             PixelBuddy(style?.category ?: renderTheme().aiMascotCategory,

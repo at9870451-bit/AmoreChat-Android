@@ -21,14 +21,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * 语音条气泡（仿微信）：喇叭图标 + 秒数，宽度随秒数增长。
- * 点按播放/暂停（暂停可续播），长按或点「转文字」显示文字稿；
- * 无文字稿时点转文字走 onTranscribe（后端 STT），失败中文提示。
+ * 语音条气泡（仿微信）：喇叭 + 波纹 + 秒数，宽度按时长/字数增长且有上限。
+ * 默认不显示转文字：长按弹出菜单，点「转文字」才显示；波纹未播放静态，
+ * 播放时按进度点亮，播完回归静态。无文字稿走 onTranscribe（后端 STT）。
  */
 @Composable
 internal fun VoiceStrip(
@@ -43,6 +44,8 @@ internal fun VoiceStrip(
     var showText by remember(item.id) { mutableStateOf(false) }
     var transcript by remember(item.id, item.text) { mutableStateOf(item.text) }
     var transcribing by remember(item.id) { mutableStateOf(false) }
+    var menu by remember(item.id) { mutableStateOf(false) }
+    var progress by remember(item.id) { mutableStateOf(0f) }
     val scope = rememberCoroutineScope()
     val probedSec by produceState(item.durationSec, file?.path) {
         if (item.durationSec > 0 || file == null) return@produceState
@@ -79,7 +82,7 @@ internal fun VoiceStrip(
                 setDataSource(target.path)
                 setOnPreparedListener { it.start(); playing = true }
                 setOnCompletionListener {
-                    playing = false
+                    playing = false; progress = 0f
                     runCatching { it.release() }
                     if (player === it) player = null
                 }
@@ -89,6 +92,17 @@ internal fun VoiceStrip(
                 prepareAsync()
             }
         }.onFailure { error = tr("音频播放失败，请稍后重试。") }
+    }
+    LaunchedEffect(playing, player) {
+        while (playing) {
+            val cur = player
+            if (cur != null) runCatching {
+                val dur = cur.duration
+                if (dur > 0) progress = (cur.currentPosition.toFloat() / dur).coerceIn(0f, 1f)
+            }
+            delay(80)
+        }
+        if (!playing && player == null) progress = 0f
     }
     fun toggleText() {
         showText = !showText
@@ -104,12 +118,17 @@ internal fun VoiceStrip(
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         val dark = MaterialTheme.colorScheme.surface.luminanceDark()
+        // 宽度按时长与字数增长，上限 260dp；波纹条数跟随气泡宽度。
+        val bubbleDp = (120 + seconds.coerceAtMost(60) * 2 +
+            transcript.length.coerceAtMost(160) / 2).coerceIn(120, 260)
+        val barCount = ((bubbleDp - 96) / 7).coerceIn(6, 24)
+        Box {
         Row(
-            Modifier.width((130 + seconds.coerceAtMost(30) * 4).dp)
+            Modifier.width(bubbleDp.dp)
                 .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp,
                     bottomEnd = 18.dp, bottomStart = 5.dp))
                 .background(if (dark) Color(0xFF2C2C2C) else Color(0xFFEDEDED))
-                .combinedClickable(onClick = { togglePlay() }, onLongClick = { toggleText() })
+                .combinedClickable(onClick = { togglePlay() }, onLongClick = { menu = true })
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -118,17 +137,35 @@ internal fun VoiceStrip(
                 contentDescription = tr(if (playing) "暂停语音" else "播放语音"),
                 modifier = Modifier.size(22.dp),
                 tint = if (dark) Color.White else Color(0xFF333333))
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                val seed = item.id.hashCode()
+                repeat(barCount) { i ->
+                    val h = 6 + ((seed ushr (i % 24)) + i * 7) % 13
+                    val lit = playing && (i + 1).toFloat() / barCount <= progress
+                    Box(Modifier.width(3.dp).height(h.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(when {
+                            lit -> MaterialTheme.colorScheme.primary
+                            dark -> Color(0xFF9E9E9E)
+                            else -> Color(0xFF8A8A8A)
+                        }))
+                }
+            }
             Text("$seconds\"",
                 fontSize = 17.sp, fontWeight = FontWeight.Medium,
                 color = if (dark) Color.White else Color(0xFF333333))
         }
-        TextButton(onClick = { toggleText() }, enabled = !transcribing,
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
-            Text(tr(when {
-                transcribing -> "转文字中…"
-                showText -> "收起文字"
-                else -> "转文字"
-            }), fontSize = 13.sp)
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text(tr(when {
+                    transcribing -> "转文字中…"
+                    showText -> "收起文字"
+                    else -> "转文字"
+                })) },
+                enabled = !transcribing,
+                onClick = { menu = false; toggleText() })
+        }
         }
         if (showText) {
             Surface(shape = RoundedCornerShape(14.dp),
@@ -138,7 +175,7 @@ internal fun VoiceStrip(
                     when {
                         transcript.isNotBlank() -> transcript
                         transcribing -> tr("正在识别…")
-                        else -> tr("暂无文字稿，点「转文字」重试。")
+                        else -> tr("暂无文字稿，长按语音条点「转文字」重试。")
                     },
                     Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     style = MaterialTheme.typography.bodyLarge)
