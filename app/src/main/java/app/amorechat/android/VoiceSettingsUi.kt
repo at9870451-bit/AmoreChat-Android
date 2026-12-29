@@ -43,7 +43,10 @@ internal fun VoiceSettingsUi(vm: AmoreViewModel, state: AppState) {
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         SectionCard(tr("系统语音")) {
-            CapabilitySwitch(tr("静音"), tr("默认不自动朗读；试听仅在点击后播放。"), state.preferences.muted) { value ->
+            CapabilitySwitch(tr("AI语音回复"), tr("默认开启：你发文字，AI每条回复也自动合成语音条（人设音色优先）。关掉后不再自动回语音。"), state.preferences.aiVoiceReply) { value ->
+                vm.preferences { it.copy(aiVoiceReply = value) }
+            }
+            CapabilitySwitch(tr("静音"), tr("默认不自动朗读；试听仅在点击后播放。静音时语音条只挂上不自动播放。"), state.preferences.muted) { value ->
                 engine?.stop(); vm.preferences { it.copy(muted = value) }
             }
         }

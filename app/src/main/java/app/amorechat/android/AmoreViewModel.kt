@@ -398,14 +398,16 @@ class AmoreViewModel private constructor(application: Application,
      */
     private fun proactiveAfterReply(sessionId: String, messageId: String, reply: String) {
         if (reply.isBlank()) return
-        val persona = contextLibrary().selectedPersona ?: return
+        val persona = contextLibrary().selectedPersona
+        // AI每条回复自动回语音条（默认开，设置-语音可关）：用户发文字也回，
+        // 不看用户是否发语音、不看主动语音频率；静音时只挂语音条不自动播放。
+        val aiVoiceReply = mutable.value.preferences.aiVoiceReply
         // AI 在回复里提出想看/检查用户小手机时，弹窗让用户同意或拒绝。
         if (listOf("检查你的小手机", "看看你的小手机", "查你的小手机", "检查你的手机",
                 "看看你的手机", "查你的手机").any { it in reply })
-            maybeRequestPhoneCheck(persona)
-        val voiceHit = persona.proactiveVoice && !mutable.value.preferences.muted &&
-            kotlin.random.Random.nextDouble() < persona.proactiveVoiceFrequency.probability
-        val imageHit = persona.proactiveImage &&
+            persona?.let { maybeRequestPhoneCheck(it) }
+        val voiceHit = aiVoiceReply
+        val imageHit = persona != null && persona.proactiveImage &&
             kotlin.random.Random.nextDouble() < persona.proactiveImageFrequency.probability
         if (!voiceHit && !imageHit) return
         viewModelScope.launch {
@@ -413,16 +415,16 @@ class AmoreViewModel private constructor(application: Application,
             val modelName = model?.stableModel?.takeIf { it.isNotBlank() } ?: model?.model.orEmpty()
             val token = optionalToken()
             if (voiceHit) try {
-                val voiceId = persona.voiceId.takeIf { it.isNotBlank() }
+                val voiceId = persona?.voiceId?.takeIf { it.isNotBlank() }
                     ?: mutable.value.preferences.remoteVoiceId.ifBlank { "default" }
                 val media = withContext(io) { api.tts(reply, voiceId, modelName, token) }
                 val file = saveMedia(media, "voice")
-                attachMedia(sessionId, messageId, file, media.mime, "人设语音")
-                playMedia(messageId, file)
+                attachMedia(sessionId, messageId, file, media.mime, "人设语音", transcript = reply)
+                if (!mutable.value.preferences.muted) playMedia(messageId, file)
             } catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { notice("主动语音合成失败，接口可能暂未上线；文字回复不受影响。") }
+            catch (_: Exception) { notice("语音合成失败，接口可能暂未上线；文字回复不受影响。") }
             if (imageHit) try {
-                val personaName = persona.name.ifBlank { "人设" }
+                val personaName = persona?.name?.ifBlank { "人设" } ?: "人设"
                 val prompt = "以「$personaName」的形象和氛围，根据这段回复生成一张配图：" +
                     reply.take(500)
                 val media = withContext(io) { api.generateImage(prompt, modelName, token) }
@@ -434,12 +436,77 @@ class AmoreViewModel private constructor(application: Application,
     }
 
     private fun attachMedia(sessionId: String, messageId: String, file: File,
-                            mime: String, label: String) {
+                            mime: String, label: String, transcript: String = "") {
         val ext = file.extension.ifBlank { "bin" }
+        val duration = if (mime.startsWith("audio/")) audioDurationSec(file) else 0
         message(sessionId, messageId) { m ->
             m.copy(attachments = m.attachments + Attachment(
-                name = "$label.$ext", mime = mime, localPath = file.path, localOnly = true))
+                name = "$label.$ext", mime = mime, localPath = file.path, localOnly = true,
+                text = transcript, durationSec = duration))
         }
+    }
+
+    private fun audioDurationSec(file: File): Int = runCatching {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.path)
+            val ms = retriever.extractMetadata(
+                android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            ((ms + 500) / 1000).toInt().coerceIn(0, 3600)
+        } finally { runCatching { retriever.release() } }
+    }.getOrDefault(0)
+
+    /** 发送语音条：transcript 为录音同时系统识别的文字（可空，AI 按文字理解）。 */
+    fun sendVoiceMessage(file: File, durationSec: Int, transcript: String): Boolean {
+        val s = mutable.value.current ?: return false
+        if (mutable.value.generating) { notice("正在生成回复，请稍后再发语音。"); return false }
+        if (mutable.value.selectedModel == null) {
+            notice("请先在设置中添加模型，或登录并选择服务器模型。"); return false
+        }
+        if (!file.isFile || file.length() <= 0L) { notice("录音失败，请重试。"); return false }
+        val text = transcript.trim()
+        val user = ChatMessage(role = "user",
+            content = text.ifBlank { "[语音消息 ${durationSec.coerceAtLeast(1)}秒]" },
+            attachments = listOf(Attachment(name = "语音.m4a", mime = "audio/m4a",
+                localPath = file.path, text = text, localOnly = true,
+                durationSec = durationSec.coerceIn(1, 3600))))
+        val history = s.messages + user
+        updateSession(s.id) { it.copy(messages = history,
+            title = if (it.messages.isEmpty()) "语音消息" else it.title) }
+        generate(s.id, history)
+        return true
+    }
+
+    /** 语音条转文字重试：走后端 STT，成功写回附件 text 并返回，失败抛错由 UI 提示。 */
+    suspend fun transcribeAttachment(sessionId: String, messageId: String,
+                                     attachment: Attachment): String {
+        if (attachment.text.isNotBlank()) return attachment.text
+        val file = File(attachment.localPath)
+        val token = optionalToken()
+        val text = withContext(io) { api.transcribe(file, attachment.mime, token) }
+        message(sessionId, messageId) { m ->
+            m.copy(attachments = m.attachments.map {
+                if (it.id == attachment.id) it.copy(text = text) else it })
+        }
+        return text
+    }
+
+    /**
+     * 打开 TA 小手机前向 TA 申请：AI 按人设判断同意/拒绝。
+     * 返回 (是否同意, TA 的一句话)；模型失败时拒绝并说明原因，不擅自放行。
+     */
+    suspend fun taPhoneConsent(persona: PersonaProfile?): Pair<Boolean, String> {
+        persona ?: return false to "还没选人设，先选一个人设再打开 TA 的小手机。"
+        return try {
+            val reply = personaReply(persona, listOf(ChatMessage(role = "user",
+                content = "（系统提示：用户想打开你的小手机看看你的日记、动态和应用。" +
+                    "请按你的人设和当前关系判断，只回复以「同意」或「拒绝」开头的一句话。）")))
+                .trim()
+            val agree = reply.startsWith("同意") ||
+                (reply.contains("同意") && !reply.contains("拒绝"))
+            agree to reply.ifBlank { if (agree) "同意，你看吧。" else "拒绝，现在不方便。" }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { false to "没问到 TA（模型暂时不可用），先不打开，稍后再试。" }
     }
     suspend fun importContextText(uri: Uri): Pair<String, String> = withContext(io) {
         val resolver = getApplication<Application>().contentResolver

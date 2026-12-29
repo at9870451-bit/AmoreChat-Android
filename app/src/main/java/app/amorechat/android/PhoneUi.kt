@@ -191,9 +191,34 @@ internal fun PhoneScreen(vm: AmoreViewModel, state: AppState, onOpenPersona: () 
         }
     }
     var showAiEdit by remember { mutableStateOf(false) }
+    // 打开 TA 小手机要 TA 同意：弹窗申请，AI 判断，拒绝不进。
+    var taConsentAsking by remember { mutableStateOf(false) }
+    var taConsentBusy by remember { mutableStateOf(false) }
+    var taConsentReply by remember { mutableStateOf("") }
+    var taConsented by rememberSaveable { mutableStateOf(false) }
+    fun askTaConsent(thenUnlock: Boolean) {
+        if (taConsentBusy) return
+        taConsentAsking = true; taConsentBusy = true; taConsentReply = ""
+        scope.launch {
+            val (agree, reply) = vm.taPhoneConsent(persona)
+            taConsentBusy = false
+            taConsentReply = reply
+            if (agree) {
+                taConsented = true
+                mine = false; route = "home"
+                vm.maybeRequestPhoneCheck(persona)
+                if (thenUnlock) { unlockedTa = true }
+                // 同意后短暂展示 TA 的话再关弹窗进桌面/锁屏。
+                delay(900)
+                taConsentAsking = false; taConsentReply = ""
+            }
+            // 拒绝：留在弹窗看 TA 的话，点「知道了」关，不进 TA 小手机。
+        }
+    }
     var deleteTarget by remember { mutableStateOf<MiniPhoneApp?>(null) }
 
     fun unlock(toSpace: Boolean = false) {
+        if (!mine && !taConsented && !unlockedTa) { askTaConsent(thenUnlock = true); return }
         if (toSpace) route = "space"
         if (unlocked || unlocking) return
         val wasMine = mine
@@ -222,9 +247,9 @@ internal fun PhoneScreen(vm: AmoreViewModel, state: AppState, onOpenPersona: () 
             // 子页（小手机 app）全屏：不显示顶部切换栏，内容占满全面屏。
             if (!unlocked || route == "home")
                 PhoneOwnerSwitch(mine = mine, style = style, onSelect = {
-                    mine = it; route = "home"
-                    // 切到 TA 小手机时，TA 可能想检查你的小手机（弹窗同意/拒绝）。
-                    if (!it) vm.maybeRequestPhoneCheck(persona)
+                    if (it) { mine = true; route = "home"; taConsented = false; unlockedTa = false }
+                    else if (!mine) { route = "home" }
+                    else askTaConsent(thenUnlock = false)
                 })
             if (!unlocked) {
                 PhoneLockScreen(mine = mine, personaName = persona?.name.orEmpty(), style = style,
@@ -237,7 +262,7 @@ internal fun PhoneScreen(vm: AmoreViewModel, state: AppState, onOpenPersona: () 
                     onOpen = { route = it },
                     onAiEdit = { showAiEdit = true },
                     onDeleteAiApp = { deleteTarget = it },
-                    onLock = { if (mine) unlockedMine = false else unlockedTa = false; route = "home" })
+                    onLock = { if (mine) unlockedMine = false else { unlockedTa = false; taConsented = false }; route = "home" })
             } else {
                 PhoneSubPage(
                     vm = vm, route = route, mine = mine, persona = persona, personas = library.personas, style = style,
@@ -254,6 +279,37 @@ internal fun PhoneScreen(vm: AmoreViewModel, state: AppState, onOpenPersona: () 
         }
     }
 
+    if (taConsentAsking) {
+        val taName = persona?.name?.ifBlank { "TA" } ?: "TA"
+        AlertDialog(
+            onDismissRequest = { if (!taConsentBusy) { taConsentAsking = false; taConsentReply = "" } },
+            title = { Text(tr("打开 TA 的小手机")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (taConsentBusy) {
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("正在问「$taName」同不同意你看 TA 的小手机…")
+                        }
+                    } else if (taConsentReply.isNotBlank()) {
+                        Text("「$taName」说：$taConsentReply")
+                    } else Text("要先得到「$taName」的同意才能打开 TA 的小手机。")
+                }
+            },
+            confirmButton = {
+                if (!taConsentBusy && taConsentReply.isNotBlank())
+                    TextButton(onClick = { taConsentAsking = false; taConsentReply = "" }) {
+                        Text(tr("知道了"))
+                    }
+            },
+            dismissButton = {
+                if (!taConsentBusy)
+                    TextButton(onClick = { taConsentAsking = false; taConsentReply = "" }) {
+                        Text(tr("取消"))
+                    }
+            })
+    }
     if (showAiEdit) AiPhoneEditDialog(
         vm = vm, style = style,
         onDismiss = { showAiEdit = false },

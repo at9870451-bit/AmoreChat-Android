@@ -331,8 +331,12 @@ private fun MessageRow(vm: AmoreViewModel, row: TranscriptRow, active: Boolean,
             }
             RowKind.Content -> {
                 val content = message.content.substring(row.start, row.end)
-                if (user) UserMessageMenu(vm, message, generating, hasModel) { open ->
-                    UserMessageBubble(content, renderTheme().userBubble, open = open)
+                if (user) {
+                    // 语音条消息只显示语音气泡，文字稿点「转文字」看，不重复占屏。
+                    if (message.attachments.none { it.mime.startsWith("audio/") })
+                        UserMessageMenu(vm, message, generating, hasModel) { open ->
+                            UserMessageBubble(content, renderTheme().userBubble, open = open)
+                        }
                 } else Column {
                     val draft = remember(message.id, message.content, message.status) {
                         if (message.status == "done") MiniAppExtractor.extract(message.content) else null
@@ -464,7 +468,10 @@ private fun UserMessageActions(vm: AmoreViewModel, message: ChatMessage, isLast:
     val speech = LocalSpeechController.current
     if (message.attachments.isEmpty() && !isLast && message.content.isNotEmpty()) return
     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        message.attachments.forEach { AttachmentUi(it, Modifier.widthIn(max = 300.dp)) }
+        message.attachments.forEach { att ->
+            AttachmentUi(att, Modifier.widthIn(max = 320.dp),
+                onTranscribe = { vm.transcribeAttachment(vm.state.value.currentSessionId, message.id, att) })
+        }
         if (message.content.isEmpty()) UserMessageMenu(vm, message, generating, hasModel) { open ->
             CompactAction(Icons.Outlined.MoreHoriz, tr("消息操作"), MaterialTheme.colorScheme.onSurfaceVariant, onClick = open)
         }
@@ -486,7 +493,10 @@ private fun MessageActions(vm: AmoreViewModel, message: ChatMessage, active: Boo
     val speaking = speech?.speakingId == message.id || remoteSpeaking
     fun regenerate() { speech?.stop(); vm.regenerate(message.id) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        message.attachments.forEach { AttachmentUi(it, Modifier.widthIn(max = 780.dp)) }
+        message.attachments.forEach { att ->
+            AttachmentUi(att, Modifier.widthIn(max = 780.dp),
+                onTranscribe = { vm.transcribeAttachment(vm.state.value.currentSessionId, message.id, att) })
+        }
         if (active && message.content.isBlank()&&(!renderTheme().operit.enabled||renderTheme().operit.b("show_input_processing_status"))) Row(verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); MutedNote(tr("正在回复…"))

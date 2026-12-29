@@ -51,7 +51,8 @@ object ArchiveCodec {
                 .put("language", p.language).put("voiceName", p.voiceName).put("muted", p.muted)
                 .put("backgroundRefresh", p.backgroundRefresh).put("selectedServerModel", p.selectedServerModel).put("contextJson", p.contextJson).put("summaryJson", p.summaryJson).put("themeAmbient", p.themeAmbient)
                 .put("remoteVoiceId", p.remoteVoiceId).put("announcementsRead", p.announcementsRead)
-                .put("personaEngine", p.personaEngine).put("notifications", p.notifications))
+                .put("personaEngine", p.personaEngine).put("notifications", p.notifications)
+                .put("aiVoiceReply", p.aiVoiceReply))
             .apply { if (portable) put("notice", "仅含文字与附件缺失标记，不含原图、附件原件、头像、账号缓存或凭据。") }
     }
 
@@ -115,7 +116,8 @@ object ArchiveCodec {
             Wire.string(p, "language", "zh-Hans"), Wire.string(p, "voiceName"), Wire.bool(p, "muted", true),
             Wire.bool(p, "backgroundRefresh", false),Wire.string(p,"selectedServerModel",""),Wire.string(p,"contextJson",""),Wire.string(p,"summaryJson",""),Wire.bool(p,"themeAmbient",true),
             Wire.string(p,"remoteVoiceId",""),Wire.string(p,"announcementsRead",""),
-            Wire.bool(p,"personaEngine",true),Wire.bool(p,"notifications",true))
+            Wire.bool(p,"personaEngine",true),Wire.bool(p,"notifications",true),
+            Wire.bool(p,"aiVoiceReply",true))
         return Archive(sessions, models, Wire.string(root, "selectedSessionId"), preferences)
     }
 
@@ -152,7 +154,8 @@ object ArchiveCodec {
     private fun readAttachment(raw: Any): Attachment {
         val a = Wire.obj(raw)
         return Attachment(Wire.id(a), Wire.string(a, "name", "附件"), Wire.string(a, "mime", "application/octet-stream"),
-            Wire.string(a, "localPath"), Wire.string(a, "text"), Wire.bool(a, "missing", false), Wire.bool(a, "localOnly", false))
+            Wire.string(a, "localPath"), Wire.string(a, "text"), Wire.bool(a, "missing", false), Wire.bool(a, "localOnly", false),
+            Wire.long(a, "durationSec", 0).toInt().coerceIn(0, 3600))
     }
 
     private fun readReply(m: JSONObject): ReplyVersion {
@@ -266,7 +269,7 @@ object ArchiveCodec {
         .put("title", s.title).put("updatedAt", s.updatedAt).put("draft", s.draft).put("pinned", s.pinned)
         .put("draftAttachments",Wire.array(s.draftAttachments.map { a ->
             JSONObject().put("id",a.id).put("name",a.name).put("mime",a.mime).put("text",a.text)
-                .put("localPath",if(portable)"" else a.localPath).put("localOnly",a.localOnly)
+                .put("localPath",if(portable)"" else a.localPath).put("localOnly",a.localOnly).put("durationSec",a.durationSec)
                 .put("missing",a.missing || (portable && a.localPath.isNotEmpty()))
         }))
         .put("marketPrompt", s.marketPrompt ?: JSONObject.NULL)
@@ -289,7 +292,7 @@ object ArchiveCodec {
             JSONObject().put("id", a.id).put("name", a.name).put("mime", a.mime)
                 .put("localPath", if (portable) "" else a.localPath)
                 .put("text", if (portable && a.localOnly && a.mime == "application/json") portableMetadata(a.text) else a.text)
-                .put("localOnly", a.localOnly)
+                .put("localOnly", a.localOnly).put("durationSec", a.durationSec)
                 .put("missing", a.missing || (portable && (a.localPath.isNotEmpty() || (!a.localOnly && a.text.isEmpty()))))
         }))
 }

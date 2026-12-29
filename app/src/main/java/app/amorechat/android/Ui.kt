@@ -80,6 +80,22 @@ fun AmoreApp(vm: AmoreViewModel) {
     val themeTarget=remember(state.preferences.contextJson) {
         ContextLibrary.decode(state.preferences.contextJson).selectedPersonaId
     }
+    // 通知/灵动岛效果默认开启：首次启动（加载完）请求通知权限，只问一次；
+    // 用户在设置关掉通知模式后不再问。安卓无灵动岛，用高优先级悬浮通知。
+    val notifContext = LocalContext.current
+    val notifPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(state.loading, state.preferences.notifications) {
+        if (!state.loading && state.preferences.notifications &&
+            android.os.Build.VERSION.SDK_INT >= 33 &&
+            !AmoreNotifications.permitted(notifContext)) {
+            val prefs = notifContext.getSharedPreferences("amore_notif", android.content.Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("asked", false)) {
+                prefs.edit().putBoolean("asked", true).apply()
+                notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
     LaunchedEffect(themeTarget,state.loading) { if(!state.loading)ThemeManager.selectTarget(themeTarget) }
     LaunchedEffect(state.account?.id, state.loading, lifecycle) {
         if (!state.loading) ThemeManager.selectAccount(state.account?.id)

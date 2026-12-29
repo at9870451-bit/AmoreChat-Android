@@ -7,7 +7,7 @@ import java.util.UUID
 const val BACKEND_ORIGIN = "https://ww.uc0.cn"
 const val BACKUP_BACKEND_ORIGIN = "https://www.daykai.asia"
 const val API_BACKEND_ORIGIN = "https://api.daykai.asia"
-const val APP_VERSION = "0.1.80"
+const val APP_VERSION = "0.1.82"
 fun newId(): String = UUID.randomUUID().toString()
 
 @Immutable
@@ -15,6 +15,8 @@ data class Attachment(
     val id: String = newId(), val name: String, val mime: String,
     val localPath: String = "", val text: String = "", val missing: Boolean = false,
     val localOnly: Boolean = false,
+    /** 语音条时长（秒，0=未知，播放时按文件探测）；text 存转文字稿。 */
+    val durationSec: Int = 0,
 )
 @Immutable
 data class ChatMessage(
@@ -140,6 +142,8 @@ data class Preferences(
     val personaEngine: Boolean = true,
     /** 通知模式：自主动态/回复完成走系统通知栏（安卓无灵动岛，用高优先级悬浮通知）。默认开。 */
     val notifications: Boolean = true,
+    /** AI每条回复自动回语音条（TTS人设音色），默认开，设置-语音里可关；关掉不再自动合成语音条。 */
+    val aiVoiceReply: Boolean = true,
 )
 data class Archive(
     val sessions: List<ChatSession> = emptyList(), val models: List<ModelProfile> = emptyList(),
@@ -240,6 +244,9 @@ interface AmoreApi {
         throw AppFailure("protocol", "远程音色暂不可用。")
     suspend fun generateImage(prompt: String, model: String, token: String?): MediaBytes =
         throw AppFailure("protocol", "图片生成暂不可用。")
+    /** 语音转文字（后端 /api/v1/stt，未上线时抛错由调用方提示）。 */
+    suspend fun transcribe(file: File, mime: String, token: String?): String =
+        throw AppFailure("protocol", "语音转文字暂不可用。")
 }
 interface ChatEngine {
     suspend fun stream(request: ChatRequest, credential: String, onEvent: suspend (ChatEvent) -> Unit)

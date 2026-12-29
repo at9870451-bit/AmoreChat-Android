@@ -449,6 +449,23 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
         }
     }
 
+    /** 语音转文字：multipart 上传音频到后端 STT（未上线抛错，UI 中文提示）。 */
+    override suspend fun transcribe(file: File, mime: String, token: String?): String = networkBoundary {
+        if (!file.isFile || file.length() <= 0L) throw localFailure("validation")
+        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("language", "zh")
+            .addFormDataPart("file", file.name.take(180),
+                file.asRequestBody(mime.toMediaTypeOrNull())).build()
+        val b = serverBuilder(routes.select(), "/api/v1/stt", token?.takeIf { it.isNotBlank() })
+            .post(body.oneShot())
+        useCall(server.newCall(b.build())) { response ->
+            val root = responseJson(response, true)
+            root.optString("text").ifBlank { root.optString("transcript") }
+                .ifBlank { root.optJSONObject("data")?.optString("text").orEmpty() }
+                .trim().take(8000).ifBlank { throw localFailure("empty") }
+        }
+    }
+
     override suspend fun generateImage(prompt: String, model: String, token: String?): MediaBytes {
         val clean = prompt.trim().take(2000)
         if (clean.isBlank()) throw AppFailure("validation", "没有可生成的图片描述。")

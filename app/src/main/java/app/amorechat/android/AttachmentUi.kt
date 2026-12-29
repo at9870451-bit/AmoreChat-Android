@@ -63,7 +63,8 @@ private fun attachmentAction(context: Context, item: Attachment, share: Boolean)
 }
 
 @Composable
-internal fun AttachmentUi(item: Attachment, modifier: Modifier = Modifier) {
+internal fun AttachmentUi(item: Attachment, modifier: Modifier = Modifier,
+                          onTranscribe: (suspend () -> String)? = null) {
     val context = LocalContext.current
     var preview by remember(item.id) { mutableStateOf(false) }
     val file by produceState<File?>(null, item.localPath, item.missing) {
@@ -92,7 +93,7 @@ internal fun AttachmentUi(item: Attachment, modifier: Modifier = Modifier) {
             else MutedNote(tr("图片加载中…"))
         }
     } else if (item.mime.startsWith("audio/")) {
-        AudioAttachmentRow(item.name, file, modifier)
+        VoiceStrip(item, file, modifier, onTranscribe)
     } else Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = modifier.clickable { preview = true }) {
         Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
