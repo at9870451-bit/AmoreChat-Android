@@ -7,7 +7,7 @@ import java.util.UUID
 const val BACKEND_ORIGIN = "https://ww.uc0.cn"
 const val BACKUP_BACKEND_ORIGIN = "https://www.daykai.asia"
 const val API_BACKEND_ORIGIN = "https://api.daykai.asia"
-const val APP_VERSION = "0.1.82"
+const val APP_VERSION = "0.1.87"
 fun newId(): String = UUID.randomUUID().toString()
 
 @Immutable
@@ -28,6 +28,8 @@ data class ChatMessage(
     // The displayed version lives in the regular message fields. These are the other
     // versions in order, with the displayed version inserted at replyVersionIndex.
     val otherReplyVersions: List<ReplyVersion> = emptyList(), val replyVersionIndex: Int = 0,
+    // 输出模式在生成开始时定死：true=语音条，false=文本，中途不互转。
+    val voiceReply: Boolean = false,
 ) {
     val replyVersionCount: Int get() = otherReplyVersions.size + 1
 }

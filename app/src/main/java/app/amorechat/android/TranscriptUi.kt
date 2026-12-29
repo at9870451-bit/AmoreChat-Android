@@ -105,7 +105,7 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
         else if (!state.generating && last?.id == readingCandidate) {
             readingCandidate = null
             if (last?.status == "done" && !state.preferences.muted &&
-                vm.effectiveVoiceId().isBlank()) speech?.speak(last.id, last.content)
+                !last.voiceReply && vm.effectiveVoiceId().isBlank()) speech?.speak(last.id, last.content)
         }
     }
     LaunchedEffect(rows.size, last?.replyVersionIndex, last?.content?.length, last?.reasoning?.length, list.layoutInfo.viewportEndOffset, follow) {
@@ -348,9 +348,15 @@ private fun MessageRow(vm: AmoreViewModel, row: TranscriptRow, active: Boolean,
                     val shownContent = if (draft != null) {
                         if (firstContent) MiniAppExtractor.visibleChatText(message.content) else ""
                     } else content
-                    // AI 语音条默认不显示转文字：正文藏起，长按语音条点「转文字」才看。
+                    // 输出模式生成开始就定死：语音模式从头不显示正文（先占位、后语音条），
+                    // 文本模式一直显示文本、永不突然转语音。旧消息无标记时按有无语音附件兼容。
                     val hasVoice = message.attachments.any { it.mime.startsWith("audio/") }
-                    if (shownContent.isNotEmpty() && !hasVoice) AssistantMessageBubble(shownContent, renderTheme().assistantBubble)
+                    val voiceMode = message.voiceReply || hasVoice
+                    if (voiceMode) {
+                        if (firstContent && !hasVoice && message.status != "failed")
+                            MutedNote(tr("语音生成中…"))
+                    } else if (shownContent.isNotEmpty())
+                        AssistantMessageBubble(shownContent, renderTheme().assistantBubble)
                     // 图片回复显示：正文里的 Markdown/裸图片链接直接渲染（失败中文占位）。
                     if (firstContent) extractImageUrls(message.content).forEach { url ->
                         RemoteImage(url, Modifier.padding(top = 8.dp).widthIn(max = 420.dp))

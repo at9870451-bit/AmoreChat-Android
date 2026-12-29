@@ -47,7 +47,7 @@ internal fun canonicalServerModelBase(raw: String): String? = when (raw.removeSu
 /** Only anonymous health GETs may fall back. Actual calls are built after an origin is selected. */
 internal class BackendRoutes(
     private val probeClient: OkHttpClient = isolatedClient().newBuilder()
-        .callTimeout(4, TimeUnit.SECONDS).connectTimeout(3, TimeUnit.SECONDS).build(),
+        .callTimeout(3, TimeUnit.SECONDS).connectTimeout(2, TimeUnit.SECONDS).build(),
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val cache: EndpointCache? = null,
 ) {
@@ -61,12 +61,44 @@ internal class BackendRoutes(
     private val lock = Mutex()
     private var choice: Pair<String, Long>? = null
     private var origins: List<String> = cache?.load().orEmpty().ifEmpty { DEFAULT_ENDPOINT_ORIGINS }
+    // 失败线路冷却：探活/实际请求暂时失败的线路短时间内不再优先选，
+    // 避免每次请求都先撞死线路；冷却到期自动恢复参选（主线路优先）。
+    private val cooldownUntil = mutableMapOf<String, Long>()
+    @Volatile private var probing = false
+
+    /** 实际请求暂时失败时调用：清当前选择并冷却该线路，下次自动换线。 */
+    suspend fun reportFailure(origin: String) {
+        lock.withLock {
+            cooldownUntil[origin] = clock() + 10_000L
+            if (choice?.first == origin) choice = null
+        }
+    }
+
+    /** 实际请求成功时调用：该线路记为当前选择并清除冷却。 */
+    suspend fun reportSuccess(origin: String) {
+        lock.withLock {
+            cooldownUntil.remove(origin)
+            val ttl = if (origin == origins.firstOrNull()) 300_000L else 15_000L
+            choice = origin to (clock() + ttl)
+        }
+    }
+
+    /** 全部候选线路（当前选择优先、冷却中的靠后），供 GET 逐线兜底。 */
+    suspend fun ordered(): List<String> = lock.withLock {
+        val now = clock()
+        val all = (origins + DEFAULT_ENDPOINT_ORIGINS).distinct()
+        val head = choice?.first?.takeIf { it in all }
+        val rest = all.filter { it != head }
+            .sortedBy { if ((cooldownUntil[it] ?: 0L) > now) 1 else 0 }
+        listOfNotNull(head) + rest
+    }
 
     suspend fun refreshEndpoints() {
         val list = fetchEndpoints() ?: return
         lock.withLock {
             origins = list
             choice = null
+            cooldownUntil.clear()
             cache?.save(list)
         }
     }
@@ -102,13 +134,38 @@ internal class BackendRoutes(
     }
 
     suspend fun select(): String = withContext(Dispatchers.IO) {
-        lock.withLock {
+        // 探活不占锁：并发请求不被串行探活堵住。已有新鲜选择直接用；
+        // 正在探活时先用旧选择（或第一候选），探活结果随后更新选择。
+        val snapshot = lock.withLock {
             val now = clock()
-            choice?.takeIf { now < it.second }?.let { return@withLock it.first }
-            val origin = origins.firstOrNull { healthy(it) } ?: throw localFailure("network")
-            // Recheck the primary soon when the backup was needed.
-            choice = origin to (clock() + if (origin == origins.firstOrNull()) 60_000L else 15_000L)
+            choice?.takeIf { now < it.second }?.let { return@withContext it.first }
+            if (probing) return@withContext choice?.first ?: origins.firstOrNull()
+                ?: DEFAULT_ENDPOINT_ORIGINS.first()
+            probing = true
+            Triple(origins, choice?.first, cooldownUntil.toMap())
+        }
+        val (candidates, stale, cooldown) = snapshot
+        try {
+            val now = clock()
+            val orderedCandidates = candidates
+                .sortedBy { if ((cooldown[it] ?: 0L) > now) 1 else 0 }
+            val origin = orderedCandidates.firstOrNull { healthy(it) }
+            if (origin == null) {
+                // 健康检查全失败不等于 API 不可用（CDN 挑战/健康端点故障）：
+                // 先用旧选择或第一候选发真实请求，失败再由调用方换线，
+                // 不因探活把账号/请求直接判死。
+                return@withContext stale ?: candidates.firstOrNull()
+                    ?: DEFAULT_ENDPOINT_ORIGINS.first()
+            }
+            lock.withLock {
+                cooldownUntil.remove(origin)
+                // 主线路选择缓存 5 分钟减少探活；用备用时 15 秒后复查主线路。
+                choice = origin to (clock() +
+                    if (origin == candidates.firstOrNull()) 300_000L else 15_000L)
+            }
             origin
+        } finally {
+            probing = false // 直接复位：取消时也不能把 probing 卡死
         }
     }
 

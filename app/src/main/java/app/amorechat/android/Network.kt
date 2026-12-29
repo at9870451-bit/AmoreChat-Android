@@ -172,10 +172,40 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
     private suspend fun request(path: String, token: String? = null, body: JSONObject? = null, empty: Boolean = false): JSONObject =
         requestWithOrigin(path, token, body, empty).first
 
+    // 内部线路切换：GET 暂时失败自动换下一条线路重试；POST 不重放
+    // （防重复下单/重复提交），只把失败线路冷却，下次请求自动换线。
+    // 账号类错误（unauthorized/quota/rate_limit/disabled）不换线、不判账号死。
     private suspend fun requestWithOrigin(path: String, token: String? = null, body: JSONObject? = null,
                                           empty: Boolean = false): Pair<JSONObject, String> = networkBoundary {
-        val origin = routes.select()
-        useCall(server.newCall(serverRequest(path, token, body, origin))) { responseJson(it, true, empty) } to origin
+        val transient = setOf("network", "gateway", "timeout", "protocol")
+        if (body != null) {
+            val origin = routes.select()
+            try {
+                val result = useCall(server.newCall(serverRequest(path, token, body, origin))) {
+                    responseJson(it, true, empty)
+                }
+                routes.reportSuccess(origin)
+                return@networkBoundary result to origin
+            } catch (e: AppFailure) {
+                if (e.kind in transient) routes.reportFailure(origin)
+                throw e
+            }
+        }
+        var last: AppFailure? = null
+        for (origin in routes.ordered()) {
+            try {
+                val result = useCall(server.newCall(serverRequest(path, token, null, origin))) {
+                    responseJson(it, true, empty)
+                }
+                routes.reportSuccess(origin)
+                return@networkBoundary result to origin
+            } catch (e: AppFailure) {
+                if (e.kind !in transient) throw e
+                routes.reportFailure(origin)
+                last = e
+            }
+        }
+        throw last ?: localFailure("network")
     }
     override suspend fun login(username: String, password: String): AuthSession = auth(request("/api/v1/auth/login", body = JSONObject().put("username", username).put("password", password)))
     override suspend fun register(username: String, password: String, inviteCode: String): AuthSession {
@@ -671,43 +701,65 @@ class HttpChatEngine(context: Context) : ChatEngine {
             val running = Active(currentCoroutineContext()[Job] ?: throw localFailure("protocol"))
             if (!active.compareAndSet(null, running)) throw localFailure("validation")
             try {
-                val body = wireChatBody(request, media,
-                    if (request.personaEngine) PersonaEngine.SHORT_PROMPT else "",
-                    miniAppInstruction)
-                val outgoing = if (request.model.server) {
-                    serverRequest("/api/v1/ai/chat/completions", credential, origin = routes.select())
-                } else {
-                    providerRequest(ProviderUrls.endpoint(request.model.baseUrl, "chat/completions",request.model.appendV1), credential)
-                }.newBuilder().post(body.oneShot()).header("Accept", "text/event-stream, application/json").build()
-                currentCoroutineContext().ensureActive()
-                val call = (if (request.model.server) server else provider).newCall(outgoing)
-                running.call.set(call)
-                currentCoroutineContext().ensureActive()
-                useCall(call) { response ->
-                    val parser = CompletionParser(request.model.server) { event ->
+                // 服务器模型内部换线：首条线路在出任何内容前暂时失败
+                // (网络/网关/超时)时自动换下一条重试一次；已出内容、
+                // 账号/额度类错误绝不重发，避免重复扣费与重复回复。
+                val origins: List<String?> = if (request.model.server)
+                    routes.ordered().take(2) else listOf(null)
+                var emitted = false
+                var lastFailure: AppFailure? = null
+                for ((index, origin) in origins.withIndex()) {
+                    try {
+                        val body = wireChatBody(request, media,
+                            if (request.personaEngine) PersonaEngine.SHORT_PROMPT else "",
+                            miniAppInstruction)
+                        val outgoing = if (request.model.server) {
+                            serverRequest("/api/v1/ai/chat/completions", credential, origin = origin!!)
+                        } else {
+                            providerRequest(ProviderUrls.endpoint(request.model.baseUrl, "chat/completions",request.model.appendV1), credential)
+                        }.newBuilder().post(body.oneShot()).header("Accept", "text/event-stream, application/json").build()
                         currentCoroutineContext().ensureActive()
-                        withContext(Dispatchers.Main.immediate) { onEvent(event) }
-                    }
-                    val type = response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase()
-                    if (!response.isSuccessful || type != "text/event-stream") {
-                        parser.json(responseJson(response, request.model.server))
-                    } else {
-                        val input = response.body?.byteStream() ?: throw localFailure("empty")
-                        val sse = SseParser { frame -> currentCoroutineContext().ensureActive(); parser.frame(frame) }
-                        val bytes = ByteArray(8192)
-                        while (true) {
+                        val call = (if (request.model.server) server else provider).newCall(outgoing)
+                        running.call.set(call)
+                        currentCoroutineContext().ensureActive()
+                        useCall(call) { response ->
+                            val parser = CompletionParser(request.model.server) { event ->
+                                emitted = true
+                                currentCoroutineContext().ensureActive()
+                                withContext(Dispatchers.Main.immediate) { onEvent(event) }
+                            }
+                            val type = response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase()
+                            if (!response.isSuccessful || type != "text/event-stream") {
+                                parser.json(responseJson(response, request.model.server))
+                            } else {
+                                val input = response.body?.byteStream() ?: throw localFailure("empty")
+                                val sse = SseParser { frame -> currentCoroutineContext().ensureActive(); parser.frame(frame) }
+                                val bytes = ByteArray(8192)
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    val n = input.read(bytes); if (n < 0) break
+                                    sse.feed(bytes, n)
+                                    if (parser.terminalReceived) break
+                                }
+                                if (!parser.terminalReceived) sse.finish()
+                            }
                             currentCoroutineContext().ensureActive()
-                            val n = input.read(bytes); if (n < 0) break
-                            sse.feed(bytes, n)
-                            // The terminal frame is complete; do not wait for EOF on a
-                            // keep-alive stream. Server accounting metadata is in this frame.
-                            if (parser.terminalReceived) break
+                            parser.finish()
                         }
-                        if (!parser.terminalReceived) sse.finish()
+                        if (origin != null) routes.reportSuccess(origin)
+                        lastFailure = null
+                        break
+                    } catch (e: AppFailure) {
+                        if (origin != null && e.kind in setOf("network", "gateway", "timeout"))
+                            routes.reportFailure(origin)
+                        val canSwitch = request.model.server && !emitted &&
+                            index < origins.lastIndex &&
+                            e.kind in setOf("network", "gateway", "timeout")
+                        if (!canSwitch) throw e
+                        lastFailure = e
                     }
-                    currentCoroutineContext().ensureActive()
-                    parser.finish()
                 }
+                lastFailure?.let { throw it }
             } finally {
                 running.call.get()?.cancel()
                 active.compareAndSet(running, null)

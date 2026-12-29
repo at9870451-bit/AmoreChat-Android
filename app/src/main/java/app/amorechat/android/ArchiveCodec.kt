@@ -142,7 +142,7 @@ object ArchiveCodec {
             }
             ChatMessage(id, role, reply.content, reply.reasoning, reply.createdAt, reply.status,
                 reply.failure, reply.attachments, reply.sources, reply.vote, reply.reasoningMillis,
-                versions, versionIndex.toInt())
+                versions, versionIndex.toInt(), Wire.bool(m, "voiceReply", false))
         }
         return ChatSession(Wire.id(s), Wire.string(s, "title", "新对话"), messages,
             Wire.long(s, "updatedAt", 0), Wire.string(s, "draft"), Wire.bool(s, "pinned", false),
@@ -275,7 +275,7 @@ object ArchiveCodec {
         .put("marketPrompt", s.marketPrompt ?: JSONObject.NULL)
         .apply { if (s.isEditSnapshot) put("isEditSnapshot", true) }
         .put("messages", Wire.array(s.messages.map { m ->
-            reply(m.replyVersion(), portable).put("id", m.id).put("role", m.role).apply {
+            reply(m.replyVersion(), portable).put("id", m.id).put("role", m.role).put("voiceReply", m.voiceReply).apply {
                 if (m.otherReplyVersions.isNotEmpty() || m.replyVersionIndex != 0) {
                     put("otherReplyVersions", Wire.array(m.otherReplyVersions.map { reply(it, portable) }))
                     put("replyVersionIndex", m.replyVersionIndex)

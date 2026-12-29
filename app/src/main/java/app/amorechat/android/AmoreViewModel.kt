@@ -101,7 +101,7 @@ class AmoreViewModel private constructor(application: Application,
                 // Cache only: the network refresh happens lazily when the theme
                 // centre is opened, so startup (and unit tests) stay offline-safe.
                 runCatching { ThemeManager.bind(getApplication()) }
-                auth?.let { a -> mutable.update { it.copy(account = a.account, accountStatus = if (a.renewalRequired || a.refreshPending) "需要重新登录；本机内容保留" else "本机账户快照，正在连接…") } }
+                auth?.let { a -> mutable.update { it.copy(account = a.account, accountStatus = "本机账户快照，正在连接…") } }
             } catch (_: Exception) { notice("无法读取安全登录状态，请解锁设备后重新登录。") }
             launch { try { val config = api.publicConfig(); mutable.update { it.copy(config = config) } } catch (_: Exception) {} }
             // 远程公告：启动拉一次，未上线/失败静默（不弹错误、不崩）。
@@ -381,13 +381,16 @@ class AmoreViewModel private constructor(application: Application,
 
     private fun playMedia(key: String, file: File) {
         stopRemoteSpeech()
-        mediaPlayer = android.media.MediaPlayer().apply {
+        lateinit var mp: android.media.MediaPlayer
+        mp = android.media.MediaPlayer().apply {
             setDataSource(file.path)
             setOnPreparedListener { it.start() }
-            setOnCompletionListener { stopRemoteSpeech() }
-            setOnErrorListener { _, _, _ -> stopRemoteSpeech(); true }
+            // 只停自己：播完立刻清 remoteSpeakingId，波纹/喇叭动画随之停。
+            setOnCompletionListener { if (mediaPlayer === mp) stopRemoteSpeech() }
+            setOnErrorListener { _, _, _ -> if (mediaPlayer === mp) stopRemoteSpeech(); true }
             prepareAsync()
         }
+        mediaPlayer = mp
         mutable.update { it.copy(remoteSpeakingId = key) }
     }
 
@@ -401,7 +404,10 @@ class AmoreViewModel private constructor(application: Application,
         val persona = contextLibrary().selectedPersona
         // AI每条回复自动回语音条（默认开，设置-语音可关）：用户发文字也回，
         // 不看用户是否发语音、不看主动语音频率；静音时只挂语音条不自动播放。
-        val aiVoiceReply = mutable.value.preferences.aiVoiceReply
+        // 模式以消息生成开始时定的 voiceReply 为准：文本消息永不转语音，
+        // 语音消息才合成语音条（中途改开关不影响已发出的这条）。
+        val aiVoiceReply = mutable.value.sessions.firstOrNull { it.id == sessionId }
+            ?.messages?.firstOrNull { it.id == messageId }?.voiceReply ?: false
         // AI 在回复里提出想看/检查用户小手机时，弹窗让用户同意或拒绝。
         if (listOf("检查你的小手机", "看看你的小手机", "查你的小手机", "检查你的手机",
                 "看看你的手机", "查你的手机").any { it in reply })
@@ -675,23 +681,33 @@ class AmoreViewModel private constructor(application: Application,
         if(epoch!=accountGeneration)throw CancellationException()
         auth=value
     }
+    // 账号不因后端/网络故障掉线：只有服务器明确拒绝续期
+    // (unauthorized/disabled/身份改变)才要求重新登录；网络、网关、
+    // 超时、协议等暂时故障保留本机账号与 refreshToken，下次自动重试。
+    // 旧版已误标 renewalRequired/refreshPending 的账号在此自愈重试。
     private suspend fun token():String = authMutex.withLock {
         val saved=auth ?: throw AppFailure("unauthorized","请在设置中的账号管理登录。")
-        if(saved.renewalRequired || saved.refreshPending)throw AppFailure("session","登录续期未确认，请重新登录；这不表示账号停用。")
         if(saved.expiresAt-System.currentTimeMillis()>45_000)return@withLock saved.token
         val refresh=saved.refreshToken ?: throw AppFailure("session","登录已到期，请重新登录。")
         val epoch=accountGeneration
-        commitAuthLocked(saved.copy(refreshPending=true),epoch)
         try {
-            val result=api.refresh(refresh)
+            val raw=api.refresh(refresh)
             if(epoch!=accountGeneration)throw CancellationException()
-            if(result.account.id!=saved.account.id)throw AppFailure("session","登录身份已改变，请重新登录。")
+            if(raw.account.id!=saved.account.id)throw AppFailure("session","登录身份已改变，请重新登录。")
+            // 服务器未轮换 refreshToken 时保留旧的，避免下次到期无从续期。
+            val result=raw.copy(refreshToken=raw.refreshToken ?: refresh,
+                renewalRequired=false,refreshPending=false)
             commitAuthLocked(result,epoch)
-            mutable.update { it.copy(account=result.account) };result.token
+            mutable.update { it.copy(account=result.account,accountStatus="已连接") };result.token
+        }catch(e:CancellationException) { throw e
         }catch(e:Exception) {
+            val definitive=(e as? AppFailure)?.kind in setOf("unauthorized","disabled","session")
             if(epoch==accountGeneration) {
-                withContext(NonCancellable) { commitAuthLocked(auth?.copy(renewalRequired=true),epoch) }
-                mutable.update { it.copy(accountStatus="需要重新登录；本机内容保留") }
+                withContext(NonCancellable) {
+                    commitAuthLocked(auth?.copy(renewalRequired=definitive,refreshPending=false),epoch)
+                }
+                mutable.update { it.copy(accountStatus=if(definitive)
+                    "需要重新登录；本机内容保留" else "后端或网络暂时不可用，账号已保留，稍后自动重试") }
             }
             throw e
         }
@@ -842,8 +858,10 @@ class AmoreViewModel private constructor(application: Application,
         // Prompt assembly (context-library JSON decode + injection scan +
         // compaction) runs on the compute dispatcher inside the job below,
         // not on the main thread in the send click path.
-        val answer = replacement ?: resume?.copy(status = "streaming", failure = "")
-            ?: ChatMessage(role = "assistant", status = "streaming")
+        val voiceMode = stateNow.preferences.aiVoiceReply
+        val answer = replacement?.copy(voiceReply = voiceMode)
+            ?: resume?.copy(status = "streaming", failure = "")
+            ?: ChatMessage(role = "assistant", status = "streaming", voiceReply = voiceMode)
         if (resume == null) updateSession(sessionId) { it.copy(messages = history + answer, updatedAt = System.currentTimeMillis()) }
         else message(sessionId, answer.id) { answer }
         val ticket=++liveGeneration

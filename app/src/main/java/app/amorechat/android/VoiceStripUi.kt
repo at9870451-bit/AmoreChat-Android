@@ -86,8 +86,11 @@ internal fun VoiceStrip(
                     runCatching { it.release() }
                     if (player === it) player = null
                 }
-                setOnErrorListener { _, _, _ ->
-                    playing = false; error = tr("音频播放失败，请稍后重试。"); true
+                setOnErrorListener { mp, _, _ ->
+                    playing = false; progress = 0f
+                    runCatching { mp.release() }
+                    if (player === mp) player = null
+                    error = tr("音频播放失败，请稍后重试。"); true
                 }
                 prepareAsync()
             }
@@ -98,7 +101,14 @@ internal fun VoiceStrip(
             val cur = player
             if (cur != null) runCatching {
                 val dur = cur.duration
-                if (dur > 0) progress = (cur.currentPosition.toFloat() / dur).coerceIn(0f, 1f)
+                val pos = cur.currentPosition
+                if (dur > 0) progress = (pos.toFloat() / dur).coerceIn(0f, 1f)
+                // 播完兜底：个别机型 completion 不回调时，到尾/已停就复位波纹。
+                if (dur > 0 && (pos >= dur - 60 || !cur.isPlaying)) {
+                    playing = false; progress = 0f
+                    runCatching { cur.release() }
+                    if (player === cur) player = null
+                }
             }
             delay(80)
         }
