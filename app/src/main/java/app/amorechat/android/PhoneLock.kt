@@ -200,7 +200,7 @@ internal object PhoneLock {
         if (at < 0) return text
         val frag = text.substring(at)
         // 尾巴是半截标记（[[锁手 / [[锁手机:1 / [[解锁手机] 等）才藏，普通 [文字 不藏。
-        val partial = Regex("^\[\[?(?:锁|解|锁手|解锁|锁手机|解锁手机)?\s*(?:[:：]\s*\d{0,3}\s*(?:分|分钟)?)?\]?$")
+        val partial = Regex("^\\[\\[?(?:锁|解|锁手|解锁|锁手机|解锁手机)?\\s*(?:[:：]\\s*\\d{0,3}\\s*(?:分|分钟)?)?\\]?$")
         return if (frag.length <= 16 && partial.matches(frag))
             text.substring(0, at).trimEnd() else text
     }
