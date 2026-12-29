@@ -175,6 +175,8 @@ data class AppState(
     /** AI 想检查用户小手机的待确认请求（人设 id/名），弹窗同意/拒绝。 */
     val phoneCheckPersonaId: String = "",
     val phoneCheckPersonaName: String = "",
+    /** 查手机动画阶段：0无 1请求卡 2拿走手机 3正在操作。 */
+    val phoneCheckStage: Int = 0,
 ) {
     val current: ChatSession? get() = sessions.firstOrNull { it.id == currentSessionId }
     val allModels: List<ModelProfile> get() = serverModels + models

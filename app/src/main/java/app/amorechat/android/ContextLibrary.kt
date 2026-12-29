@@ -30,8 +30,9 @@ enum class ProactiveFrequency(val key: String, val label: String, val probabilit
 
 /** 自主模式生成频率。 */
 enum class AutonomousInterval(val key: String, val label: String, val minutes: Int) {
-    HOURLY("1h", "1小时", 60), THREE_HOURS("3h", "3小时", 180),
-    SIX_HOURS("6h", "6小时", 360), DAILY("1d", "每天", 1440);
+    HALF_HOUR("30m", "30分钟", 30), HOURLY("1h", "1小时", 60),
+    THREE_HOURS("3h", "3小时", 180), SIX_HOURS("6h", "6小时", 360),
+    TWELVE_HOURS("12h", "12小时", 720), DAILY("1d", "每天", 1440);
     companion object { fun from(v: String?) = entries.firstOrNull { it.key == v } ?: THREE_HOURS }
 }
 
@@ -53,6 +54,13 @@ data class PersonaProfile(
     /** 自主模式：开启后按频率真调当前模型，在小手机里轮换写笔记/日记/假微信/动态。 */
     val autonomousEnabled: Boolean = false,
     val autonomousInterval: AutonomousInterval = AutonomousInterval.THREE_HOURS,
+    /** 会话自主聊天：开启后按频率主动往主会话发消息（与小手机自主分开计时）。 */
+    val autonomousChatEnabled: Boolean = false,
+    val autonomousChatInterval: AutonomousInterval = AutonomousInterval.THREE_HOURS,
+    /** 锁手机：开启后打开其他 App 自动返回 AmoreChat（需使用情况+悬浮窗权限）。 */
+    val phoneLockEnabled: Boolean = false,
+    /** 锁手机白名单：勾选后可打开的 App 包名（空=除 AmoreChat/系统设置外全锁）。 */
+    val phoneLockAllowedPackages: List<String> = emptyList(),
     /** 人设引擎（活人感+记忆短版）对该人设是否开启，默认开，人设设置里可关。 */
     val engineEnabled: Boolean = true,
 )
@@ -79,6 +87,10 @@ data class ContextLibrary(
             .put("proactiveImageFrequency", p.proactiveImageFrequency.key)
             .put("autonomousEnabled", p.autonomousEnabled)
             .put("autonomousInterval", p.autonomousInterval.key)
+            .put("autonomousChatEnabled", p.autonomousChatEnabled)
+            .put("autonomousChatInterval", p.autonomousChatInterval.key)
+            .put("phoneLockEnabled", p.phoneLockEnabled)
+            .put("phoneLockAllowedPackages", JSONArray(p.phoneLockAllowedPackages))
             .put("engineEnabled", p.engineEnabled) }))
         .put("worldBooks", JSONArray(worldBooks.map { w -> JSONObject()
             .put("id", w.id).put("name", w.name).put("description", w.description)
@@ -121,10 +133,12 @@ data class ContextLibrary(
             }
         }
         if (engineEnabled) {
-            // 关键记忆条：本地规则提取维护，每轮只带上限 20 条，不塞历史全文。
-            val items = PersonaEngine.memoryItems(sessions)
-            if (items.isNotEmpty()) parts.add(
-                "【关键记忆（本机提取，翻旧账带细节用这些）】\n" + items.joinToString("\n"))
+            // 记忆网：本机提取节点+关联，按与本轮话题相关性+新鲜度+重要度召回，
+            // 不再只带最新 20 条；图在聊天 [[记忆网]] 标记/设置页由 HTML 呈现。
+            val recentForNet = sessions.firstOrNull { it.id == currentSessionId }
+                ?.messages?.takeLast(4)?.joinToString("\n") { it.content }.orEmpty()
+            MemoryNet.injectionText(query + "\n" + recentForNet, sessions,
+                selectedPersona?.name.orEmpty())?.let { parts.add(it) }
             // 世界书：常驻优先、关键词按本轮+最近对话相关性排序，正文有上限，
             // 超限条目列索引不静默丢弃（见 PersonaEngine.worldBookText）。
             val recent = sessions.firstOrNull { it.id == currentSessionId }
@@ -208,6 +222,13 @@ data class ContextLibrary(
                         proactiveImageFrequency = ProactiveFrequency.from(o.optString("proactiveImageFrequency")),
                         autonomousEnabled = o.optBoolean("autonomousEnabled"),
                         autonomousInterval = AutonomousInterval.from(o.optString("autonomousInterval")),
+                        autonomousChatEnabled = o.optBoolean("autonomousChatEnabled"),
+                        autonomousChatInterval = AutonomousInterval.from(o.optString("autonomousChatInterval")),
+                        phoneLockEnabled = o.optBoolean("phoneLockEnabled"),
+                        phoneLockAllowedPackages = o.optJSONArray("phoneLockAllowedPackages")?.let { a ->
+                            (0 until a.length()).map { a.optString(it) }
+                                .filter { it.isNotBlank() }.distinct()
+                        }.orEmpty(),
                         engineEnabled = o.optBoolean("engineEnabled", true),
                     )
                 }

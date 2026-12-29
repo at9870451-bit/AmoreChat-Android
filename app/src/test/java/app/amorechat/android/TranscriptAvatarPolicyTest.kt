@@ -34,10 +34,13 @@ class TranscriptAvatarPolicyTest {
             ChatMessage(id = "message-$i", role = role, content = "short")
         }
         val result = rows(messages)
-        assertEquals(messages.size * 2, result.size)
         messages.forEach { message ->
             val blocks = result.filter { it.message.id == message.id }
-            assertEquals(listOf(RowKind.Content, RowKind.Actions), blocks.map { it.kind })
+            // 非末条用户消息操作行无内容，不留空行；助手保留操作行。
+            assertEquals(
+                if (message.role == "user") listOf(RowKind.Content)
+                else listOf(RowKind.Content, RowKind.Actions),
+                blocks.map { it.kind })
             assertTrue(blocks.first().firstBlock)
             assertEquals(1, blocks.count { it.firstBlock })
         }
@@ -62,16 +65,25 @@ class TranscriptAvatarPolicyTest {
         }
     }
 
-    @Test fun thinkingOwnsFirstBlockAndAttachmentOnlyKeepsItsOriginalActionsData() {
+    @Test fun thinkingRowDefaultOffAndCustomDisplayOptionTurnsItOn() {
         val thinking = ChatMessage(id = "thinking", role = "assistant", content = "answer", reasoning = "reason".repeat(2000))
+        // 默认关：不显示思考行。
+        assertFalse(ThemeConfig().operit.b("show_thinking_process"))
         val folded = rows(listOf(thinking))
-        assertEquals(listOf(RowKind.Heading, RowKind.Content, RowKind.Actions), folded.map { it.kind })
-        val open = rows(listOf(thinking), expanded = mapOf(thinking.id to true))
+        assertEquals(listOf(RowKind.Content, RowKind.Actions), folded.map { it.kind })
+        assertEquals(RowKind.Content, folded.single { it.firstBlock }.kind)
+        // 自定义显示选项开了才显示：折叠只出标题，展开出思考正文。
+        val on = bubble.operitSet("show_thinking_process", true)
+        assertEquals(listOf(RowKind.Heading, RowKind.Content, RowKind.Actions),
+            rows(listOf(thinking), theme = on).map { it.kind })
+        val open = rows(listOf(thinking), theme = on, expanded = mapOf(thinking.id to true))
+        assertEquals(RowKind.Heading, open.first().kind)
+        assertTrue(open.any { it.kind == RowKind.Reasoning })
         assertEquals(RowKind.Heading, open.single { it.firstBlock }.kind)
-        assertTrue(open.filter { it.kind == RowKind.Reasoning }.isNotEmpty())
-        assertFalse(open.first { it.kind == RowKind.Content }.firstBlock)
-        val hidden = rows(listOf(thinking), theme = bubble.operitSet("show_thinking_process", false))
-        assertEquals(RowKind.Content, hidden.single { it.firstBlock }.kind)
+        // 显示选项里有思考与网页两个开关，网页默认开。
+        assertTrue(operitDisplayOptions.any { it.first == "show_thinking_process" })
+        assertTrue(operitDisplayOptions.any { it.first == "show_web_sources" })
+        assertTrue(ThemeConfig().operit.b("show_web_sources"))
         val file = Attachment(name = "synthetic.txt", mime = "text/plain", localPath = "/synthetic/attachment.txt", text = "retained")
         val attachmentOnly = ChatMessage(id = "file", role = "user", attachments = listOf(file))
         val actions = rows(listOf(attachmentOnly)).single()
@@ -80,5 +92,28 @@ class TranscriptAvatarPolicyTest {
         assertSame(attachmentOnly, actions.message)
         assertSame(file, actions.message.attachments.single())
         assertEquals(RowKind.Actions, rows(listOf(ChatMessage(role = "assistant", status = "streaming")), generating = true).single { it.firstBlock }.kind)
+    }
+
+    @Test fun hiddenControlsLeaveNoEmptyRows() {
+        val audio = Attachment(name = "voice.mp3", mime = "audio/mpeg", localPath = "/synthetic/voice.mp3")
+        // 语音消息正文不渲染：只剩语音条所在操作行，身份落在该行，不留空内容行。
+        for (role in listOf("user", "assistant")) {
+            val voice = ChatMessage(id = "voice-$role", role = role, content = "answer",
+                status = "done", attachments = listOf(audio))
+            val result = rows(listOf(voice))
+            assertEquals(listOf(RowKind.Actions), result.map { it.kind })
+            assertTrue(result.single().firstBlock)
+        }
+        // 思考关（默认）+ 无网页/元数据时，助手只剩正文+操作行。
+        val plain = ChatMessage(id = "plain", role = "assistant", content = "answer", reasoning = "hidden")
+        assertEquals(listOf(RowKind.Content, RowKind.Actions), rows(listOf(plain)).map { it.kind })
+    }
+
+    @Test fun voicePendingShowsOnlyTypingDotsRow() {
+        val pending = ChatMessage(id = "voice", role = "assistant", content = "answer",
+            status = "streaming", voiceReply = true)
+        val result = rows(listOf(pending), generating = true)
+        assertEquals(listOf(RowKind.Typing), result.map { it.kind })
+        assertTrue(result.single().firstBlock)
     }
 }

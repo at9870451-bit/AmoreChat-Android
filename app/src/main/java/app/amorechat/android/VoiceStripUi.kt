@@ -16,7 +16,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -28,6 +27,8 @@ import java.io.File
 
 /**
  * 语音条气泡（仿微信）：喇叭 + 波纹 + 秒数，宽度按时长/字数增长且有上限。
+ * 气泡跟随主题：底色/字色取对应侧气泡样式（自定义气泡色），无则取当前
+ * 主题 primaryContainer/text，形状与角挂件与文本气泡一致。
  * 默认不显示转文字：长按弹出菜单，点「转文字」才显示；波纹未播放静态，
  * 播放时按进度点亮，播完回归静态。无文字稿走 onTranscribe（后端 STT）。
  */
@@ -36,6 +37,7 @@ internal fun VoiceStrip(
     item: Attachment,
     file: File?,
     modifier: Modifier = Modifier,
+    user: Boolean = false,
     onTranscribe: (suspend () -> String)? = null,
 ) {
     var player by remember(item.id) { mutableStateOf<MediaPlayer?>(null) }
@@ -127,7 +129,15 @@ internal fun VoiceStrip(
         }
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        val dark = MaterialTheme.colorScheme.surface.luminanceDark()
+        // 语音气泡加入主题：与同侧文本气泡同底色/字色，波纹点亮用主题强调色。
+        val style = amoreStyle()
+        val bubbleStyle = if (user) renderTheme().userBubble else renderTheme().assistantBubble
+        val bubbleBg = bubbleStyle.color("bg", style?.primaryContainer
+            ?: MaterialTheme.colorScheme.primaryContainer)
+        val bubbleFg = bubbleStyle.color("fg", style?.text
+            ?: MaterialTheme.colorScheme.onSurface)
+        val waveLit = style?.accentText ?: MaterialTheme.colorScheme.primary
+        val waveIdle = bubbleFg.copy(alpha = 0.45f)
         // 宽度按时长与字数增长，上限 260dp；波纹条数跟随气泡宽度。
         val bubbleDp = (120 + seconds.coerceAtMost(60) * 2 +
             transcript.length.coerceAtMost(160) / 2).coerceIn(120, 260)
@@ -135,9 +145,11 @@ internal fun VoiceStrip(
         Box {
         Row(
             Modifier.width(bubbleDp.dp)
-                .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp,
-                    bottomEnd = 18.dp, bottomStart = 5.dp))
-                .background(if (dark) Color(0xFF2C2C2C) else Color(0xFFEDEDED))
+                .clip(style?.amoreShape(18.dp) ?: RoundedCornerShape(topStart = 18.dp,
+                    topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 5.dp))
+                .background(bubbleBg)
+                .then(style?.let { Modifier.amoreThemedDashed(it, 18.dp) }
+                    ?: Modifier)
                 .combinedClickable(onClick = { togglePlay() }, onLongClick = { menu = true })
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -146,7 +158,7 @@ internal fun VoiceStrip(
             Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.VolumeUp,
                 contentDescription = tr(if (playing) "暂停语音" else "播放语音"),
                 modifier = Modifier.size(22.dp),
-                tint = if (dark) Color.White else Color(0xFF333333))
+                tint = bubbleFg)
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 val seed = item.id.hashCode()
@@ -155,17 +167,17 @@ internal fun VoiceStrip(
                     val lit = playing && (i + 1).toFloat() / barCount <= progress
                     Box(Modifier.width(3.dp).height(h.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(when {
-                            lit -> MaterialTheme.colorScheme.primary
-                            dark -> Color(0xFF9E9E9E)
-                            else -> Color(0xFF8A8A8A)
-                        }))
+                        .background(if (lit) waveLit else waveIdle))
                 }
             }
             Text("$seconds\"",
                 fontSize = 17.sp, fontWeight = FontWeight.Medium,
-                color = if (dark) Color.White else Color(0xFF333333))
+                color = bubbleFg)
         }
+        // 气泡角小挂件，与文本气泡一致（用户右上、AI 左上）。
+        style?.let { AmoreThemeOrnament(it, Modifier.align(
+            if (user) Alignment.TopEnd else Alignment.TopStart)
+            .offset(x = if (user) 5.dp else (-5).dp, y = (-5).dp)) }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(
                 text = { Text(tr(when {
@@ -178,8 +190,9 @@ internal fun VoiceStrip(
         }
         }
         if (showText) {
-            Surface(shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            Surface(shape = style?.amoreShape(14.dp) ?: RoundedCornerShape(14.dp),
+                color = style?.let { it.card.copy(alpha = it.cardAlpha) }
+                    ?: MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier.widthIn(max = 320.dp)) {
                 Text(
                     when {
@@ -188,7 +201,8 @@ internal fun VoiceStrip(
                         else -> tr("暂无文字稿，长按语音条点「转文字」重试。")
                     },
                     Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    style = MaterialTheme.typography.bodyLarge)
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = style?.text ?: MaterialTheme.colorScheme.onSurface)
             }
         }
         if (file == null) MutedNote(tr("本机音频文件缺失，无法播放。"))
@@ -197,5 +211,3 @@ internal fun VoiceStrip(
     }
 }
 
-private fun Color.luminanceDark(): Boolean =
-    (0.299f * red + 0.587f * green + 0.114f * blue) < 0.5f

@@ -229,9 +229,11 @@ internal fun PersonaScreen(vm: AmoreViewModel, onBack: () -> Unit) {
 
 @Composable
 private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: () -> Unit, onSave: (PersonaProfile) -> Unit) {
+    val context = LocalContext.current
     var value by remember(initial.id) { mutableStateOf(initial) }
     var tab by rememberSaveable(initial.id) { mutableIntStateOf(0) }
     var importError by remember { mutableStateOf("") }
+    var showAllowedApps by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) scope.launch {
@@ -373,11 +375,13 @@ private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: (
                     }
                     if (value.autonomousEnabled) {
                         Text(tr("生成频率"), fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AutonomousInterval.entries.forEach { interval ->
-                                FilterChip(selected = value.autonomousInterval == interval,
-                                    onClick = { value = value.copy(autonomousInterval = interval) },
-                                    label = { Text(tr(interval.label)) })
+                        AutonomousInterval.entries.chunked(3).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { interval ->
+                                    FilterChip(selected = value.autonomousInterval == interval,
+                                        onClick = { value = value.copy(autonomousInterval = interval) },
+                                        label = { Text(tr(interval.label)) })
+                                }
                             }
                         }
                         Text(tr("App 打开时定时循环生成；后台由系统周期任务尽力生成（可能被系统推迟），重新打开会补跑错过的轮次（最多补 3 轮，防刷额度）。每次生成都会消耗当前模型的额度，失败会静默重试、不写假内容。"),
@@ -394,11 +398,108 @@ private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: (
                             Spacer(Modifier.width(5.dp)); Text(tr("保存并立即生成一次"))
                         }
                     }
+                    HorizontalDivider()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text(tr("会话自主聊天"))
+                            Text(tr("开启后 TA 会按频率主动在会话里找你聊天，直接发到当前会话。每次都会消耗当前模型额度，失败自动重试、不写假内容。"),
+                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Switch(checked = value.autonomousChatEnabled,
+                            onCheckedChange = { value = value.copy(autonomousChatEnabled = it) })
+                    }
+                    if (value.autonomousChatEnabled) {
+                        Text(tr("聊天频率"), fontWeight = FontWeight.SemiBold)
+                        AutonomousInterval.entries.chunked(3).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { interval ->
+                                    FilterChip(selected = value.autonomousChatInterval == interval,
+                                        onClick = { value = value.copy(autonomousChatInterval = interval) },
+                                        label = { Text(tr(interval.label)) })
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text(tr("锁手机"))
+                            Text(tr("开启并保存后，除了 AmoreChat 和下面勾选能打开的 App，打开其他 App 会自动返回 AmoreChat。需要使用情况权限和悬浮窗权限；系统设置放行，方便回去关权限。"),
+                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        Switch(checked = value.phoneLockEnabled, onCheckedChange = { on ->
+                            value = value.copy(phoneLockEnabled = on)
+                            if (on && !PhoneLock.hasUsageAccess(context))
+                                PhoneLock.openUsageSettings(context)
+                            else if (on && !android.provider.Settings.canDrawOverlays(context))
+                                PhoneLock.openOverlaySettings(context)
+                        })
+                    }
+                    if (value.phoneLockEnabled) {
+                        val usageOk = PhoneLock.hasUsageAccess(context)
+                        val overlayOk = android.provider.Settings.canDrawOverlays(context)
+                        Text(tr(if (usageOk && overlayOk) "两项权限已开，保存后立即生效。关掉开关并保存即可解锁。"
+                            else "权限还没开齐：使用情况${if (usageOk) "已开" else "未开"}，悬浮窗${if (overlayOk) "已开" else "未开"}。"),
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (!usageOk) OutlinedButton(onClick = { PhoneLock.openUsageSettings(context) }) {
+                            Text(tr("去开使用情况权限"))
+                        }
+                        if (!overlayOk) OutlinedButton(onClick = { PhoneLock.openOverlaySettings(context) }) {
+                            Text(tr("去开悬浮窗权限"))
+                        }
+                        OutlinedButton(onClick = { showAllowedApps = true }) {
+                            Text(tr("勾选能打开的 App（已选 ${value.phoneLockAllowedPackages.size} 个）"))
+                        }
+                        if (value.phoneLockAllowedPackages.isEmpty())
+                            Text(tr("未勾选任何 App：除 AmoreChat 外全部锁住。"),
+                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
             Spacer(Modifier.height(40.dp))
         }
     }
+    if (showAllowedApps) AllowedAppsDialog(
+        selected = value.phoneLockAllowedPackages,
+        onDismiss = { showAllowedApps = false },
+        onChange = { value = value.copy(phoneLockAllowedPackages = it.distinct()) })
+}
+
+@Composable
+private fun AllowedAppsDialog(selected: List<String>, onDismiss: () -> Unit,
+                              onChange: (List<String>) -> Unit) {
+    val context = LocalContext.current
+    val apps = remember { PhoneLock.launchableApps(context) }
+    var query by remember { mutableStateOf("") }
+    val shown = apps.filter { query.isBlank() ||
+        it.second.contains(query, true) || it.first.contains(query, true) }
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text(tr("勾选能打开的 App")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr("勾选的 App 锁手机时也能打开，其余打开就返回 AmoreChat。系统设置始终放行。"),
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(query, { query = it }, label = { Text(tr("搜索 App")) },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (apps.isEmpty()) Text(tr("没读到已安装 App 列表。"),
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    items(shown, key = { it.first }) { (pkg, label) ->
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                onChange(if (pkg in selected) selected - pkg else selected + pkg)
+                            }.padding(vertical = 4.dp)) {
+                            Checkbox(checked = pkg in selected, onCheckedChange = { on ->
+                                onChange(if (on) selected + pkg else selected - pkg)
+                            })
+                            Column(Modifier.weight(1f)) {
+                                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(pkg, fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("完成")) } })
 }
 
 @Composable

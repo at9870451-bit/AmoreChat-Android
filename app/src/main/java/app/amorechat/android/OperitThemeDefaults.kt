@@ -52,7 +52,9 @@ internal val operitDefaults: Map<String, Any> = mapOf(
     "bubble_ai_use_image" to false,
     "bubble_rounded_corners_enabled" to true,
     "bubble_ai_rounded_corners_enabled" to true,
-    "show_thinking_process" to true,
+    // 思考过程默认关，自定义主题「显示选项」里可开。
+    "show_thinking_process" to false,
+    "show_web_sources" to true,
     "show_status_tags" to true,
     "show_input_processing_status" to true,
     "show_chat_floating_dots_animation" to true,

@@ -47,13 +47,21 @@ class ContextLibraryTest {
 
     @Test fun encodeDecodeKeepsFieldsAndSelection() {
         val p = PersonaProfile(name = "保存人设", memoryEnabled = true, recallPast = true,
-            memoryCount = 7, worldBookCount = 3, globalInjectionType = GlobalInjectionType.INSTRUCTION)
+            memoryCount = 7, worldBookCount = 3, globalInjectionType = GlobalInjectionType.INSTRUCTION,
+            autonomousChatEnabled = true, autonomousChatInterval = AutonomousInterval.HALF_HOUR,
+            phoneLockEnabled = true,
+            phoneLockAllowedPackages = listOf("com.tencent.mm", "com.example.app"))
         val library = ContextLibrary(listOf(p), listOf(WorldBook(name = "书", content = "正文", enabled = false)), p.id)
         val decoded = ContextLibrary.decode(library.encode())
         assertEquals(1, decoded.personas.size)
         assertEquals(p.id, decoded.selectedPersonaId)
         assertEquals(7, decoded.selectedPersona!!.memoryCount)
         assertEquals(GlobalInjectionType.INSTRUCTION, decoded.selectedPersona!!.globalInjectionType)
+        assertTrue(decoded.selectedPersona!!.autonomousChatEnabled)
+        assertEquals(AutonomousInterval.HALF_HOUR, decoded.selectedPersona!!.autonomousChatInterval)
+        assertTrue(decoded.selectedPersona!!.phoneLockEnabled)
+        assertEquals(listOf("com.tencent.mm", "com.example.app"),
+            decoded.selectedPersona!!.phoneLockAllowedPackages)
         assertFalse(decoded.worldBooks.single().enabled)
     }
 }

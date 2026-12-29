@@ -1,0 +1,71 @@
+package app.amorechat.android
+
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** 记忆网图卡片（聊天里 AI 发 [[记忆网]] 标记时出现，点开看 HTML 网图）。 */
+@Composable
+internal fun MemoryNetCard(sessions: List<ChatSession>, personaName: String?,
+                           modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = { open = true },
+        modifier = modifier.heightIn(min = 48.dp)) {
+        Text("记忆网图")
+    }
+    if (open) MemoryNetDialog(sessions, personaName) { open = false }
+}
+
+/** 全屏 HTML 记忆网图：本机生成、无外链、禁文件访问。 */
+@Composable
+internal fun MemoryNetDialog(sessions: List<ChatSession>, personaName: String?,
+                             onClose: () -> Unit) {
+    val html by produceState<String?>(null, sessions, personaName) {
+        value = withContext(Dispatchers.Default) {
+            MemoryNet.html(sessions, personaName.orEmpty())
+        }
+    }
+    Dialog(onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("记忆网", style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(12.dp))
+                    TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("关闭")
+                    }
+                }
+                val page = html
+                if (page == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                } else {
+                    AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx ->
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView, url: String) = true
+                            }
+                            loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
+                        }
+                    })
+                }
+            }
+        }
+    }
+}

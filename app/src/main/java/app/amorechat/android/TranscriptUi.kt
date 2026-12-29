@@ -41,7 +41,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 internal const val TRANSCRIPT_WINDOW_ROWS = 40
-internal enum class RowKind { Heading, Reasoning, Content, Actions }
+internal enum class RowKind { Heading, Reasoning, Content, Actions, Typing }
 @Immutable
 internal data class TranscriptRow(val message: ChatMessage, val kind: RowKind, val start: Int = 0, val end: Int = 0,
                                   val firstBlock: Boolean = false) {
@@ -62,15 +62,43 @@ internal fun transcriptRows(messages: List<ChatMessage>, expanded: Map<String, B
             add(TranscriptRow(message, kind, start, end, firstBlock = first))
             first = false
         }
-        if ((!o.enabled||o.b("show_thinking_process"))&&message.role != "user" && (message.reasoning.isNotEmpty() || message.reasoningMillis > 0)) {
+        // 思考过程默认关，自定义主题显示选项里开了才显示思考行。
+        val showThinking = o.b("show_thinking_process") && message.role != "user" &&
+            (message.reasoning.isNotEmpty() || message.reasoningMillis > 0)
+        if (showThinking) {
             block(RowKind.Heading)
             if (expanded[message.id] ?: (!fold || (generating && index == messages.lastIndex))) {
                 textSlices(message.reasoning).forEach { block(RowKind.Reasoning, it.first, it.last + 1) }
             }
         }
-        textSlices(message.content).forEach { block(RowKind.Content, it.first, it.last + 1) }
-        // Attachment-only / pending / failed messages carry identity beside their existing actions.
-        block(RowKind.Actions)
+        // 语音回复等合成好再整条出现：streaming 且还没有语音附件时不渲染
+        // 正文/操作行（不显示「语音生成中」占位、不先露文本）。
+        val voicePending = message.role == "assistant" && message.voiceReply &&
+            message.status == "streaming" &&
+            message.attachments.none { it.mime.startsWith("audio/") }
+        if (voicePending) {
+            // 等待期间只显示输入中点点（思考开了则已有思考行），语音条好了一次出现。
+            if (!showThinking) block(RowKind.Typing)
+        } else {
+            // 关掉/不显示的控件不留空行：语音消息正文不渲染时不生成内容行，
+            // 身份（头像/名字）自动落到下一行（语音条所在的操作行）。
+            val hasAudio = message.attachments.any { it.mime.startsWith("audio/") }
+            val slices = textSlices(message.content)
+            when {
+                message.role == "user" && hasAudio -> Unit
+                hasAudio -> {
+                    // AI 语音条只在操作行显示；正文行仅在有图片/小手机卡时才有内容。
+                    val extras = extractImageUrls(message.content).isNotEmpty() ||
+                        (message.status == "done" && MiniAppExtractor.extract(message.content) != null)
+                    if (extras) slices.firstOrNull()?.let { block(RowKind.Content, it.first, it.last + 1) }
+                }
+                else -> slices.forEach { block(RowKind.Content, it.first, it.last + 1) }
+            }
+            // 用户消息无附件、非末条时操作行什么都不显示，不生成空行占位。
+            val actionsVisible = message.role != "user" || message.attachments.isNotEmpty() ||
+                message.content.isEmpty() || (index == messages.lastIndex && !generating)
+            if (actionsVisible) block(RowKind.Actions)
+        }
     }
 }
 
@@ -216,7 +244,9 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
                 color = amoreStyle()?.text ?: MaterialTheme.colorScheme.onSurface)
             if (state.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
         } else LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(scroll),
-            contentPadding = PaddingValues(start = 23.dp, end = 20.dp, top = 28.dp, bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+            // 不用固定行距：间距只加在每条消息首行上方，关掉思考/网页等控件后
+            // 对应行消失、布局立即收缩，不留固定空白。
+            contentPadding = PaddingValues(start = 23.dp, end = 20.dp, top = 6.dp, bottom = 22.dp)) {
             if (windowStart > 0) item(key = "previous-window") {
                 TextButton(onClick = {
                     follow = false; start = (windowStart - 20).coerceAtLeast(0)
@@ -232,6 +262,7 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
                 val onReasoning = remember(message.id, rowExpanded) {
                     { expanded[message.id] = !rowExpanded }
                 }
+                Box(Modifier.padding(top = if (row.firstBlock) 22.dp else 0.dp)) {
                 MessageRow(vm, row, active, rowExpanded,
                     generating = state.generating, hasModel = selectedModel != null,
                     muted = state.preferences.muted, voiceName = state.preferences.voiceName,
@@ -243,13 +274,15 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
                     accountName = state.account?.username,
                     avatarPath = state.preferences.avatarPath, personaName = personaName,
                     modelName = selectedModel?.name, modelProvider = modelProvider,
-                    onReasoning = onReasoning, onOpenMiniApp = onOpenMiniApp)
+                    onReasoning = onReasoning, onOpenMiniApp = onOpenMiniApp,
+                    memorySessions = state.sessions)
+                }
             }
             if (end < rows.size) item(key = "next-window") {
                 TextButton(onClick = {
                     start = (windowStart + 20).coerceAtMost((rows.size - TRANSCRIPT_WINDOW_ROWS).coerceAtLeast(0))
                     scope.launch { withFrameNanos { }; list.scrollToItem(0) }
-                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("查看后续内容 · 余 ${rows.size - end} 段") }
+                }, modifier = Modifier.padding(top = 22.dp).fillMaxWidth().heightIn(min = 48.dp)) { Text("查看后续内容 · 余 ${rows.size - end} 段") }
             }
             item(key = "transcript-bottom") { Spacer(Modifier.height(1.dp)) }
         }
@@ -277,7 +310,8 @@ private fun MessageRow(vm: AmoreViewModel, row: TranscriptRow, active: Boolean,
                        canRegenerate: Boolean, accountName: String?, avatarPath: String,
                        personaName: String?, modelName: String?, modelProvider: String?,
                        onReasoning: () -> Unit,
-                       onOpenMiniApp: (MiniAppLaunch) -> Unit) {
+                       onOpenMiniApp: (MiniAppLaunch) -> Unit,
+                       memorySessions: List<ChatSession> = emptyList()) {
     val message = row.message
     if (message.role == "system") {
         val style = amoreStyle()
@@ -308,7 +342,7 @@ private fun MessageRow(vm: AmoreViewModel, row: TranscriptRow, active: Boolean,
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!thinking) Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(17.dp),
                         tint = MaterialTheme.colorScheme.primary)
-                    if (thinking&&(!renderTheme().operit.enabled||renderTheme().operit.b("show_chat_floating_dots_animation"))) ThinkingDots(muted) else {
+                    if (thinking&&(!renderTheme().operit.enabled||renderTheme().operit.b("show_chat_floating_dots_animation"))) TypingDots(muted) else {
                         val seconds = ((message.reasoningMillis + 500) / 1000).coerceIn(1, 86_400)
                         Text(if (message.status == "failed" && message.content.isEmpty()) "思考已中断"
                              else if (message.reasoningMillis > 0) "已思考（用时 $seconds 秒）" else "已思考",
@@ -345,16 +379,17 @@ private fun MessageRow(vm: AmoreViewModel, row: TranscriptRow, active: Boolean,
                     // Show the explanation and the card exactly once, on the first content row,
                     // regardless of whether a reasoning heading preceded it.
                     val firstContent = row.start == 0
-                    val shownContent = if (draft != null) {
+                    val shownContent = (if (draft != null) {
                         if (firstContent) MiniAppExtractor.visibleChatText(message.content) else ""
-                    } else content
+                    } else content).replace(MemoryNet.MARKER, "").trim()
                     // 输出模式生成开始就定死：语音模式从头不显示正文（先占位、后语音条），
                     // 文本模式一直显示文本、永不突然转语音。旧消息无标记时按有无语音附件兼容。
                     val hasVoice = message.attachments.any { it.mime.startsWith("audio/") }
-                    val voiceMode = message.voiceReply || hasVoice
+                    // 有语音条才按语音呈现；done 却无语音（旧版合成失败遗留）显示文本兜底，
+                    // 不自动把语音转成文本气泡、也不留「语音生成中」占位。
+                    val voiceMode = hasVoice
                     if (voiceMode) {
-                        if (firstContent && !hasVoice && message.status != "failed")
-                            MutedNote(tr("语音生成中…"))
+                        // 正文不显示，转文字长按语音条才看。
                     } else if (shownContent.isNotEmpty())
                         AssistantMessageBubble(shownContent, renderTheme().assistantBubble)
                     // 图片回复显示：正文里的 Markdown/裸图片链接直接渲染（失败中文占位）。
@@ -362,14 +397,24 @@ private fun MessageRow(vm: AmoreViewModel, row: TranscriptRow, active: Boolean,
                         RemoteImage(url, Modifier.padding(top = 8.dp).widthIn(max = 420.dp))
                     }
                     // The assistant delivered a 小手机 page: an HTML fence plus a JSON manifest.
+                    // AI 按内置提示词发 [[记忆网]] 标记：记忆网图由本机 HTML 实现。
+                    if (firstContent && message.status == "done" &&
+                        message.content.contains(MemoryNet.MARKER)) {
+                        MemoryNetCard(memorySessions, personaName,
+                            modifier = Modifier.padding(top = 8.dp))
+                    }
                     if (draft != null && firstContent) {
                         MiniAppCard(draft, onOpen = { onOpenMiniApp(MiniAppLaunch(message.id + "-" + draft.fingerprint, draft)) },
                             modifier = Modifier.padding(top = 8.dp))
                     }
                 }
             }
+            RowKind.Typing -> Row(Modifier.heightIn(min = 37.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                TypingDots(MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             RowKind.Actions -> Column(horizontalAlignment=if(user)Alignment.End else Alignment.Start) {
-                if (!user && row.end >= message.content.length) WebSourcesChip(message.sources)
+                if (!user && renderTheme().operit.b("show_web_sources") && row.end >= message.content.length) WebSourcesChip(message.sources)
                 OperitMessageMetadata(message, generating, modelName, modelProvider)
                 if (user) UserMessageActions(vm, message, isLast, generating, hasModel)
                 else MessageActions(vm, message, active, isLast, generating, hasModel, canRegenerate, muted, voiceName, remoteSpeaking)
@@ -477,7 +522,7 @@ private fun UserMessageActions(vm: AmoreViewModel, message: ChatMessage, isLast:
     if (message.attachments.isEmpty() && !isLast && message.content.isNotEmpty()) return
     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         message.attachments.forEach { att ->
-            AttachmentUi(att, Modifier.widthIn(max = 320.dp),
+            AttachmentUi(att, Modifier.widthIn(max = 320.dp), user = true,
                 onTranscribe = { vm.transcribeAttachment(vm.state.value.currentSessionId, message.id, att) })
         }
         if (message.content.isEmpty()) UserMessageMenu(vm, message, generating, hasModel) { open ->
@@ -502,7 +547,7 @@ private fun MessageActions(vm: AmoreViewModel, message: ChatMessage, active: Boo
     fun regenerate() { speech?.stop(); vm.regenerate(message.id) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         message.attachments.forEach { att ->
-            AttachmentUi(att, Modifier.widthIn(max = 780.dp),
+            AttachmentUi(att, Modifier.widthIn(max = 780.dp), user = false,
                 onTranscribe = { vm.transcribeAttachment(vm.state.value.currentSessionId, message.id, att) })
         }
         if (active && message.content.isBlank()&&(!renderTheme().operit.enabled||renderTheme().operit.b("show_input_processing_status"))) Row(verticalAlignment = Alignment.CenterVertically,
@@ -630,8 +675,8 @@ private fun CompactAction(icon: androidx.compose.ui.graphics.vector.ImageVector,
 
 
 @Composable
-private fun ThinkingDots(color: androidx.compose.ui.graphics.Color) {
-    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "thinking")
+private fun TypingDots(color: androidx.compose.ui.graphics.Color) {
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "typing")
     val phase = transition.animateFloat(0f, 3f,
         androidx.compose.animation.core.infiniteRepeatable(
             androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.LinearEasing),

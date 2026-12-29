@@ -1451,60 +1451,277 @@ private fun AiAppPage(vm: AmoreViewModel, app: MiniPhoneApp, persona: PersonaPro
     }
 }
 
-/** 仿微信：会话列表点进对话页，气泡+输入栏，走当前模型+当前人设，
- *  消息本地持久化（本机仿制，非真微信）。 */
+/** 仿微信（真微信四 tab：微信/通讯录/发现/我）：只显示真人设与本机真实
+ *  聊天记录，不内置任何假联系人、假消息、假动态（本机仿制，非真微信）。 */
+private data class WxColors(val bg: Color, val bar: Color, val row: Color,
+                            val divider: Color, val text: Color, val muted: Color,
+                            val search: Color, val bubbleOther: Color)
+
+private fun wxColors(dark: Boolean) = if (dark) WxColors(
+    Color(0xFF111111), Color(0xFF191919), Color(0xFF191919), Color(0xFF2C2C2C),
+    Color.White, Color(0xFF8A8A8A), Color(0xFF2C2C2C), Color(0xFF2C2C2C))
+else WxColors(
+    Color(0xFFEDEDED), Color(0xFFEDEDED), Color.White, Color(0xFFE5E5E5),
+    Color(0xFF191919), Color(0xFF999999), Color.White, Color.White)
+
+private val WxGreen = Color(0xFF07C160)
+
+private fun wxTime(at: Long): String {
+    if (at <= 0L) return ""
+    val cal = Calendar.getInstance().apply { timeInMillis = at }
+    val today = Calendar.getInstance()
+    val yesterday = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+    fun sameDay(a: Calendar, b: Calendar) =
+        a.get(Calendar.YEAR) == b.get(Calendar.YEAR) &&
+            a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+    return when {
+        sameDay(cal, today) -> SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(at))
+        sameDay(cal, yesterday) -> "昨天"
+        cal.get(Calendar.YEAR) == today.get(Calendar.YEAR) ->
+            SimpleDateFormat("M月d日", Locale.CHINA).format(Date(at))
+        else -> SimpleDateFormat("yyyy年M月d日", Locale.CHINA).format(Date(at))
+    }
+}
+
+@Composable
+private fun WxAvatar(name: String, size: androidx.compose.ui.unit.Dp = 48.dp) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(6.dp)).background(WxGreen),
+        contentAlignment = Alignment.Center) {
+        Text(name.ifBlank { "?" }.take(1), color = Color.White,
+            fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun WxSearchBar(c: WxColors, query: String, onQuery: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().background(c.bg).padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(c.search)
+            .padding(horizontal = 12.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Search, null, Modifier.size(20.dp), tint = c.muted)
+            TextField(query, onQuery, Modifier.weight(1f), singleLine = true,
+                placeholder = { Text(tr("搜索"), color = c.muted, fontSize = 15.sp) },
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    focusedTextColor = c.text, unfocusedTextColor = c.text))
+        }
+    }
+}
+
+@Composable
+private fun WxMenuRow(c: WxColors, icon: ImageVector, label: String, iconColor: Color,
+                      onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(c.row).clickable(onClick = onClick)
+        .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(24.dp), tint = iconColor)
+        Spacer(Modifier.width(14.dp))
+        Text(tr(label), Modifier.weight(1f), fontSize = 16.sp, color = c.text)
+        Icon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp), tint = c.muted)
+    }
+}
+
+@Composable
+private fun WxEmptyPage(c: WxColors, title: String, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(c.bg)) {
+        Row(Modifier.fillMaxWidth().background(c.bar)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Outlined.ArrowBack, tr("返回"), tint = c.text)
+            }
+            Text(tr(title), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.text)
+        }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(tr("暂无内容"), fontSize = 14.sp, color = c.muted)
+        }
+    }
+}
+
 @Composable
 private fun AiChatListPage(vm: AmoreViewModel, app: MiniPhoneApp, persona: PersonaProfile?,
                            style: AmoreStyle?, store: PhoneStore,
                            reloadKey: Long = 0L, initialContact: String = "") {
-    // 联系人来自 AI 建 app 时的条目或自主模式写入；没有时只给人设本人一个
-    // 空会话入口（无假消息/假时间），点开真调模型聊天。
-    // 只留真人设一个会话，删掉 AI 建 app 时塞的假联系人（小明/阿May 等
-    // 内置示例内容一律不显示），消息只来自本机真实聊天记录。
-    val items = listOf(AiItem(persona?.name?.ifBlank { "TA" } ?: "TA", "点开聊天", ""))
+    val c = wxColors(style?.dark ?: false)
+    // 只留真人设一个联系人/会话；没选人设就是空的，不塞任何内置内容。
+    val contact = persona?.let { AiItem(it.name.ifBlank { "TA" }, "", "") }
+    var tab by remember(app.id) { mutableStateOf(0) }
+    var query by remember(app.id) { mutableStateOf("") }
+    var subPage by remember(app.id) { mutableStateOf<String?>(null) }
     var openContact by remember(app.id, reloadKey) {
-        mutableStateOf(items.firstOrNull { it.title == initialContact && initialContact.isNotBlank() })
+        mutableStateOf(if (initialContact.isNotBlank() && contact?.title == initialContact)
+            contact else null)
     }
-    val contact = openContact
-    if (contact != null) {
-        AiWeChatConversation(vm, app, contact, persona, style, store, reloadKey) { openContact = null }
+    val open = openContact
+    if (open != null) {
+        AiWeChatConversation(vm, app, open, persona, c, store, reloadKey) { openContact = null }
         return
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-        .padding(horizontal = 16.dp, vertical = 8.dp)) {
-        PhoneCard(style) {
-        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-            items.forEachIndexed { index, item ->
-                Row(Modifier.fillMaxWidth().clickable { openContact = item }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.size(50.dp).amoreGlass(
-                        style?.iconBackground(index) ?: MaterialTheme.colorScheme.primaryContainer,
-                        14.dp, dark = style?.dark ?: false, elevation = 4.dp),
-                        contentAlignment = Alignment.Center) {
-                        Text(item.title.take(1), fontSize = 19.sp, fontWeight = FontWeight.Bold,
-                            color = style?.iconForeground(index)
-                                ?: MaterialTheme.colorScheme.onPrimaryContainer)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(item.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            color = style?.text ?: MaterialTheme.colorScheme.onSurface)
-                        Text(item.subtitle, fontSize = 13.sp, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = style?.muted ?: MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Text(item.time, fontSize = 12.sp,
-                        color = style?.muted ?: MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (index < items.lastIndex) HorizontalDivider(
-                    Modifier.padding(start = 78.dp, end = 16.dp),
-                    color = (style?.dash ?: MaterialTheme.colorScheme.outlineVariant).copy(alpha = 0.4f))
-            }
-            Text(tr("本机仿制页面 · 不是真微信，点会话就能和 AI 聊"), Modifier.padding(16.dp),
-                fontSize = 12.sp, color = style?.muted ?: MaterialTheme.colorScheme.onSurfaceVariant)
+    subPage?.let { page ->
+        WxEmptyPage(c, page) { subPage = null }
+        return
+    }
+    // 会话预览只读本机真实聊天记录的最后一条，没有就空白。
+    val lastMessage = remember(app.id, contact?.title, reloadKey, tab) {
+        contact?.let {
+            runCatching {
+                val array = JSONArray(store.note("wx_${app.id}_${it.title}"))
+                if (array.length() == 0) null else array.optJSONObject(array.length() - 1)
+                    ?.let { o -> WxMessage(o.optBoolean("mine"), o.optString("text"),
+                        o.optLong("at")) }?.takeIf { m -> m.text.isNotBlank() }
+            }.getOrNull()
         }
+    }
+    val showContact = contact != null &&
+        (query.isBlank() || contact.title.contains(query.trim(), ignoreCase = true))
+    Column(Modifier.fillMaxSize().background(c.bg)) {
+        // 顶栏（我页无标题栏，和真微信一致）
+        if (tab != 3) {
+            Box(Modifier.fillMaxWidth().background(c.bar).padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center) {
+                Text(tr(listOf("微信", "通讯录", "发现")[tab]), fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold, color = c.text)
+                if (tab == 0) IconButton(
+                    onClick = { if (contact != null) openContact = contact },
+                    modifier = Modifier.align(Alignment.CenterEnd).size(44.dp)) {
+                    Icon(Icons.Outlined.AddCircleOutline, tr("发起聊天"), tint = c.text)
+                }
+            }
+        }
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            when (tab) {
+                0 -> {
+                    WxSearchBar(c, query) { query = it }
+                    if (showContact && contact != null) {
+                        Row(Modifier.fillMaxWidth().background(c.row)
+                            .clickable { openContact = contact }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            WxAvatar(contact.title)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(contact.title, fontSize = 16.sp, color = c.text,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(3.dp))
+                                Text(lastMessage?.text.orEmpty(), fontSize = 13.sp,
+                                    color = c.muted, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(wxTime(lastMessage?.at ?: 0L), fontSize = 12.sp, color = c.muted)
+                        }
+                    } else {
+                        Box(Modifier.fillMaxWidth().padding(top = 80.dp),
+                            contentAlignment = Alignment.Center) {
+                            Text(tr("暂无会话"), fontSize = 14.sp, color = c.muted)
+                        }
+                    }
+                }
+                1 -> {
+                    WxSearchBar(c, query) { query = it }
+                    Column(Modifier.fillMaxWidth().background(c.row)) {
+                        WxMenuRow(c, Icons.Outlined.Add, "新的朋友", Color(0xFFFA9D3B)) {
+                            subPage = "新的朋友" }
+                        HorizontalDivider(Modifier.padding(start = 54.dp), color = c.divider)
+                        WxMenuRow(c, Icons.Outlined.PeopleOutline, "群聊", WxGreen) {
+                            subPage = "群聊" }
+                        HorizontalDivider(Modifier.padding(start = 54.dp), color = c.divider)
+                        WxMenuRow(c, Icons.Outlined.StarBorder, "标签", Color(0xFF2782D7)) {
+                            subPage = "标签" }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    if (showContact && contact != null) {
+                        Row(Modifier.fillMaxWidth().background(c.row)
+                            .clickable { openContact = contact }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            WxAvatar(contact.title, 40.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Text(contact.title, fontSize = 16.sp, color = c.text,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    } else if (contact == null) {
+                        Box(Modifier.fillMaxWidth().padding(top = 60.dp),
+                            contentAlignment = Alignment.Center) {
+                            Text(tr("暂无联系人"), fontSize = 14.sp, color = c.muted)
+                        }
+                    }
+                }
+                2 -> {
+                    val groups = listOf(
+                        listOf(Triple(Icons.Outlined.PhotoLibrary, "朋友圈", Color(0xFF2782D7))),
+                        listOf(Triple(Icons.Outlined.PlayCircle, "视频号", Color(0xFFFA9D3B)),
+                            Triple(Icons.Outlined.GraphicEq, "直播", Color(0xFFFA5151))),
+                        listOf(Triple(Icons.Outlined.Search, "扫一扫", Color(0xFF2782D7)),
+                            Triple(Icons.Outlined.MusicNote, "听一听", Color(0xFFFA5151))),
+                        listOf(Triple(Icons.Outlined.Visibility, "看一看", Color(0xFFFA9D3B)),
+                            Triple(Icons.Outlined.Language, "搜一搜", Color(0xFFFA5151))),
+                        listOf(Triple(Icons.Outlined.PeopleOutline, "附近的人", Color(0xFF2782D7))),
+                        listOf(Triple(Icons.Outlined.SportsEsports, "游戏", Color(0xFF07C160)),
+                            Triple(Icons.Outlined.Apps, "小程序", Color(0xFF6467F0))))
+                    Spacer(Modifier.height(10.dp))
+                    groups.forEach { group ->
+                        Column(Modifier.fillMaxWidth().background(c.row)) {
+                            group.forEachIndexed { i, (icon, label, color) ->
+                                if (i > 0) HorizontalDivider(
+                                    Modifier.padding(start = 54.dp), color = c.divider)
+                                WxMenuRow(c, icon, label, color) { subPage = label }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+                else -> {
+                    Row(Modifier.fillMaxWidth().background(c.row)
+                        .padding(horizontal = 20.dp, vertical = 36.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        WxAvatar(contact?.title ?: "我", 60.dp)
+                        Spacer(Modifier.width(16.dp))
+                        Text(contact?.title ?: tr("我"), fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold, color = c.text,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Column(Modifier.fillMaxWidth().background(c.row)) {
+                        WxMenuRow(c, Icons.Outlined.CheckCircleOutline, "服务", WxGreen) {
+                            subPage = "服务" }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Column(Modifier.fillMaxWidth().background(c.row)) {
+                        WxMenuRow(c, Icons.Outlined.StarBorder, "收藏", Color(0xFFFA9D3B)) {
+                            subPage = "收藏" }
+                        HorizontalDivider(Modifier.padding(start = 54.dp), color = c.divider)
+                        WxMenuRow(c, Icons.Outlined.PhotoLibrary, "朋友圈", Color(0xFF2782D7)) {
+                            subPage = "朋友圈" }
+                        HorizontalDivider(Modifier.padding(start = 54.dp), color = c.divider)
+                        WxMenuRow(c, Icons.Outlined.Face, "表情", Color(0xFFFA9D3B)) {
+                            subPage = "表情" }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Column(Modifier.fillMaxWidth().background(c.row)) {
+                        WxMenuRow(c, Icons.Outlined.Settings, "设置", Color(0xFF2782D7)) {
+                            subPage = "设置" }
+                    }
+                }
+            }
+        }
+        // 底部四 tab
+        HorizontalDivider(color = c.divider)
+        Row(Modifier.fillMaxWidth().background(c.bar).padding(vertical = 6.dp)) {
+            listOf(Icons.Outlined.ChatBubbleOutline to "微信",
+                Icons.Outlined.PeopleOutline to "通讯录",
+                Icons.Outlined.Language to "发现",
+                Icons.Outlined.Person to "我").forEachIndexed { i, (icon, label) ->
+                Column(Modifier.weight(1f).clickable { tab = i }.padding(vertical = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(icon, tr(label), Modifier.size(26.dp),
+                        tint = if (tab == i) WxGreen else c.muted)
+                    Text(tr(label), fontSize = 11.sp,
+                        color = if (tab == i) WxGreen else c.muted)
+                }
+            }
         }
     }
 }
@@ -1513,7 +1730,7 @@ private data class WxMessage(val mine: Boolean, val text: String, val at: Long)
 
 @Composable
 private fun AiWeChatConversation(vm: AmoreViewModel, app: MiniPhoneApp, contact: AiItem,
-                                 persona: PersonaProfile?, style: AmoreStyle?,
+                                 persona: PersonaProfile?, c: WxColors,
                                  store: PhoneStore, reloadKey: Long = 0L,
                                  onBack: () -> Unit) {
     val storeKey = "wx_${app.id}_${contact.title}"
@@ -1574,83 +1791,97 @@ private fun AiWeChatConversation(vm: AmoreViewModel, app: MiniPhoneApp, contact:
             } finally { busy = false }
         }
     }
-    // 微信对话全屏：顶栏 + 消息区占满剩余高度滚动 + 输入栏贴底。
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
-            Icon(Icons.Outlined.ArrowBack, tr("返回会话列表"),
-                tint = style?.accentText ?: MaterialTheme.colorScheme.primary)
+    // 微信对话全屏：顶栏 + 消息区滚动 + 底部输入栏（语音/输入/表情/+）。
+    Column(Modifier.fillMaxSize().background(c.bg)) {
+        Box(Modifier.fillMaxWidth().background(c.bar).padding(vertical = 10.dp),
+            contentAlignment = Alignment.Center) {
+            IconButton(onClick = onBack,
+                modifier = Modifier.align(Alignment.CenterStart).size(44.dp)) {
+                Icon(Icons.Outlined.ArrowBack, tr("返回"), tint = c.text)
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(contact.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                    color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (busy) Text(tr("对方正在输入…"), fontSize = 12.sp, color = c.muted)
+            }
+            Icon(Icons.Outlined.MoreHoriz, null,
+                Modifier.align(Alignment.CenterEnd).padding(end = 14.dp).size(24.dp),
+                tint = c.text)
         }
-        Text(contact.title, fontSize = 17.sp, fontWeight = FontWeight.Bold,
-            color = style?.text ?: MaterialTheme.colorScheme.onSurface)
-        if (busy) Text(tr("  对方正在输入…"), fontSize = 13.sp,
-            color = style?.muted ?: MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    if (messages.isEmpty()) Text(
-        tr("还没有消息。发一条，TA 会用当前模型真回复；开启自主模式后 TA 也会自己发来。"),
-        fontSize = 13.sp, textAlign = TextAlign.Center,
-        color = style?.muted ?: MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp))
-    messages.forEach { msg ->
-        Row(Modifier.fillMaxWidth(),
-            horizontalArrangement = if (msg.mine) Arrangement.End else Arrangement.Start,
-            verticalAlignment = Alignment.Top) {
-            if (!msg.mine) {
-                Box(Modifier.size(38.dp).amoreGlass(
-                    style?.iconBackground(0) ?: MaterialTheme.colorScheme.primaryContainer,
-                    11.dp, dark = style?.dark ?: false, elevation = 3.dp),
-                    contentAlignment = Alignment.Center) {
-                    Text(contact.title.take(1), fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                        color = style?.iconForeground(0)
-                            ?: MaterialTheme.colorScheme.onPrimaryContainer)
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            messages.forEachIndexed { index, msg ->
+                val prev = messages.getOrNull(index - 1)
+                if (prev == null || msg.at - prev.at > 5 * 60_000L) {
+                    Text(wxTime(msg.at) + if (wxTime(msg.at).contains(":").not())
+                        " " + SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(msg.at))
+                        else "",
+                        Modifier.fillMaxWidth(), fontSize = 12.sp, color = c.muted,
+                        textAlign = TextAlign.Center)
                 }
-                Spacer(Modifier.width(8.dp))
+                Row(Modifier.fillMaxWidth(),
+                    horizontalArrangement = if (msg.mine) Arrangement.End else Arrangement.Start,
+                    verticalAlignment = Alignment.Top) {
+                    if (!msg.mine) {
+                        WxAvatar(contact.title, 40.dp)
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Box(Modifier.fillMaxWidth(0.72f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (msg.mine) WxGreen else c.bubbleOther)
+                        .padding(horizontal = 12.dp, vertical = 9.dp)) {
+                        Text(msg.text, fontSize = 16.sp, lineHeight = 22.sp,
+                            color = if (msg.mine) Color.Black else c.text)
+                    }
+                    if (msg.mine) {
+                        Spacer(Modifier.width(10.dp))
+                        WxAvatar("我", 40.dp)
+                    }
+                }
             }
-            Box(Modifier.fillMaxWidth(0.78f)
-                .then(if (msg.mine) Modifier.amoreGlass(
-                        style?.primary ?: MaterialTheme.colorScheme.primary, 16.dp,
-                        dark = style?.dark ?: false, elevation = 3.dp)
-                    else if (style != null) Modifier.amoreThemedCard(style, 16.dp)
-                    else Modifier.amoreGlass(MaterialTheme.colorScheme.surfaceContainer, 16.dp))
-                .padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Text(msg.text, fontSize = 15.sp, lineHeight = 21.sp,
-                    color = if (msg.mine) style?.selectedFg ?: Color.White
-                            else style?.text ?: MaterialTheme.colorScheme.onSurface)
+            if (error.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(error, Modifier.weight(1f), fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.error)
+                if (failed) TextButton(onClick = { send(retry = true) }, enabled = !busy) {
+                    Text(tr("重试"))
+                }
             }
         }
-    }
-    if (error.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(error, Modifier.weight(1f), fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.error)
-        if (failed) TextButton(onClick = { send(retry = true) }, enabled = !busy) {
-            Text(tr("重试"))
+        HorizontalDivider(color = c.divider)
+        Row(Modifier.fillMaxWidth().background(c.bar)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Mic, tr("语音"), Modifier.size(30.dp).padding(2.dp),
+                tint = c.text)
+            Row(Modifier.weight(1f).clip(RoundedCornerShape(6.dp)).background(c.row)
+                .padding(horizontal = 10.dp)) {
+                TextField(input, { input = it }, Modifier.weight(1f),
+                    placeholder = { Text("", color = c.muted) }, maxLines = 4,
+                    enabled = !busy,
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        disabledContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        focusedTextColor = c.text, unfocusedTextColor = c.text))
+            }
+            Icon(Icons.Outlined.Face, tr("表情"), Modifier.size(30.dp).padding(2.dp),
+                tint = c.text)
+            if (input.isNotBlank()) {
+                Button(onClick = { send() }, enabled = !busy,
+                    colors = ButtonDefaults.buttonColors(containerColor = WxGreen,
+                        contentColor = Color.White),
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
+                    Text(tr("发送"))
+                }
+            } else {
+                Icon(Icons.Outlined.AddCircleOutline, tr("更多"),
+                    Modifier.size(30.dp).padding(2.dp), tint = c.text)
+            }
         }
-    }
-    } // 消息滚动区
-    // 输入栏：玻璃胶囊 + 发送，贴在全屏底部
-    Row(Modifier.fillMaxWidth()
-        .then(style?.let { Modifier.amoreGlass(it, 24.dp, AmoreShapeKind.ROUND) }
-            ?: Modifier.amoreGlass(MaterialTheme.colorScheme.surfaceContainer, 24.dp))
-        .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        TextField(input, { input = it }, Modifier.weight(1f),
-            placeholder = { Text(tr("发消息")) }, maxLines = 4, enabled = !busy,
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent,
-                disabledContainerColor = Color.Transparent,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent))
-        Button(onClick = { send() }, enabled = !busy && input.isNotBlank(),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = style?.primary ?: MaterialTheme.colorScheme.primary,
-                contentColor = style?.selectedFg ?: MaterialTheme.colorScheme.onPrimary)) {
-            Text(tr("发送"))
-        }
-    }
-    Spacer(Modifier.height(10.dp))
     }
 }
 

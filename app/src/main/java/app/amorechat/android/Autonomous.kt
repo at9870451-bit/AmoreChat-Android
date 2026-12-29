@@ -32,6 +32,7 @@ internal enum class AutonomousKind(val key: String, val bannerVerb: String) {
     DIARY("diary", "刚写了一篇日记"),
     WECHAT("wechat", "刚给你发了微信"),
     FEED("feed", "刚发了一条动态"),
+    CHAT("chat", "刚在会话里找你聊天"),
 }
 
 internal data class AutonomousResult(
@@ -111,6 +112,15 @@ internal class AutonomousStore(context: Context) {
             JSONObject(schedule.mapValues { it.value as Any }).toString()).apply()
     }
 
+    fun saveChatSchedule(schedule: Map<String, Int>) {
+        prefs.edit().putString("chat_schedule",
+            JSONObject(schedule.mapValues { it.value as Any }).toString()).apply()
+    }
+    fun chatSchedule(): Map<String, Int> = runCatching {
+        val o = JSONObject(prefs.getString("chat_schedule", "{}"))
+        o.keys().asSequence().associateWith { o.optInt(it, 180) }
+    }.getOrDefault(emptyMap())
+
     fun schedule(): Map<String, Int> = runCatching {
         val o = JSONObject(prefs.getString("schedule", "{}"))
         o.keys().asSequence().associateWith { o.optInt(it, 180) }
@@ -123,7 +133,7 @@ internal object AutonomousEngine {
     /** 打开 App 补跑错过轮次的上限，防长时间没打开一次刷爆额度。 */
     const val MAX_CATCH_UP = 3
     private const val RETRY_DELAY_MS = 15 * 60_000L
-    private val rotation = AutonomousKind.entries
+    private val rotation = AutonomousKind.entries.filter { it != AutonomousKind.CHAT }
 
     /**
      * 检查并执行到期的自主生成。reply 负责真调模型（前台/后台各传自己的通道），
@@ -212,6 +222,56 @@ internal object AutonomousEngine {
         return results
     }
 
+
+    /**
+     * 会话自主聊天：按人设单独频率主动往主会话发一条（appendChat 负责落盘，
+     * 返回 false 视为失败重试）。错过只补 1 条，不刷屏。
+     */
+    suspend fun runDueChat(
+        context: Context,
+        library: ContextLibrary,
+        sessions: List<ChatSession>,
+        stillEnabled: (String) -> Boolean = { true },
+        appendChat: suspend (PersonaProfile, String) -> Boolean,
+        reply: suspend (PersonaProfile, List<ChatMessage>) -> String,
+    ): List<AutonomousResult> {
+        val store = AutonomousStore(context)
+        val results = mutableListOf<AutonomousResult>()
+        for (persona in library.personas.filter { it.autonomousChatEnabled }) {
+            val key = "chat_${persona.id}"
+            val now = System.currentTimeMillis()
+            val intervalMs = persona.autonomousChatInterval.minutes * 60_000L
+            val due = now >= store.retryAfter(key) &&
+                (store.lastAt(key) <= 0L || now - store.lastAt(key) >= intervalMs)
+            if (!due || !store.claim(key, now)) continue
+            try {
+                val text = generate(persona, AutonomousKind.CHAT, store, sessions, reply)
+                if (!stillEnabled(persona.id)) continue
+                if (!appendChat(persona, text)) throw IllegalStateException("会话暂时不可用。")
+                store.setLastAt(key, System.currentTimeMillis())
+                store.setRetryAfter(key, 0L)
+                store.setLastError(key, "")
+                store.addHistory(persona.id, "会话聊天：${text.replace('\n', ' ').take(60)}")
+                store.addHash(persona.id, hashOf(text))
+                val result = AutonomousResult(persona.id, persona.name.ifBlank { "TA" },
+                    AutonomousKind.CHAT, "chat", null, System.currentTimeMillis())
+                results += result
+                store.savePendingBanner(AutonomousBanner(
+                    "${result.personaName} ${AutonomousKind.CHAT.bannerVerb}",
+                    "chat", null, result.at, persona.id))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (e: Exception) {
+                store.setRetryAfter(key, System.currentTimeMillis() + RETRY_DELAY_MS)
+                store.setLastError(key,
+                    e.message?.takeIf { it.isNotBlank() } ?: "自主聊天没能发出去，会自动重试。")
+            } finally {
+                store.release(key)
+            }
+        }
+        return results
+    }
+
     /** 真调模型生成一轮；与已生成内容一字不差时换角度重试一次，仍重复则抛错跳过。 */
     private suspend fun generate(
         persona: PersonaProfile, kind: AutonomousKind, store: AutonomousStore,
@@ -250,6 +310,10 @@ internal object AutonomousEngine {
             AutonomousKind.FEED ->
                 "发一条自己的动态：30-80 字，一段话，像朋友圈随手发的，" +
                 "可以是此刻的心情、看到的风景或一句感慨，不要带话题标签。"
+            AutonomousKind.CHAT ->
+                "主动在会话里找主人聊天：像真人突然想起主人一样自然开口，" +
+                "1-3 句、40-120 字，可以分享此刻在想什么、惦记主人或轻轻抛一个话题，" +
+                "不要像客服开场白，不要加引号、不要编号、不要解释。"
         }
         val angles = listOf("从今天的时间和天气感切入", "从最近和主人聊过的一件小事切入",
             "从自己一个小小的愿望切入", "从此刻安静下来的心情切入",
@@ -295,7 +359,7 @@ internal object AutonomousEngine {
         if (text.length > 2 && text.first() == '“' && text.last() == '”')
             text = text.substring(1, text.length - 1).trim()
         return when (kind) {
-            AutonomousKind.WECHAT -> text.lineSequence()
+            AutonomousKind.WECHAT, AutonomousKind.CHAT -> text.lineSequence()
                 .map { it.trim().trim('“', '”', '"') }
                 .filter { it.isNotBlank() }.take(3)
                 .joinToString("\n") { it.take(120) }
@@ -316,6 +380,8 @@ internal object AutonomousEngine {
         val name = persona.name.ifBlank { "TA" }
         val now = System.currentTimeMillis()
         return when (kind) {
+            AutonomousKind.CHAT ->
+                AutonomousResult(persona.id, name, kind, "chat", null, now)
             AutonomousKind.NOTE -> {
                 val app = ensureApp(phone, persona, "note", "笔记", "note")
                 val entries = phone.load("ai_notes_${app.id}") ?: emptyList()
@@ -440,9 +506,12 @@ internal object AutonomousScheduler {
         val app = context.applicationContext
         val schedule = library.personas.filter { it.autonomousEnabled }
             .associate { it.id to it.autonomousInterval.minutes }
+        val chatSchedule = library.personas.filter { it.autonomousChatEnabled }
+            .associate { it.id to it.autonomousChatInterval.minutes }
         AutonomousStore(app).saveSchedule(schedule)
+        AutonomousStore(app).saveChatSchedule(chatSchedule)
         val manager = WorkManager.getInstance(app)
-        if (schedule.isEmpty()) {
+        if (schedule.isEmpty() && chatSchedule.isEmpty()) {
             manager.cancelUniqueWork(UNIQUE)
             return
         }
@@ -468,15 +537,19 @@ class AutonomousWorker(context: Context, params: WorkerParameters) :
             val anyDue = store.schedule().any { (id, minutes) ->
                 now >= store.retryAfter(id) &&
                     (store.lastAt(id) <= 0L || now - store.lastAt(id) >= minutes * 60_000L)
+            } || store.chatSchedule().any { (id, minutes) ->
+                val key = "chat_$id"
+                now >= store.retryAfter(key) &&
+                    (store.lastAt(key) <= 0L || now - store.lastAt(key) >= minutes * 60_000L)
             }
             if (!anyDue || isStopped) return Result.success()
             val archive = LocalArchiveRepository(app).load()
             val library = ContextLibrary.decode(archive.preferences.contextJson)
-            if (library.personas.none { it.autonomousEnabled }) return Result.success()
+            if (library.personas.none { it.autonomousEnabled || it.autonomousChatEnabled }) return Result.success()
             val secrets = AndroidSecretStore(app)
             val api = HttpAmoreApi(app)
             val engine = HttpChatEngine(app)
-            AutonomousEngine.runDue(app, library, archive.sessions) { persona, history ->
+            val reply: suspend (PersonaProfile, List<ChatMessage>) -> String = { persona, history ->
                 val selectedId = archive.preferences.selectedModelId
                 var model = archive.models.firstOrNull { it.id == selectedId }
                 var credential = model?.let { secrets.modelKey(it.id) }.orEmpty()
@@ -505,6 +578,27 @@ class AutonomousWorker(context: Context, params: WorkerParameters) :
                     personaEngine = engineOn,
                     maxTokens = if (engineOn) 1024 else null), credential)
             }
+            AutonomousEngine.runDue(app, library, archive.sessions, reply = reply)
+            AutonomousEngine.runDueChat(app, library, archive.sessions,
+                appendChat = { persona, text ->
+                    // 落盘前重读归档，避免覆盖前台刚写入的内容。
+                    val repo = LocalArchiveRepository(app)
+                    val fresh = repo.load()
+                    val target = fresh.sessions.firstOrNull { it.id == fresh.selectedSessionId }
+                        ?: fresh.sessions.filter { !it.isEditSnapshot }
+                            .maxByOrNull { it.updatedAt }
+                    val message = ChatMessage(role = "assistant", content = text)
+                    val sessions = if (target == null) {
+                        listOf(ChatSession(title = persona.name.ifBlank { "TA" },
+                            messages = listOf(message)))
+                    } else fresh.sessions.map {
+                        if (it.id == target.id) it.copy(messages = it.messages + message,
+                            updatedAt = System.currentTimeMillis()) else it
+                    }
+                    repo.save(fresh.copy(sessions = sessions,
+                        selectedSessionId = target?.id ?: sessions.first().id))
+                    true
+                }, reply = reply)
             Result.success()
         } catch (cancel: CancellationException) {
             throw cancel

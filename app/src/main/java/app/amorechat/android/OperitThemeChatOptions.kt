@@ -44,7 +44,8 @@ internal fun OperitAvatarEditor(draft:ThemeConfig,change:(ThemeConfig)->Unit,pic
     if(o.s("avatar_shape")=="square")OperitSlider("方形圆角",o.f("avatar_corner_radius"),0f..16f){change(draft.operitSet("avatar_corner_radius",it))}
     OutlinedTextField(o.s("custom_chat_title"),{change(draft.operitSet("custom_chat_title",it))},label={Text("聊天标题")},singleLine=true)
 }
-internal val operitDisplayOptions=listOf("show_thinking_process" to "思考过程","show_model_provider" to "模型提供商",
+internal val operitDisplayOptions=listOf("show_thinking_process" to "思考过程","show_web_sources" to "网页来源",
+    "show_model_provider" to "模型提供商",
     "show_model_name" to "模型名","show_role_name" to "角色名","show_user_name" to "用户名",
     "show_message_token_stats" to "消息 token 估算","show_message_token_speed" to "本次 token 估算速度",
     "show_message_timing_stats" to "本次消息耗时","show_message_timestamp" to "时间戳","show_status_tags" to "状态标签",

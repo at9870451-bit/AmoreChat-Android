@@ -308,19 +308,8 @@ fun AmoreApp(vm: AmoreViewModel) {
                         }
                     }
                 }
-                // AI 想检查用户小手机：必须用户同意才打开，拒绝则什么都不给看。
-                if (state.phoneCheckPersonaId.isNotBlank()) {
-                    AlertDialog(
-                        onDismissRequest = { vm.resolvePhoneCheck(false) },
-                        title = { Text(tr("检查小手机")) },
-                        text = { Text("「${state.phoneCheckPersonaName}」想检查你的小手机，同意吗？") },
-                        confirmButton = {
-                            TextButton(onClick = { vm.resolvePhoneCheck(true) }) { Text(tr("同意")) }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { vm.resolvePhoneCheck(false) }) { Text(tr("拒绝")) }
-                        })
-                }
+                // AI 查小手机动画（请求卡/拿走/正在操作，照视频）。
+                PhoneCheckOverlay(state, vm)
                 if (picker) ModelPicker(state, onDismiss = { picker = false }, onSelect = {
                     vm.selectModel(it); picker = false
                 }, onManage = { picker = false; models = true })

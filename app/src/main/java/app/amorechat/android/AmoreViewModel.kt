@@ -113,6 +113,7 @@ class AmoreViewModel private constructor(application: Application,
             if (auth != null) refreshAccount()
             // 自主模式前台循环：打开先补跑错过轮次（上限 3 轮），之后每分钟检查到期。
             runCatching { AutonomousScheduler.configure(getApplication(), contextLibrary()) }
+            runCatching { PhoneLock.sync(getApplication(), contextLibrary()) }
             launch {
                 while (true) {
                     checkAutonomous()
@@ -181,6 +182,7 @@ class AmoreViewModel private constructor(application: Application,
         preferences { it.copy(contextJson = library.encode()) }
         // 自主模式开关/频率变了：同步后台调度，并立刻检查一次（刚开启先生成一轮）。
         runCatching { AutonomousScheduler.configure(getApplication(), library) }
+        runCatching { PhoneLock.sync(getApplication(), library) }
         checkAutonomous()
     }
 
@@ -196,15 +198,34 @@ class AmoreViewModel private constructor(application: Application,
                 refreshAutonomousBanner()
                 val library = contextLibrary()
                 if (forcePersonaId == null &&
-                    library.personas.none { it.autonomousEnabled }) return@launch
+                    library.personas.none { it.autonomousEnabled || it.autonomousChatEnabled }) return@launch
                 if (mutable.value.generating && forcePersonaId == null) return@launch
                 val results = AutonomousEngine.runDue(
                     getApplication(), library, mutable.value.sessions, forcePersonaId,
                     stillEnabled = { id ->
-                        contextLibrary().personas.any { it.id == id && it.autonomousEnabled }
+                        contextLibrary().personas.any { it.id == id &&
+                            (it.autonomousEnabled || it.autonomousChatEnabled) }
                     }
                 ) { persona, history ->
                     autonomousReply(persona, history, library)
+                }
+                if (forcePersonaId == null) {
+                    AutonomousEngine.runDueChat(getApplication(), library,
+                        mutable.value.sessions,
+                        stillEnabled = { id -> contextLibrary().personas.any {
+                            it.id == id && it.autonomousChatEnabled } },
+                        appendChat = { persona, text ->
+                            val target = mutable.value.current
+                                ?: mutable.value.sessions.filter { !it.isEditSnapshot }
+                                    .maxByOrNull { it.updatedAt }
+                            if (target == null) false else {
+                                updateSession(target.id) { s -> s.copy(
+                                    messages = s.messages + ChatMessage(
+                                        role = "assistant", content = text),
+                                    updatedAt = System.currentTimeMillis()) }
+                                true
+                            }
+                        }) { persona, history -> autonomousReply(persona, history, library) }
                 }
                 refreshAutonomousBanner()
                 if (forcePersonaId != null && results.isEmpty()) {
@@ -242,29 +263,93 @@ class AmoreViewModel private constructor(application: Application,
         }
     }
 
-    /** AI 想检查用户小手机：弹窗等用户同意/拒绝（每人设每天最多问一次）。 */
+    /** AI 想查用户小手机：弹窗等用户同意/拒绝（同人设 10 分钟内不重复问）。 */
     fun maybeRequestPhoneCheck(persona: PersonaProfile?) {
         persona ?: return
         if (mutable.value.phoneCheckPersonaId.isNotBlank()) return
         val prefs = getApplication<Application>()
             .getSharedPreferences("amore_phone_check", android.content.Context.MODE_PRIVATE)
-        val day = java.text.SimpleDateFormat("yyyyMMdd", Locale.CHINA)
-            .format(java.util.Date())
-        if (prefs.getString("asked_${persona.id}", "") == day) return
-        prefs.edit().putString("asked_${persona.id}", day).apply()
+        val now = System.currentTimeMillis()
+        if (now - prefs.getLong("asked_${persona.id}", 0L) < 10 * 60 * 1000L) return
+        prefs.edit().putLong("asked_${persona.id}", now).apply()
         mutable.update { it.copy(phoneCheckPersonaId = persona.id,
-            phoneCheckPersonaName = persona.name.ifBlank { "TA" }) }
+            phoneCheckPersonaName = persona.name.ifBlank { "TA" }, phoneCheckStage = 1) }
     }
 
     fun resolvePhoneCheck(agree: Boolean) {
         val name = mutable.value.phoneCheckPersonaName.ifBlank { "TA" }
         val id = mutable.value.phoneCheckPersonaId
-        mutable.update { it.copy(phoneCheckPersonaId = "", phoneCheckPersonaName = "") }
-        if (agree) {
-            mutable.update { it.copy(phoneDeepLink =
+        if (!agree) {
+            mutable.update { it.copy(phoneCheckPersonaId = "", phoneCheckPersonaName = "",
+                phoneCheckStage = 0) }
+            return
+        }
+        // 同意：先播「拿走了你的手机」全屏，再切正在操作横幅。
+        mutable.update { it.copy(phoneCheckStage = 2) }
+        // 同意才读用户小手机：打开我的小手机给用户看，同时把本机摘要
+        // 真发给当前模型，TA 的查后反应回当前会话。拒绝则上面已返回，
+        // 不读、不发、什么都不给。
+        viewModelScope.launch {
+            delay(1900)
+            mutable.update { it.copy(phoneCheckStage = 3, phoneDeepLink =
                 PhoneDeepLink("home", mine = true, personaId = id)) }
-            notice("已同意，$name 正在看你的小手机。")
-        } else notice("已拒绝，$name 看不到你的小手机。")
+            try {
+                val persona = contextLibrary().personas.firstOrNull { it.id == id }
+                    ?: contextLibrary().selectedPersona
+                    ?: throw IllegalStateException("还没选人设")
+                val summary = userPhoneSummary()
+                val recent = mutable.value.current?.messages
+                    ?.filter { it.content.isNotBlank() }?.takeLast(6).orEmpty()
+                val reply = autonomousReply(persona, recent + ChatMessage(role = "user",
+                    content = "（系统提示：用户刚刚同意你检查 TA 的小手机。下面是 TA 小手机里" +
+                        "真实存着的内容摘要，只根据这些说，不要编造没写的东西：" +
+                        "\n$summary\n请以你的人设口吻，像刚查完手机一样自然地回用户几句，" +
+                        "可以提一两个你真看到的细节。不要提系统提示，不要说自己是 AI。）"),
+                    contextLibrary()).trim()
+                if (reply.isBlank()) throw IllegalStateException("模型没回内容")
+                val target = mutable.value.current
+                    ?: mutable.value.sessions.filter { !it.isEditSnapshot }
+                        .maxByOrNull { it.updatedAt }
+                mutable.update { it.copy(phoneCheckPersonaId = "",
+                    phoneCheckPersonaName = "", phoneCheckStage = 0) }
+                if (target == null) notice("$name 看完了：$reply")
+                else updateSession(target.id) { s -> s.copy(
+                    messages = s.messages + ChatMessage(role = "assistant", content = reply),
+                    updatedAt = System.currentTimeMillis()) }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (e: Exception) {
+                mutable.update { it.copy(phoneCheckPersonaId = "",
+                    phoneCheckPersonaName = "", phoneCheckStage = 0) }
+                notice("$name 查小手机没成功：${e.message ?: "请检查模型后重试"}")
+            }
+        }
+    }
+
+    /** 用户小手机本机摘要（仅同意后调用）：日记/待办/专属空间 + 我的应用。 */
+    private fun userPhoneSummary(): String {
+        val store = PhoneStore(getApplication())
+        fun entries(key: String, label: String): String {
+            val list = store.load(key).orEmpty().takeLast(8)
+            if (list.isEmpty()) return "$label：空"
+            return "$label：\n" + list.joinToString("\n") {
+                "- ${it.text.take(120)}" + if (it.done) "（已完成）" else ""
+            }
+        }
+        val apps = store.loadAiApps("mine").take(12)
+        val appsText = if (apps.isEmpty()) "我的应用：只有内置应用"
+        else "我的应用：\n" + apps.joinToString("\n") { app ->
+            val body = app.content.optString("body").take(160)
+            val items = app.content.optJSONArray("items")?.let { arr ->
+                (0 until minOf(arr.length(), 5)).mapNotNull { i ->
+                    arr.optJSONObject(i)?.optString("title")?.takeIf { it.isNotBlank() }
+                }.joinToString("、")
+            }.orEmpty()
+            val note = store.note(app.id).take(160)
+            "- ${app.name}" + listOf(body, items, note).filter { it.isNotBlank() }
+                .joinToString("；").let { if (it.isBlank()) "" else "：$it" }
+        }
+        return listOf(entries("mine_diary", "日记"), entries("mine_todo", "待办"),
+            entries("mine_space", "专属空间"), appsText).joinToString("\n").take(4000)
     }
 
     fun dismissAutonomousBanner() {
@@ -276,6 +361,7 @@ class AmoreViewModel private constructor(application: Application,
     fun openAutonomousBanner() {
         val banner = mutable.value.autonomousBanner ?: return
         dismissAutonomousBanner()
+        if (banner.route == "chat") return
         mutable.update { it.copy(phoneDeepLink =
             PhoneDeepLink(banner.route, mine = false, contact = banner.contact,
                 personaId = banner.personaId)) }
@@ -399,7 +485,7 @@ class AmoreViewModel private constructor(application: Application,
      * 语音 = 按人设音色 TTS 播放并把音频挂到消息；图片 = 生图挂到消息显示。
      * 失败中文提示一次，不影响已完成的回复。静音时不主动播语音。
      */
-    private fun proactiveAfterReply(sessionId: String, messageId: String, reply: String) {
+    private suspend fun proactiveAfterReply(sessionId: String, messageId: String, reply: String) {
         if (reply.isBlank()) return
         val persona = contextLibrary().selectedPersona
         // AI每条回复自动回语音条（默认开，设置-语音可关）：用户发文字也回，
@@ -409,27 +495,45 @@ class AmoreViewModel private constructor(application: Application,
         val aiVoiceReply = mutable.value.sessions.firstOrNull { it.id == sessionId }
             ?.messages?.firstOrNull { it.id == messageId }?.voiceReply ?: false
         // AI 在回复里提出想看/检查用户小手机时，弹窗让用户同意或拒绝。
-        if (listOf("检查你的小手机", "看看你的小手机", "查你的小手机", "检查你的手机",
-                "看看你的手机", "查你的手机").any { it in reply })
+        if (listOf("检查你的小手机", "看看你的小手机", "查你的小手机", "查查你的小手机",
+                "检查你的手机", "看看你的手机", "查你的手机", "查查你的手机",
+                "把你的小手机给我看看", "把你的手机给我看看", "小手机给我看看",
+                "手机给我看看", "让我看看你的小手机", "让我看看你的手机").any { it in reply })
             persona?.let { maybeRequestPhoneCheck(it) }
-        val voiceHit = aiVoiceReply
+        val hasAudio = mutable.value.sessions.firstOrNull { it.id == sessionId }
+            ?.messages?.firstOrNull { it.id == messageId }
+            ?.attachments?.any { it.mime.startsWith("audio/") } ?: false
+        val voiceHit = aiVoiceReply && !hasAudio
         val imageHit = persona != null && persona.proactiveImage &&
             kotlin.random.Random.nextDouble() < persona.proactiveImageFrequency.probability
         if (!voiceHit && !imageHit) return
-        viewModelScope.launch {
-            val model = mutable.value.selectedModel
-            val modelName = model?.stableModel?.takeIf { it.isNotBlank() } ?: model?.model.orEmpty()
-            val token = optionalToken()
-            if (voiceHit) try {
-                val voiceId = persona?.voiceId?.takeIf { it.isNotBlank() }
-                    ?: mutable.value.preferences.remoteVoiceId.ifBlank { "default" }
-                val media = withContext(io) { api.tts(reply, voiceId, modelName, token) }
-                val file = saveMedia(media, "voice")
-                attachMedia(sessionId, messageId, file, media.mime, "人设语音", transcript = reply)
-                if (!mutable.value.preferences.muted) playMedia(messageId, file)
-            } catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { notice("语音合成失败，接口可能暂未上线；文字回复不受影响。") }
-            if (imageHit) try {
+        val model = mutable.value.selectedModel
+        val modelName = model?.stableModel?.takeIf { it.isNotBlank() } ?: model?.model.orEmpty()
+        val token = optionalToken()
+        // 语音等合成好再整条发出来：这里在生成任务内 await，消息保持 streaming
+        // 且 UI 不渲染占位，附件挂上后才由调用方置 done 一次出现。
+        // 合成失败自动重试一次；仍失败才翻回文本显示，避免回复丢失。
+        if (voiceHit) {
+            val voiceId = persona?.voiceId?.takeIf { it.isNotBlank() }
+                ?: mutable.value.preferences.remoteVoiceId.ifBlank { "default" }
+            var sent = false
+            for (attempt in 0..1) {
+                try {
+                    val media = withContext(io) { api.tts(reply, voiceId, modelName, token) }
+                    val file = saveMedia(media, "voice")
+                    attachMedia(sessionId, messageId, file, media.mime, "人设语音", transcript = reply)
+                    if (!mutable.value.preferences.muted) playMedia(messageId, file)
+                    sent = true; break
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { if (attempt == 0) delay(800) }
+            }
+            if (!sent) {
+                message(sessionId, messageId) { it.copy(voiceReply = false) }
+                notice("语音合成失败，已显示文字回复。")
+            }
+        }
+        if (imageHit) viewModelScope.launch {
+            try {
                 val personaName = persona?.name?.ifBlank { "人设" } ?: "人设"
                 val prompt = "以「$personaName」的形象和氛围，根据这段回复生成一张配图：" +
                     reply.take(500)
@@ -778,6 +882,7 @@ class AmoreViewModel private constructor(application: Application,
         }
     }
     fun foreground() {
+        if (archiveReady) runCatching { PhoneLock.sync(getApplication(), contextLibrary()) }
         if(!archiveReady || mutable.value.generating)return
         readCachedConfig(getApplication())?.let { config->mutable.update { it.copy(config=config) } }
         if(System.currentTimeMillis()-lastForeground<15_000)return
@@ -858,6 +963,12 @@ class AmoreViewModel private constructor(application: Application,
         // Prompt assembly (context-library JSON decode + injection scan +
         // compaction) runs on the compute dispatcher inside the job below,
         // not on the main thread in the send click path.
+        // 抵达文本上限自动压缩：不只发送时，重发/继续/自主触发也检查；
+        // coordinator 内有同消息不重复、失败不自动重试的保护。
+        if (!stateNow.accountBusy) summaries.start(sessionId, history, model,
+            stateNow.allModels, stateNow.preferences,
+            extraTokens = ContextCompactor.tokens(marketPrompt.orEmpty()) +
+                ContextCompactor.tokens(stateNow.preferences.contextJson))
         val voiceMode = stateNow.preferences.aiVoiceReply
         val answer = replacement?.copy(voiceReply = voiceMode)
             ?: resume?.copy(status = "streaming", failure = "")
@@ -910,6 +1021,15 @@ class AmoreViewModel private constructor(application: Application,
                         val sliced = out.filter { it !== head }.takeLast(PersonaEngine.RECENT_HISTORY)
                         val cleanTail = sliced.dropWhile { it.role == "assistant" }.ifEmpty { sliced }
                         out = listOfNotNull(head) + cleanTail
+                    }
+                    // 硬兜底：摘要还没生成好就已接近/超过模型文本上限时，
+                    // 本轮先裁最旧原文（原记录保留），不让请求超限报错。
+                    if (summarySettings.enabled) {
+                        val reserve = ContextCompactor.tokens(prompt.orEmpty()) +
+                            ContextCompactor.tokens(marketPrompt.orEmpty()) +
+                            (if (engine) ContextCompactor.tokens(PersonaEngine.SHORT_PROMPT) else 0) +
+                            model.maxOutput.coerceIn(0, 8192)
+                        out = ContextCompactor.fitToCapacity(out, summarySettings.capacity, reserve)
                     }
                     Triple(out, prompt, engine)
                 }
@@ -973,15 +1093,17 @@ class AmoreViewModel private constructor(application: Application,
                 }
                 if(!completed)throw AppFailure("incomplete","连接在回复完成前结束，已有内容已保留，可手动继续。")
                 if(content.isBlank() && fallbackContent != null)content.append(fallbackContent)
-                message(sessionId,answer.id) { it.copy(status="done",content=content.toString(),reasoning=reasoning.toString(),failure="",sources=sources,attachments=mediaAttachments) }
+                // 先等语音合成好（proactive 内 await）再置 done，整条一次发出来，
+                // 不先发文本/占位再变语音。done 时保留当前附件（含刚挂的语音条）。
                 proactiveAfterReply(sessionId, answer.id, content.toString())
+                message(sessionId,answer.id) { it.copy(status="done",content=content.toString(),reasoning=reasoning.toString(),failure="",sources=sources) }
             }catch(e:CancellationException) {
                 if(ticket==liveGeneration)message(sessionId,answer.id) { it.copy(status="failed",content=content.toString(),reasoning=reasoning.toString(),failure="已停止；已有内容保存在本机。",sources=sources,attachments=mediaAttachments) }
             }catch(e:Exception) {
                 if(ticket==liveGeneration) {
                     // 戳一戳等带兜底的请求失败时直接落本地文案，不留失败气泡。
                     if(fallbackContent != null && content.isBlank())
-                        message(sessionId,answer.id) { it.copy(status="done",content=fallbackContent,reasoning="",failure="",sources=sources,attachments=mediaAttachments) }
+                        message(sessionId,answer.id) { it.copy(status="done",content=fallbackContent,reasoning="",failure="",sources=sources,attachments=mediaAttachments,voiceReply=false) }
                     else message(sessionId,answer.id) { it.copy(status="failed",content=content.toString(),reasoning=reasoning.toString(),failure=safe(e,"网络请求未完成，已有内容已保留。"),sources=sources,attachments=mediaAttachments) }
                 }
             }finally {

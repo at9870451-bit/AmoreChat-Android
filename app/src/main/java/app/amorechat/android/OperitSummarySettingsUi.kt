@@ -25,6 +25,7 @@ internal fun OperitSummarySettingsUi(vm: AmoreViewModel, state: AppState) {
     var menu by remember { mutableStateOf(false) }
     var summaryMenu by remember { mutableStateOf(false) }
     var viewSummary by remember { mutableStateOf(false) }
+    var memoryNetOpen by remember { mutableStateOf(false) }
     val rules = SummaryPreferences.rules(raw)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -55,7 +56,13 @@ internal fun OperitSummarySettingsUi(vm: AmoreViewModel, state: AppState) {
             SummaryNumber("摘要后累计用户消息数", settings.userTurns.toString()) { value ->
                 value.toIntOrNull()?.takeIf { it > 0 }?.let { vm.saveSummarySettings(model, settings.copy(userTurns = it)) }
             }
-            Text("默认达到窗口的 70% 或最近摘要后 16 条用户消息时触发；助手回复不计数。同一消息重试、继续回复不会再次自动请求摘要。")
+            Text("默认达到窗口的 70%（最高 85%，抵达文本上限前自动压缩）或最近摘要后 16 条用户消息时触发；助手回复不计数。同一消息重试、继续回复不会再次自动请求摘要。摘要生成好之前若已超限，本轮请求会先裁最旧原文兜底，原记录完整保留。")
+        OutlinedButton(onClick = { memoryNetOpen = true },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("查看记忆网图（HTML）") }
+        Text("记忆网由本机从会话提取关键记忆节点与关联，每轮按话题相关性召回注入；聊天里让 AI 发记忆网图也会出图。只在本机生成，不上传。")
+        if (memoryNetOpen) MemoryNetDialog(state.sessions,
+            ContextLibrary.decode(state.preferences.contextJson).selectedPersona?.name) {
+            memoryNetOpen = false }
         }
         HorizontalDivider()
         val chosen = SummaryPreferences.summaryModel(raw)

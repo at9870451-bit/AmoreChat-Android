@@ -77,7 +77,7 @@ internal fun WebSourcesChip(sources: List<WebSource>) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp),
+            .padding(top = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
@@ -86,11 +86,11 @@ internal fun WebSourcesChip(sources: List<WebSource>) {
                 .background(canvas)
                 .border(0.7.dp, line, RoundedCornerShape(50))
                 .clickable { showSheet = true }
-                .padding(horizontal = 13.dp, vertical = 9.dp),
+                .padding(horizontal = 9.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy((-7).dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy((-5).dp)) {
                 previewSites.forEachIndexed { index, site ->
                     val letter = site.replace("www.", "", ignoreCase = true).take(1).uppercase()
                     val tint = listOf(
@@ -100,20 +100,20 @@ internal fun WebSourcesChip(sources: List<WebSource>) {
                     Text(
                         letter,
                         modifier = Modifier
-                            .size(23.dp)
+                            .size(17.dp)
                             .clip(CircleShape)
                             .background(tint)
-                            .border(1.5.dp, surface, CircleShape)
-                            .padding(2.dp),
+                            .border(1.dp, surface, CircleShape)
+                            .padding(1.dp),
                         color = text,
-                        fontSize = 12.sp,
+                        fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
-                        lineHeight = 19.sp,
+                        lineHeight = 15.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
                 }
             }
-            Text("${safe.size} 个网页", fontSize = 14.sp, color = muted)
+            Text("${safe.size} 个网页", fontSize = 12.sp, color = muted)
         }
     }
     if (showSheet) {
