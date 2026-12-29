@@ -23,7 +23,7 @@ class ChatLeaseService : Service() {
             .setContentTitle("AmoreChat · 正在生成").setContentText("短时后台接收；可随时停止。聊天内容不出现在通知中。")
             .setContentIntent(open).setOngoing(true).setSilent(true).addAction(android.R.drawable.ic_menu_close_clear_cancel,"停止",stop).build()
         startForeground(19,notification)
-        handler.removeCallbacks(expiry);handler.postDelayed(expiry,180_000)
+        handler.removeCallbacks(expiry);handler.postDelayed(expiry,900_000)
         return START_NOT_STICKY
     }
     override fun onDestroy() { handler.removeCallbacks(expiry);super.onDestroy() }

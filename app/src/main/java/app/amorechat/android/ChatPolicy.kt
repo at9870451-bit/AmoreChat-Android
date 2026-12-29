@@ -4,7 +4,12 @@ package app.amorechat.android
 object ChatPolicy {
     fun outgoing(messages: List<ChatMessage>): List<ChatMessage> = messages.mapNotNull {
         if (it.role == "user" || (it.role == "assistant" && it.content.isNotBlank())) {
-            if (it.otherReplyVersions.isEmpty()) it else it.copy(otherReplyVersions = emptyList(), replyVersionIndex = 0)
+            // 旧历史里若残留锁手机标记，回灌模型前剥掉，防诱发重复输出。
+            val clean = if (it.role == "assistant")
+                it.copy(content = PhoneLock.stripMarkers(it.content).replace(MemoryNet.MARKER, "")) else it
+            if (clean.content.isBlank() && clean.role == "assistant") null
+            else if (clean.otherReplyVersions.isEmpty()) clean
+            else clean.copy(otherReplyVersions = emptyList(), replyVersionIndex = 0)
         } else null
     }
 
@@ -28,14 +33,14 @@ object ChatPolicy {
         val selected = versions.removeAt(index)
         return message.copy(content = selected.content, reasoning = selected.reasoning, createdAt = selected.createdAt,
             status = selected.status, failure = selected.failure, attachments = selected.attachments, sources = selected.sources,
-            vote = selected.vote, reasoningMillis = selected.reasoningMillis, otherReplyVersions = versions, replyVersionIndex = index)
+            vote = selected.vote, reasoningMillis = selected.reasoningMillis, otherReplyVersions = versions, replyVersionIndex = index, voiceReply = selected.voiceReply)
     }
     fun branch(session: ChatSession, userMessageId: String): ChatSession? {
         val index=session.messages.indexOfFirst { it.id==userMessageId && it.role=="user" }
         if(index<0)return null
-        return ChatSession(title=session.title+" · 重新执行",messages=session.messages.take(index+1).map { it.copy(id=newId()) }, marketPrompt=session.marketPrompt)
+        return ChatSession(title=session.title+" · 重新执行",messages=session.messages.take(index+1).map { it.copy(id=newId()) }, marketPrompt=session.marketPrompt, personaId=session.personaId)
     }
 }
 
 internal fun ChatMessage.replyVersion() = ReplyVersion(content, reasoning, createdAt, status, failure,
-    attachments, sources, vote, reasoningMillis)
+    attachments, sources, vote, reasoningMillis, voiceReply)

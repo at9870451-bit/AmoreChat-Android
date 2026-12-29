@@ -97,7 +97,7 @@ internal fun transcriptRows(messages: List<ChatMessage>, expanded: Map<String, B
             // 用户消息无附件、非末条时操作行什么都不显示，不生成空行占位。
             val actionsVisible = message.role != "user" || message.attachments.isNotEmpty() ||
                 message.content.isEmpty() || (index == messages.lastIndex && !generating)
-            if (actionsVisible) block(RowKind.Actions)
+            if (actionsVisible) block(RowKind.Actions, 0, message.content.length)
         }
     }
 }
@@ -132,7 +132,10 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
         if (state.generating && last?.role == "assistant") readingCandidate = last.id
         else if (!state.generating && last?.id == readingCandidate) {
             readingCandidate = null
+            // 系统自动朗读同样受人设语音总闸+全局开关控制：人设关了语音输出就不出声
+            // （手动点朗读按钮不受影响）。
             if (last?.status == "done" && !state.preferences.muted &&
+                state.preferences.aiVoiceReply && vm.personaVoiceAllowed() &&
                 !last.voiceReply && vm.effectiveVoiceId().isBlank()) speech?.speak(last.id, last.content)
         }
     }
@@ -156,9 +159,10 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
     }
     // Narrow row inputs: rows skip recomposition on a stream publish unless
     // one of these actually changed (whole-AppState params defeated skipping).
-    val personaName = remember(state.preferences.contextJson) {
-        ContextLibrary.decode(state.preferences.contextJson).selectedPersona?.name
+    val selectedPersona = remember(state.preferences.contextJson) {
+        ContextLibrary.decode(state.preferences.contextJson).selectedPersona
     }
+    val personaName = selectedPersona?.name
     val selectedModel = state.selectedModel
     val modelProvider = remember(selectedModel?.id, selectedModel?.baseUrl, selectedModel?.server) {
         selectedModel?.let {
@@ -275,7 +279,8 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
                     avatarPath = state.preferences.avatarPath, personaName = personaName,
                     modelName = selectedModel?.name, modelProvider = modelProvider,
                     onReasoning = onReasoning, onOpenMiniApp = onOpenMiniApp,
-                    memorySessions = state.sessions)
+                    memorySessions = state.sessions.filter { it.personaId == selectedPersona?.id },
+                    memoryPersonaId = selectedPersona?.id)
                 }
             }
             if (end < rows.size) item(key = "next-window") {
@@ -311,7 +316,7 @@ private fun MessageRow(vm: AmoreViewModel, row: TranscriptRow, active: Boolean,
                        personaName: String?, modelName: String?, modelProvider: String?,
                        onReasoning: () -> Unit,
                        onOpenMiniApp: (MiniAppLaunch) -> Unit,
-                       memorySessions: List<ChatSession> = emptyList()) {
+                       memorySessions: List<ChatSession> = emptyList(), memoryPersonaId: String? = null) {
     val message = row.message
     if (message.role == "system") {
         val style = amoreStyle()
@@ -400,7 +405,7 @@ private fun MessageRow(vm: AmoreViewModel, row: TranscriptRow, active: Boolean,
                     // AI 按内置提示词发 [[记忆网]] 标记：记忆网图由本机 HTML 实现。
                     if (firstContent && message.status == "done" &&
                         message.content.contains(MemoryNet.MARKER)) {
-                        MemoryNetCard(memorySessions, personaName,
+                        MemoryNetCard(memorySessions, personaName, memoryPersonaId,
                             modifier = Modifier.padding(top = 8.dp))
                     }
                     if (draft != null && firstContent) {
@@ -598,7 +603,7 @@ private fun MessageActions(vm: AmoreViewModel, message: ChatMessage, active: Boo
                     if (speaking) tr("停止朗读") else tr("朗读回复"), dim,
                     enabled = !active) {
                     if (speaking) { speech?.stop(); vm.stopRemoteSpeech() } else {
-                        if (muted) vm.preferences { it.copy(muted = false) }
+                        /* 手动朗读不改持久静音 */
                         // 按人设音色远程 TTS；失败中文提示并改系统朗读，不崩。
                         scope.launch {
                             if (!vm.speakRemote(message.id, message.content)) {

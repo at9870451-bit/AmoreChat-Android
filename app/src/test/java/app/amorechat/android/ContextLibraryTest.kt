@@ -4,8 +4,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ContextLibraryTest {
-    private fun session(id: String, text: String) = ChatSession(
-        id = id, messages = listOf(ChatMessage(role = "user", content = text))
+    private fun session(id: String, text: String, personaId: String = "") = ChatSession(
+        id = id, messages = listOf(ChatMessage(role = "user", content = text)),
+        personaId = personaId
     )
 
     @Test fun injectionUsesEnabledWorldBooksAndPersona() {
@@ -23,7 +24,7 @@ class ContextLibraryTest {
             ),
             selectedPersonaId = persona.id,
         )
-        val text = library.injectionText("龙", listOf(session("old", "关于龙的历史对话")), "now", 0L)
+        val text = library.injectionText("龙", listOf(session("old", "关于龙的历史对话", persona.id)), "now", 0L)
         assertNotNull(text)
         assertTrue(text!!.contains("合成人设"))
         assertTrue(text.contains("人设（语气）"))
@@ -43,6 +44,13 @@ class ContextLibraryTest {
         assertFalse(text.contains("当前时间"))
         // 启用的世界书每轮必注入：旧 worldBookCount=0 不再静默丢书。
         assertTrue(text.contains("内容"))
+    }
+
+    @Test fun corruptEntriesFailDecodeInsteadOfDropping() {
+        assertTrue(ContextLibrary.decode("{\"personas\":[42]}").decodeFailed)
+        assertTrue(ContextLibrary.decode("{\"worldBooks\":{}}").decodeFailed)
+        assertTrue(ContextLibrary.decode(
+            "{\"personas\":[{\"id\":\"a\"},{\"id\":\"a\"}]}").decodeFailed)
     }
 
     @Test fun encodeDecodeKeepsFieldsAndSelection() {

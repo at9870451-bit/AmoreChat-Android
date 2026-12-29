@@ -149,7 +149,7 @@ internal fun PhoneScreen(vm: AmoreViewModel, state: AppState, onOpenPersona: () 
     val style = amoreStyle()
     var mine by rememberSaveable { mutableStateOf(true) }
     var unlockedMine by rememberSaveable { mutableStateOf(false) }
-    var unlockedTa by rememberSaveable { mutableStateOf(false) }
+    var unlockedTa by rememberSaveable(persona?.id) { mutableStateOf(false) }
     var unlocking by remember { mutableStateOf(false) }
     var route by rememberSaveable { mutableStateOf("home") }
     val unlocked = if (mine) unlockedMine else unlockedTa
@@ -195,12 +195,20 @@ internal fun PhoneScreen(vm: AmoreViewModel, state: AppState, onOpenPersona: () 
     var taConsentAsking by remember { mutableStateOf(false) }
     var taConsentBusy by remember { mutableStateOf(false) }
     var taConsentReply by remember { mutableStateOf("") }
-    var taConsented by rememberSaveable { mutableStateOf(false) }
+    var taConsented by rememberSaveable(persona?.id) { mutableStateOf(false) }
+    var taConsentGeneration by remember { mutableIntStateOf(0) }
+    LaunchedEffect(persona?.id) {
+        taConsentGeneration++
+        taConsentAsking = false; taConsentBusy = false; taConsentReply = ""
+    }
     fun askTaConsent(thenUnlock: Boolean) {
         if (taConsentBusy) return
         taConsentAsking = true; taConsentBusy = true; taConsentReply = ""
+        val askedId = persona?.id
+        val generation = ++taConsentGeneration
         scope.launch {
             val (agree, reply) = vm.taPhoneConsent(persona)
+            if (generation != taConsentGeneration) return@launch
             taConsentBusy = false
             taConsentReply = reply
             if (agree) {
@@ -210,7 +218,8 @@ internal fun PhoneScreen(vm: AmoreViewModel, state: AppState, onOpenPersona: () 
                 if (thenUnlock) { unlockedTa = true }
                 // 同意后短暂展示 TA 的话再关弹窗进桌面/锁屏。
                 delay(900)
-                taConsentAsking = false; taConsentReply = ""
+                if (generation == taConsentGeneration) {
+                    taConsentAsking = false; taConsentReply = "" }
             }
             // 拒绝：留在弹窗看 TA 的话，点「知道了」关，不进 TA 小手机。
         }
@@ -1568,7 +1577,7 @@ private fun AiChatListPage(vm: AmoreViewModel, app: MiniPhoneApp, persona: Perso
     val lastMessage = remember(app.id, contact?.title, reloadKey, tab) {
         contact?.let {
             runCatching {
-                val array = JSONArray(store.note("wx_${app.id}_${it.title}"))
+                val array = JSONArray(store.note("wx_${app.id}_${persona?.id ?: it.title}"))
                 if (array.length() == 0) null else array.optJSONObject(array.length() - 1)
                     ?.let { o -> WxMessage(o.optBoolean("mine"), o.optString("text"),
                         o.optLong("at")) }?.takeIf { m -> m.text.isNotBlank() }
@@ -1733,7 +1742,7 @@ private fun AiWeChatConversation(vm: AmoreViewModel, app: MiniPhoneApp, contact:
                                  persona: PersonaProfile?, c: WxColors,
                                  store: PhoneStore, reloadKey: Long = 0L,
                                  onBack: () -> Unit) {
-    val storeKey = "wx_${app.id}_${contact.title}"
+    val storeKey = "wx_${app.id}_${persona?.id ?: contact.title}"
     // 只显示本机存的真实消息（你发的 + 模型回的 + 自主模式发的），不塞假开场白。
     var messages by remember(storeKey, reloadKey) {
         mutableStateOf(runCatching {

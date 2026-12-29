@@ -124,7 +124,7 @@ internal fun HoldToTalkInput(vm: AmoreViewModel, state: AppState, onDraft: (Stri
                     }
                     val dir = File(context.noBackupFilesDir, "amore-local/media")
                         .apply { mkdirs() }
-                    val file = File(dir, "voice-${newId()}.m4a")
+                    val file = File(dir, "${newId()}.m4a")
                     transcript = ""; status = ""
                     val started = runCatching {
                         @Suppress("DEPRECATION")

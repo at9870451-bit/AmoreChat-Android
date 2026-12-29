@@ -79,7 +79,7 @@ internal class AutonomousStore(context: Context) {
     /** 防并发：前台 loop 与后台 Worker 共用同一把声明锁（崩溃后 10 分钟自动失效）。 */
     fun claim(id: String, now: Long): Boolean = synchronized(claimLock) {
         val runningAt = prefs.getLong("running_$id", 0L)
-        if (runningAt > 0 && now - runningAt < 10 * 60_000L) false
+        if (runningAt > 0 && now - runningAt < 30 * 60_000L) false
         else { prefs.edit().putLong("running_$id", now).commit(); true }
     }
 
@@ -355,14 +355,27 @@ internal object AutonomousEngine {
 
     private fun clean(raw: String, kind: AutonomousKind): String {
         var text = raw.replace("```", " ").trim()
+        // 非会话内容（笔记/日记/微信/动态）不执行锁手机决定，标记直接剥掉不落盘；
+        // 会话自主聊天保留标记，交给 appendChat 的 applyDecision 执行。
+        if (kind != AutonomousKind.CHAT) text = PhoneLock.stripMarkers(text)
         // 去掉模型偶尔加的整段引号
         if (text.length > 2 && text.first() == '“' && text.last() == '”')
             text = text.substring(1, text.length - 1).trim()
         return when (kind) {
-            AutonomousKind.WECHAT, AutonomousKind.CHAT -> text.lineSequence()
+            AutonomousKind.WECHAT -> text.lineSequence()
                 .map { it.trim().trim('“', '”', '"') }
                 .filter { it.isNotBlank() }.take(3)
                 .joinToString("\n") { it.take(120) }
+            AutonomousKind.CHAT -> {
+                // 正文限 3 行，但锁/解锁标记不能被行数截掉：单独保留到末尾。
+                val marker = Regex("\\[\\[\\s*(?:锁手机\\s*(?:[:：]\\s*\\d{1,3}\\s*(?:分钟)?)?|解锁手机)\\s*]]")
+                    .findAll(text).lastOrNull()?.value.orEmpty()
+                val body = PhoneLock.stripMarkers(text).lineSequence()
+                    .map { it.trim().trim('“', '”', '"') }
+                    .filter { it.isNotBlank() }.take(3)
+                    .joinToString("\n") { it.take(120) }
+                if (marker.isBlank()) body else body + "\n" + marker
+            }
             else -> text.take(1500)
         }
     }
@@ -404,7 +417,7 @@ internal object AutonomousEngine {
             AutonomousKind.WECHAT -> {
                 val app = ensureApp(phone, persona, "wechat", "微信", "wechat")
                 val lines = text.lineSequence().filter { it.isNotBlank() }.toList()
-                val storeKey = "wx_${app.id}_$name"
+                val storeKey = "wx_${app.id}_${persona.id}"
                 val existing = runCatching { JSONArray(phone.note(storeKey)) }
                     .getOrDefault(JSONArray())
                 lines.forEachIndexed { i, line ->
@@ -549,7 +562,9 @@ class AutonomousWorker(context: Context, params: WorkerParameters) :
             val secrets = AndroidSecretStore(app)
             val api = HttpAmoreApi(app)
             val engine = HttpChatEngine(app)
-            val reply: suspend (PersonaProfile, List<ChatMessage>) -> String = { persona, history ->
+            // 只有会话自主聊天注入锁手机权利；小手机内容生成不注入。
+            fun replyFor(phoneLock: Boolean):
+                suspend (PersonaProfile, List<ChatMessage>) -> String = { persona, history ->
                 val selectedId = archive.preferences.selectedModelId
                 var model = archive.models.firstOrNull { it.id == selectedId }
                 var credential = model?.let { secrets.modelKey(it.id) }.orEmpty()
@@ -572,33 +587,43 @@ class AutonomousWorker(context: Context, params: WorkerParameters) :
                     selectedPersonaId = persona.id,
                 ).injectionText(history.lastOrNull { it.role == "user" }?.content.orEmpty(),
                     archive.sessions, archive.selectedSessionId, System.currentTimeMillis(),
-                    engineEnabled = engineOn)
+                    engineEnabled = engineOn, includePhoneLock = phoneLock)
                 collectChatReply(engine, ChatRequest(resolvedModel, history,
                     thinking = false, search = false, libraryPrompt = libraryPrompt,
                     personaEngine = engineOn,
                     maxTokens = if (engineOn) 1024 else null), credential)
             }
-            AutonomousEngine.runDue(app, library, archive.sessions, reply = reply)
+            AutonomousEngine.runDue(app, library, archive.sessions, reply = replyFor(false))
             AutonomousEngine.runDueChat(app, library, archive.sessions,
-                appendChat = { persona, text ->
+                appendChat = { persona, rawText ->
+                    val freshLib = ContextLibrary.decode(
+                        LocalArchiveRepository(app).load().preferences.contextJson)
+                    val fresh = freshLib.personas.firstOrNull { it.id == persona.id }
+                    if (fresh?.autonomousChatEnabled != true) return@runDueChat false
+                    val applied = PhoneLock.applyDecision(app, fresh, rawText)
+                    val text = applied.ifBlank {
+                        if (PhoneLock.parseDecision(rawText) is PhoneLock.Decision.Lock)
+                            "手机锁住了。" else applied
+                    }
                     // 落盘前重读归档，避免覆盖前台刚写入的内容。
                     val repo = LocalArchiveRepository(app)
-                    val fresh = repo.load()
-                    val target = fresh.sessions.firstOrNull { it.id == fresh.selectedSessionId }
-                        ?: fresh.sessions.filter { !it.isEditSnapshot }
+                    val archiveNow = repo.load()
+                    val target = archiveNow.sessions.firstOrNull {
+                        it.id == archiveNow.selectedSessionId && it.personaId == persona.id }
+                        ?: archiveNow.sessions.filter { !it.isEditSnapshot && it.personaId == persona.id }
                             .maxByOrNull { it.updatedAt }
                     val message = ChatMessage(role = "assistant", content = text)
                     val sessions = if (target == null) {
                         listOf(ChatSession(title = persona.name.ifBlank { "TA" },
-                            messages = listOf(message)))
-                    } else fresh.sessions.map {
+                            messages = listOf(message), personaId = persona.id))
+                    } else archiveNow.sessions.map {
                         if (it.id == target.id) it.copy(messages = it.messages + message,
                             updatedAt = System.currentTimeMillis()) else it
                     }
-                    repo.save(fresh.copy(sessions = sessions,
+                    repo.save(archiveNow.copy(sessions = sessions,
                         selectedSessionId = target?.id ?: sessions.first().id))
                     true
-                }, reply = reply)
+                }, reply = replyFor(true))
             Result.success()
         } catch (cancel: CancellationException) {
             throw cancel

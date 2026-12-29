@@ -73,7 +73,7 @@ internal class OperitSummaryCoordinator(
                 val clean=OperitSummaryPrompt.clean(text.toString())
                 if(!completed || clean.isBlank()) throw AppFailure("summary","摘要未完整结束或为空")
                 val now=current(id) ?: throw AppFailure("summary","会话已移除")
-                if(activeSession()!=id || !ContextCompactor.sourceStillMatches(plan,now.messages))
+                if(!ContextCompactor.sourceStillMatches(plan,now.messages))
                     throw AppFailure("summary","历史或目标已改变，摘要已丢弃")
                 val result=OperitSummaryPrompt.finish(clean,plan,rules)
                 val compacted=CompactionState(result,plan.covered,plan.digest,plan.latestUser,
@@ -86,7 +86,9 @@ internal class OperitSummaryCoordinator(
             } catch(_: CancellationException) {
                 if(owns(run)) { blocked.add(id);status(id,"摘要已取消；原文和已有摘要保留，不自动重试",false) }
             } catch(e: Exception) {
-                if(owns(run)) { blocked.add(id);status(id,(e as? AppFailure)?.message?.plus("；未自动重试付费请求")
+                if(owns(run) && (e as? AppFailure)?.message?.contains("历史或目标已改变") == true) {
+                    attemptedUsers.remove(id); status(id,"历史已改变，摘要已丢弃，下次发送自动重试",false)
+                } else if(owns(run)) { blocked.add(id);status(id,(e as? AppFailure)?.message?.plus("；未自动重试付费请求")
                     ?: "摘要失败；原文和已有摘要保留，请手动重试，未自动重复付费",false) }
             } finally { if(active === run) active=null }
         }

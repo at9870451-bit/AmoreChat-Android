@@ -33,7 +33,7 @@ private const val ATTACHMENT_LIMIT = 64 * 1024 * 1024
 private const val TEXT_LIMIT = ATTACHMENT_LIMIT
 private const val FOLDER_LIMIT = 64 * 1024 * 1024
 private val pendingImports = java.util.IdentityHashMap<ImportPreview, Set<String>>()
-private val ownedMediaName = Regex("[0-9a-fA-F-]{36}\\.[a-z0-9]{1,10}")
+private val ownedMediaName = Regex("(?:voice-|image-)?[0-9a-fA-F-]{36}\\.[a-z0-9]{1,10}")
 private val diskLock = Any() // One process-wide lock also serializes separately constructed repositories.
 private val blockedArchives = HashSet<String>()
 private val validatedArchives = HashSet<String>()
@@ -335,7 +335,7 @@ class LocalArchiveRepository(context: Context) : ArchiveRepository {
         }
         fun sanitizeAttachment(a: Attachment): Attachment {
             val own = path(a.localPath)
-            return a.copy(localPath = own, missing = a.missing ||
+            return a.copy(localPath = own, missing = (a.missing && own.isEmpty()) ||
                 (own.isEmpty() && (a.localPath.isNotEmpty() || (!a.localOnly && a.text.isEmpty()))))
         }
         return archive.copy(sessions = archive.sessions.map { s ->

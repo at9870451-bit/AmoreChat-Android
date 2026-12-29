@@ -5,7 +5,7 @@ import org.junit.Test
 
 class MemoryNetTest {
     private fun session(vararg rows: Pair<String, String>) = ChatSession(
-        id = "s1", updatedAt = 1_000_000L,
+        id = "s1", updatedAt = 1_000_000L, personaId = "p1",
         messages = rows.mapIndexed { i, (role, text) ->
             ChatMessage(id = "m$i", role = role, content = text,
                 createdAt = 1_000_000L + i * 1000L)
@@ -47,6 +47,17 @@ class MemoryNetTest {
         assertFalse(html.contains("https://"))
         assertFalse(html.contains("</script><b>"))
         assertTrue(html.contains("记忆网"))
+    }
+
+    @Test fun memoryDoesNotCrossPersona() {
+        val mine = session("user" to "我答应给你带草莓蛋糕。")
+        val other = mine.copy(id = "s2", personaId = "p2", messages = listOf(
+            ChatMessage(id = "x", role = "user", content = "我答应给你买秘密礼物。",
+                createdAt = 2_000_000L)))
+        val picked = MemoryNet.relevant("秘密礼物", listOf(mine, other), personaId = "p1")
+        assertTrue(picked.none { it.text.contains("秘密礼物") })
+        assertTrue(MemoryNet.html(listOf(mine, other), personaId = "p1")
+            .contains("秘密礼物").not())
     }
 
     @Test fun autoCompressBeforeLimitAndFit() {

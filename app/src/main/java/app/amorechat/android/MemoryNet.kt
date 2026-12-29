@@ -39,14 +39,16 @@ internal object MemoryNet {
     private val importance: Map<String, Double> = categories.associate { it.first to it.third }
 
     /** 抽关键记忆句：去重（同句只留最新），按时间升序，上限 120 条原始池。 */
-    fun memories(sessions: List<ChatSession>): List<Memory> {
+    fun memories(sessions: List<ChatSession>, excludeSessionId: String = "",
+                 personaId: String? = null): List<Memory> {
         val found = mutableListOf<Memory>()
         var scanned = 0
-        val recent = sessions.filter { !it.isEditSnapshot }
+        val recent = sessions.filter { !it.isEditSnapshot && it.id != excludeSessionId &&
+                (personaId == null || it.personaId == personaId) }
             .sortedByDescending { it.updatedAt }.take(60)
         for (session in recent) {
             for (message in session.messages.takeLast(400)) {
-                if (message.role != "user" && message.role != "assistant") continue
+                if ((message.role != "user" && message.role != "assistant") || message.status != "done") continue
                 if (message.content.isBlank() || message.content.length > 4_000) continue
                 if (++scanned > 6_000) break
                 val clean = message.content.replace(MARKER, "")
@@ -75,8 +77,8 @@ internal object MemoryNet {
     }
 
     fun build(sessions: List<ChatSession>, personaName: String = "",
-              worldBooks: List<WorldBook> = emptyList()): Net {
-        val pool = memories(sessions)
+              worldBooks: List<WorldBook> = emptyList(), personaId: String? = null): Net {
+        val pool = memories(sessions, personaId = personaId)
         val nodes = LinkedHashMap<String, Node>()
         val edges = LinkedHashSet<Edge>()
         fun node(n: Node): String { nodes.putIfAbsent(n.id, n); return n.id }
@@ -129,8 +131,9 @@ internal object MemoryNet {
      * 相关性召回：与当前话题重叠越多、越新、类别越重要排越前；
      * 话题无关时退回重要度+新鲜度，保证承诺欠债不被日常闲聊挤掉。
      */
-    fun relevant(query: String, sessions: List<ChatSession>, limit: Int = MAX_INJECT): List<Memory> {
-        val pool = memories(sessions)
+    fun relevant(query: String, sessions: List<ChatSession>, limit: Int = MAX_INJECT,
+                 excludeSessionId: String = "", personaId: String? = null): List<Memory> {
+        val pool = memories(sessions, excludeSessionId, personaId)
         if (pool.isEmpty()) return emptyList()
         val now = max(pool.maxOfOrNull { it.at } ?: 0L, 1L)
         val q = bigrams(query)
@@ -145,8 +148,10 @@ internal object MemoryNet {
 
     /** 每轮注入的记忆网文本：节点关系 + 相关记忆，带细节翻旧账。 */
     fun injectionText(query: String, sessions: List<ChatSession>,
-                      personaName: String = ""): String? {
-        val picked = relevant(query, sessions)
+                      personaName: String = "", excludeSessionId: String = "",
+                      personaId: String? = null): String? {
+        val picked = relevant(query, sessions, excludeSessionId = excludeSessionId,
+            personaId = personaId)
         if (picked.isEmpty()) return null
         val lines = picked.joinToString("\n") { "【${it.category}】${it.who}说：${it.text}" }
         val who = personaName.ifBlank { "你" }
@@ -156,8 +161,8 @@ internal object MemoryNet {
 
     /** 自包含 HTML 记忆网图：无外链，拖动平移、滚轮/双指缩放、点节点看原文、搜索高亮。 */
     fun html(sessions: List<ChatSession>, personaName: String = "",
-             worldBooks: List<WorldBook> = emptyList()): String {
-        val net = build(sessions, personaName, worldBooks)
+             worldBooks: List<WorldBook> = emptyList(), personaId: String? = null): String {
+        val net = build(sessions, personaName, worldBooks, personaId)
         val data = JSONObject()
             .put("nodes", JSONArray(net.nodes.map { n -> JSONObject()
                 .put("id", n.id).put("label", n.label).put("kind", n.kind)

@@ -39,17 +39,48 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/** 人设锁手机：任一人设开启即生效；状态镜像到 SharedPreferences 供服务读取。 */
+/**
+ * 锁手机权利：人设开关开启只是授权，绝不立刻锁。
+ * 只有 AI 在回复里写 [[锁手机:分钟]] 标记、App 解析到决定后，
+ * 才进入锁定期（activeUntil）；到期自动解，[[解锁手机]] 提前解，
+ * 用户关掉人设开关也立刻解锁。状态镜像到 SharedPreferences 供服务读取。
+ */
 internal object PhoneLock {
     private const val PREFS = "amore_phone_lock"
 
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /**
+     * 同步授权状态。授权本身不启动拦截；只有锁定期内才启动服务。
+     * 多人设都授权时，卡片名字/白名单只认正在锁的那个（activePersonaId），
+     * 绝不拿第一个授权人设覆盖；没在锁时名字/白名单清空，等谁决定锁谁写入。
+     */
     fun sync(context: Context, library: ContextLibrary) {
-        val persona = library.personas.firstOrNull { it.phoneLockEnabled }
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putBoolean("enabled", persona != null)
-            .putString("persona", persona?.name.orEmpty())
-            .putStringSet("allowed", persona?.phoneLockAllowedPackages.orEmpty().toSet()).apply()
-        if (persona != null && hasUsageAccess(context) && Settings.canDrawOverlays(context)) {
+        val prefs = prefs(context)
+        val activeId = prefs.getString("activePersonaId", "").orEmpty()
+        val activePersona = library.personas.firstOrNull {
+            it.id == activeId && it.phoneLockEnabled }
+        val anyGranted = library.personas.any { it.phoneLockEnabled }
+        val edit = prefs.edit()
+            .putBoolean("granted", anyGranted)
+            .putString("grantedPersonaId", activePersona?.id.orEmpty())
+            .putString("persona", activePersona?.name.orEmpty())
+            .putStringSet("allowed",
+                activePersona?.phoneLockAllowedPackages.orEmpty().toSet())
+        // 正在锁的人设权利被收回（关开关/删人设）：立刻解锁。
+        // 其他人设关授权不影响正在锁的这个。
+        if (activeId.isNotBlank() && activePersona == null) {
+            edit.putLong("activeUntil", 0L).putString("activePersonaId", "")
+                .putString("lockBody", "")
+        }
+        edit.apply()
+        refreshService(context)
+    }
+
+    /** 锁定期内才启动前台服务；没锁就停服务，打开其他 App 不受任何影响。 */
+    private fun refreshService(context: Context) {
+        if (active(context) && hasUsageAccess(context) && Settings.canDrawOverlays(context)) {
             runCatching {
                 val intent = Intent(context, PhoneLockService::class.java)
                 if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
@@ -60,9 +91,119 @@ internal object PhoneLock {
         }
     }
 
-    fun enabled(context: Context): Boolean =
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean("enabled", false)
+    /** 权限开齐才能真正拦其他 App；没开齐时 AI 决定了也拦不住，要提示用户。 */
+    fun canEnforce(context: Context): Boolean =
+        hasUsageAccess(context) && Settings.canDrawOverlays(context)
+
+    fun granted(context: Context): Boolean = prefs(context).getBoolean("granted", false)
+
+    fun activeUntil(context: Context): Long = prefs(context).getLong("activeUntil", 0L)
+
+    /** 是否正处于 AI 决定的锁定期（到期自动清掉）。 */
+    fun active(context: Context): Boolean {
+        val until = activeUntil(context)
+        if (until <= 0L) return false
+        if (System.currentTimeMillis() >= until) {
+            prefs(context).edit().putLong("activeUntil", 0L)
+                .putString("activePersonaId", "").putString("lockBody", "").apply()
+            return false
+        }
+        return granted(context)
+    }
+
+    /** 兼容旧调用名：enabled 现在只代表「正在锁」，不是「已授权」。 */
+    fun enabled(context: Context): Boolean = active(context)
+
+    fun lockBody(context: Context): String = prefs(context).getString("lockBody", "").orEmpty()
+
+    /**
+     * 解析 AI 回复里的锁/解锁决定并执行，返回去掉标记的正文。
+     * 没授权的人设标记一律忽略（只剥标记不锁）。锁定时长夹在 5..60 分钟。
+     */
+    fun applyDecision(context: Context, persona: PersonaProfile?, reply: String): String {
+        val cleaned = stripMarkers(reply)
+        persona ?: return cleaned
+        if (!persona.phoneLockEnabled) return cleaned
+        val activeId = prefs(context).getString("activePersonaId", "").orEmpty()
+        val locking = active(context)
+        when (val decision = parseDecision(reply)) {
+            is Decision.Lock -> {
+                // 已有别的人设在锁：不覆盖他的锁定期/名字/白名单。
+                if (locking && activeId.isNotBlank() && activeId != persona.id)
+                    return cleaned
+                prefs(context).edit()
+                    .putBoolean("granted", true)
+                    .putString("grantedPersonaId", persona.id)
+                    .putString("persona", persona.name)
+                    .putStringSet("allowed", persona.phoneLockAllowedPackages.toSet())
+                    .putString("activePersonaId", persona.id)
+                    .putLong("activeUntil",
+                        System.currentTimeMillis() + decision.minutes * 60_000L)
+                    .putString("lockBody", cleaned.take(160))
+                    .apply()
+                refreshService(context)
+            }
+            Decision.Unlock -> {
+                // 只有正在锁的那个能提前解，别的人设解锁标记忽略。
+                if (locking && activeId.isNotBlank() && activeId != persona.id)
+                    return cleaned
+                prefs(context).edit().putLong("activeUntil", 0L)
+                    .putString("activePersonaId", "").putString("lockBody", "").apply()
+                refreshService(context)
+            }
+            null -> Unit
+        }
+        return cleaned
+    }
+
+    sealed interface Decision {
+        data class Lock(val minutes: Int) : Decision
+        data object Unlock : Decision
+    }
+
+    // 容忍全角冒号/空格/「分钟」后缀，模型写法稍有出入也能执行且不漏标记。
+    private val lockMarker = Regex("\\[\\[\\s*锁手机\\s*(?:[:：]\\s*(\\d{1,3})\\s*(?:分钟)?)?\\s*]]")
+    private val unlockMarker = Regex("\\[\\[\\s*解锁手机\\s*]]")
+
+    /** 纯解析（可单测）：最后一个标记为准；锁定时长夹 5..60，缺省 10。 */
+    fun parseDecision(reply: String): Decision? {
+        // 只认独占一行的标记，引用/举例/代码里写标记不误锁。
+        val lines = reply.lines().map { it.trim() }
+        val lock = lines.mapNotNull { lockMarker.matchEntire(it) }.lastOrNull()
+        val unlock = lines.mapNotNull { unlockMarker.matchEntire(it) }.lastOrNull()
+        val lockAt = lines.indexOfLast { lockMarker.matches(it) }
+        val unlockAt = lines.indexOfLast { unlockMarker.matches(it) }
+        return when {
+            lock != null && (unlock == null || lockAt > unlockAt) ->
+                Decision.Lock((lock.groupValues[1].toIntOrNull() ?: 10).coerceIn(5, 60))
+            unlock != null -> Decision.Unlock
+            else -> null
+        }
+    }
+
+    fun stripMarkers(reply: String): String {
+        if (!lockMarker.containsMatchIn(reply) && !unlockMarker.containsMatchIn(reply))
+            return reply
+        // 只去掉标记本身，段落空行保留（标记独占一行时不留多余空行）。
+        return reply.replace(lockMarker, "").replace(unlockMarker, "")
+            .lines().joinToString("\n") { it.trimEnd() }
+            .replace(Regex("\n{3,}"), "\n\n").trim()
+    }
+
+    /**
+     * 流式显示用：完整标记剥掉，尾部还没写完的半截标记（如「[[锁手」）
+     * 先藏起来，避免生成中途把标记闪给用户看。原文仍保留供完成时解析决定。
+     */
+    fun visibleStreamingText(reply: String): String {
+        val text = stripMarkers(reply)
+        val at = text.lastIndexOf('[')
+        if (at < 0) return text
+        val frag = text.substring(at)
+        // 尾巴是半截标记（[[锁手 / [[锁手机:1 / [[解锁手机] 等）才藏，普通 [文字 不藏。
+        val partial = Regex("^\[\[?(?:锁|解|锁手|解锁|锁手机|解锁手机)?\s*(?:[:：]\s*\d{0,3}\s*(?:分|分钟)?)?\]?$")
+        return if (frag.length <= 16 && partial.matches(frag))
+            text.substring(0, at).trimEnd() else text
+    }
 
     fun personaName(context: Context): String =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -113,9 +254,9 @@ internal object PhoneLock {
 }
 
 /**
- * 前台服务轮询使用情况：前台包名不是 AmoreChat（系统设置/系统界面除外，
- * 保证能回去关权限）就立刻把 AmoreChat 拉回前台。悬浮窗权限是安卓
- * 后台拉起 Activity 的豁免条件，两项权限缺一不启动。
+ * 前台服务只在 AI 决定的锁定期内运行：前台包名不是 AmoreChat
+ * （白名单/系统设置除外）就出锁屏卡片拦回。没锁时服务根本不启动，
+ * 打开其他 App 不受影响。到期自动解锁并停服务。
  */
 class PhoneLockService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -160,9 +301,14 @@ class PhoneLockService : Service() {
 
     private fun checkForeground() {
         val now = System.currentTimeMillis()
-        if (overlay != null) return
+        if (!PhoneLock.active(this)) { removeOverlay(); stopSelf(); return }
         val pkg = foregroundPackage(now) ?: return
-        if (pkg == packageName || pkg in ALLOWED || pkg in PhoneLock.allowedPackages(this)) return
+        if (pkg == packageName || pkg in ALLOWED || pkg in PhoneLock.allowedPackages(this)) {
+            // 已回到 AmoreChat/白名单/设置：卡片自动收起，不再盖屏。
+            if (overlay != null) removeOverlay()
+            return
+        }
+        if (overlay != null) return
         if (pkg == gracePkg && now < graceUntil) return
         lastLaunchAt = now
         showLockCard(pkg)
@@ -175,10 +321,6 @@ class PhoneLockService : Service() {
         mainHandler.post {
             if (overlay != null) return@post
             val name = PhoneLock.personaName(this).ifBlank { "TA" }
-            val appLabel = runCatching {
-                packageManager.getApplicationLabel(
-                    packageManager.getApplicationInfo(pkg, 0)).toString()
-            }.getOrDefault(pkg)
             val root = FrameLayout(this).apply {
                 setBackgroundColor(Color.parseColor("#141E2E"))
             }
@@ -205,14 +347,17 @@ class PhoneLockService : Service() {
                 setPadding(0, dp(14), 0, 0)
             })
             val title = TextView(this).apply {
-                text = "…"; textSize = 20f; gravity = Gravity.CENTER
+                text = "手机锁住了"; textSize = 20f; gravity = Gravity.CENTER
                 setTextColor(Color.parseColor("#1F2A3D"))
                 typeface = Typeface.DEFAULT_BOLD
                 setPadding(0, dp(28), 0, 0)
             }
             card.addView(title)
             val body = TextView(this).apply {
-                text = "正在生成…"; textSize = 16f; gravity = Gravity.CENTER
+                // 文案就是 AI 决定锁手机时在会话里说的原话，不再二次生成。
+                text = PhoneLock.lockBody(this@PhoneLockService)
+                    .ifBlank { "$name 决定先把手机锁一会儿。" }
+                textSize = 16f; gravity = Gravity.CENTER
                 setTextColor(Color.parseColor("#5A6B82"))
                 setPadding(0, dp(18), 0, 0)
             }
@@ -267,20 +412,21 @@ class PhoneLockService : Service() {
                 }
                 return@post
             }
-            // 10 分钟倒计时，归零自动解开并放行该 App 10 分钟。
-            var remain = 10 * 60
+            // 倒计时到 AI 定的解锁时刻；归零自动解开，之后打开其他 App 不再拦。
             lateinit var tick: Runnable
             tick = Runnable {
                 if (overlay !== root) return@Runnable
-                countdown.text = "还有 ${remain / 60} 分钟 自动解开"
-                if (remain <= 0) {
-                    gracePkg = pkg; graceUntil = System.currentTimeMillis() + 10 * 60_000L
-                    removeOverlay(); return@Runnable
+                val remainMs = PhoneLock.activeUntil(this@PhoneLockService) -
+                    System.currentTimeMillis()
+                if (remainMs <= 0) {
+                    gracePkg = pkg; graceUntil = System.currentTimeMillis() + 60_000L
+                    removeOverlay(); stopSelf(); return@Runnable
                 }
-                remain--; mainHandler.postDelayed(tick, 1000)
+                val remainMin = ((remainMs + 59_999) / 60_000).toInt()
+                countdown.text = "还有 $remainMin 分钟 自动解开"
+                mainHandler.postDelayed(tick, 1000)
             }
             mainHandler.post(tick)
-            generateCardText(name, appLabel, title, body)
         }
     }
 
@@ -292,57 +438,6 @@ class PhoneLockService : Service() {
                 }
             }
             overlay = null; overlayPkg = null
-        }
-    }
-
-    /** 卡片文案真调当前模型（带人设注入），不写模板；失败显示原因。 */
-    private fun generateCardText(name: String, appLabel: String,
-                                 title: TextView, body: TextView) {
-        scope.launch {
-            try {
-                val archive = LocalArchiveRepository(this@PhoneLockService).load()
-                val library = ContextLibrary.decode(archive.preferences.contextJson)
-                val persona = library.personas.firstOrNull { it.phoneLockEnabled }
-                    ?: throw AppFailure("config", "锁手机人设已关闭。")
-                val secrets = AndroidSecretStore(this@PhoneLockService)
-                val selectedId = archive.preferences.selectedModelId
-                var model = archive.models.firstOrNull { it.id == selectedId }
-                var credential = model?.let { secrets.modelKey(it.id) }.orEmpty()
-                if (model == null) {
-                    val token = secrets.loadSession()?.token.orEmpty()
-                    if (token.isBlank()) throw AppFailure("config", "请先登录并选择可用模型。")
-                    model = HttpAmoreApi(this@PhoneLockService).serverModels(token)
-                        .firstOrNull { it.id == selectedId }
-                        ?: throw AppFailure("config", "请先选择可用模型。")
-                    credential = token
-                }
-                if (credential.isBlank())
-                    throw AppFailure("config", "此模型没有已保存的 API Key。")
-                val engineOn = archive.preferences.personaEngine && persona.engineEnabled
-                val prompt = "用户刚打开了「$appLabel」，被你锁手机拦下了。" +
-                    "以你的口吻写锁屏卡片：第一行一个短标题（不超过12字），" +
-                    "第二行一句话（不超过40字）。只输出这两行，不要解释。"
-                val libraryPrompt = ContextLibrary(
-                    personas = listOf(persona), worldBooks = library.worldBooks,
-                    selectedPersonaId = persona.id,
-                ).injectionText(prompt, archive.sessions, archive.selectedSessionId,
-                    System.currentTimeMillis(), engineEnabled = engineOn)
-                val text = collectChatReply(HttpChatEngine(this@PhoneLockService),
-                    ChatRequest(model, listOf(ChatMessage(role = "user", content = prompt)),
-                        thinking = false, search = false, libraryPrompt = libraryPrompt,
-                        personaEngine = engineOn, maxTokens = 200), credential).trim()
-                val lines = text.lines().map { it.trim() }.filter { it.isNotBlank() }
-                if (lines.isEmpty()) throw AppFailure("empty", "模型没有输出。")
-                mainHandler.post {
-                    title.text = lines.first().take(24)
-                    body.text = lines.drop(1).joinToString(" ").ifBlank { lines.first() }
-                }
-            } catch (e: Exception) {
-                mainHandler.post {
-                    title.text = name
-                    body.text = "生成失败：${e.message ?: "未知错误"}"
-                }
-            }
         }
     }
 
@@ -374,7 +469,7 @@ class PhoneLockService : Service() {
 
     private fun notification(): Notification {
         val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "锁手机",
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "锁手机（TA 决定时）",
             NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0,
             Intent(this, MainActivity::class.java),
@@ -382,8 +477,8 @@ class PhoneLockService : Service() {
         val name = PhoneLock.personaName(this).ifBlank { "TA" }
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle("锁手机已开启")
-            .setContentText("$name 锁着手机，打开未勾选的 App 会返回 AmoreChat")
+            .setContentTitle("$name 锁了手机")
+            .setContentText("锁定期内打开未勾选的 App 会被拦回 AmoreChat，到期自动解开")
             .setContentIntent(open)
             .setOngoing(true)
             .build()

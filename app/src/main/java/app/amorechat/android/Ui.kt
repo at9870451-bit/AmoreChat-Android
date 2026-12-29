@@ -157,7 +157,7 @@ fun AmoreApp(vm: AmoreViewModel) {
             val onHistory = remember { { drawerOpen = true } }
             val onPersona = remember { { contextPage = "persona" } }
             val onWorldBook = remember { { contextPage = "worldbook" } }
-            val onMute = remember(vm) { { vm.preferences { it.copy(muted = !it.muted) } } }
+            val onMute = remember(vm) { { if (!vm.state.value.preferences.muted) vm.stopRemoteSpeech(); vm.preferences { it.copy(muted = !it.muted) } } }
             val onNew = remember(vm) { { vm.newSession() } }
             CompositionLocalProvider(LocalMiniAppLauncher provides miniLauncher) {
             // 抽屉在底层（fix1 原抽屉：主题渐变波点背景、顶部搜索胶囊、

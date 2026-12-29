@@ -26,7 +26,7 @@ internal enum class SettingsPage(val title: String) {
     Home("设置"), Account("账号与 Token"), Data("数据管理"), Models("模型与服务商"),
     Theme("外观"), Font("字体大小"), Personalization("个性化"), Help("帮助与反馈"), Privacy("隐私与服务说明"),
     Language("语言"), Voice("系统语音"), Background("后台刷新"), Update("检查更新"), Summary("会话压缩"),
-    ThemeCenter("主题中心"), ThemeEditor("自定义主题"),
+    ThemeCenter("主题中心"), ThemeEditor("自定义主题"), BackgroundApps("后台应用在线"),
 }
 
 internal fun tokenText(value: Long): String = NumberFormat.getIntegerInstance().format(value)
@@ -72,6 +72,7 @@ fun SettingsUi(vm: AmoreViewModel, state: AppState, onClose: () -> Unit) {
             SettingsPage.Background -> BackgroundRefreshUi(vm, state)
             SettingsPage.Update -> UpdateUi()
             SettingsPage.Summary -> OperitSummarySettingsUi(vm, state)
+            SettingsPage.BackgroundApps -> BackgroundAppsUi()
             SettingsPage.Models, SettingsPage.ThemeCenter, SettingsPage.ThemeEditor -> Unit
         }
     }
@@ -166,8 +167,10 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
             IosSettingsRow(Icons.Outlined.Palette, "主题中心",
                 ThemeManager.config.themeName ?: "", index = 0, onClick = { open(SettingsPage.ThemeCenter) })
             IosSettingsRow(Icons.Outlined.AutoAwesome, "个性化", index = 2, onClick = { open(SettingsPage.Personalization) })
-            IosSettingsRow(Icons.Outlined.Refresh, "后台 App 刷新", tr("系统控制"), last = true,
+            IosSettingsRow(Icons.Outlined.Refresh, "后台 App 刷新", tr("系统控制"),
                 index = 1, onClick = { open(SettingsPage.Background) })
+            IosSettingsRow(Icons.Outlined.Apps, "后台应用在线", last = true,
+                index = 0, onClick = { open(SettingsPage.BackgroundApps) })
         }
       }
       item { IosSettingsGroup("语音") {

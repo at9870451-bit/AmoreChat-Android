@@ -339,8 +339,8 @@ private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: (
                         value = value.copy(voiceId = voiceId)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) { Text(tr("主动语音"))
-                            Text(tr("回复后按频率自动用音色朗读（静音时不播）。"),
+                        Column(Modifier.weight(1f)) { Text(tr("语音输出（主动语音）"))
+                            Text(tr("关闭后该人设只回文字：全局「AI语音回复」开着也不合成语音条、不自动朗读。开启后全局开则每条语音，全局关则按下方频率。"),
                                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         Switch(checked = value.proactiveVoice,
                             onCheckedChange = { value = value.copy(proactiveVoice = it) })
@@ -420,8 +420,8 @@ private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: (
                     }
                     HorizontalDivider()
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) { Text(tr("锁手机"))
-                            Text(tr("开启并保存后，除了 AmoreChat 和下面勾选能打开的 App，打开其他 App 会自动返回 AmoreChat。需要使用情况权限和悬浮窗权限；系统设置放行，方便回去关权限。"),
+                        Column(Modifier.weight(1f)) { Text(tr("给 TA 锁手机的权利"))
+                            Text(tr("开启只是授权，不会立刻锁手机。保存后由 TA 自己决定锁不锁、锁多久：TA 决定锁了，锁定期内打开未勾选的其他 App 才会被拦回 AmoreChat，到期自动解开，TA 也能提前解锁。需要使用情况权限和悬浮窗权限；系统设置放行，方便回去关权限。主聊天里要选中这个人设，TA 才知道自己有这个权利（会话自主聊天不受影响）。"),
                                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         Switch(checked = value.phoneLockEnabled, onCheckedChange = { on ->
                             value = value.copy(phoneLockEnabled = on)
@@ -434,7 +434,7 @@ private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: (
                     if (value.phoneLockEnabled) {
                         val usageOk = PhoneLock.hasUsageAccess(context)
                         val overlayOk = android.provider.Settings.canDrawOverlays(context)
-                        Text(tr(if (usageOk && overlayOk) "两项权限已开，保存后立即生效。关掉开关并保存即可解锁。"
+                        Text(tr(if (usageOk && overlayOk) "两项权限已开。保存后等 TA 决定，不会立刻锁；关掉开关并保存会立刻解锁并收回权利。"
                             else "权限还没开齐：使用情况${if (usageOk) "已开" else "未开"}，悬浮窗${if (overlayOk) "已开" else "未开"}。"),
                             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (!usageOk) OutlinedButton(onClick = { PhoneLock.openUsageSettings(context) }) {
@@ -447,7 +447,7 @@ private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: (
                             Text(tr("勾选能打开的 App（已选 ${value.phoneLockAllowedPackages.size} 个）"))
                         }
                         if (value.phoneLockAllowedPackages.isEmpty())
-                            Text(tr("未勾选任何 App：除 AmoreChat 外全部锁住。"),
+                            Text(tr("未勾选任何 App：TA 锁手机期间，除 AmoreChat 外全部拦住。"),
                                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -473,7 +473,7 @@ private fun AllowedAppsDialog(selected: List<String>, onDismiss: () -> Unit,
         title = { Text(tr("勾选能打开的 App")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(tr("勾选的 App 锁手机时也能打开，其余打开就返回 AmoreChat。系统设置始终放行。"),
+                Text(tr("勾选的 App 在 TA 锁手机期间也能打开，其余打开会被拦回 AmoreChat。TA 没锁时都不拦。系统设置始终放行。"),
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(query, { query = it }, label = { Text(tr("搜索 App")) },
                     singleLine = true, modifier = Modifier.fillMaxWidth())

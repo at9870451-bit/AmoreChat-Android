@@ -15,23 +15,23 @@ import kotlinx.coroutines.withContext
 
 /** 记忆网图卡片（聊天里 AI 发 [[记忆网]] 标记时出现，点开看 HTML 网图）。 */
 @Composable
-internal fun MemoryNetCard(sessions: List<ChatSession>, personaName: String?,
+internal fun MemoryNetCard(sessions: List<ChatSession>, personaName: String?, personaId: String? = null,
                            modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     OutlinedButton(onClick = { open = true },
         modifier = modifier.heightIn(min = 48.dp)) {
         Text("记忆网图")
     }
-    if (open) MemoryNetDialog(sessions, personaName) { open = false }
+    if (open) MemoryNetDialog(sessions, personaName, personaId) { open = false }
 }
 
 /** 全屏 HTML 记忆网图：本机生成、无外链、禁文件访问。 */
 @Composable
-internal fun MemoryNetDialog(sessions: List<ChatSession>, personaName: String?,
+internal fun MemoryNetDialog(sessions: List<ChatSession>, personaName: String?, personaId: String? = null,
                              onClose: () -> Unit) {
-    val html by produceState<String?>(null, sessions, personaName) {
+    val html by produceState<String?>(null, sessions, personaName, personaId) {
         value = withContext(Dispatchers.Default) {
-            MemoryNet.html(sessions, personaName.orEmpty())
+            MemoryNet.html(sessions, personaName.orEmpty(), personaId = personaId)
         }
     }
     Dialog(onDismissRequest = onClose,

@@ -366,15 +366,24 @@ class HttpAmoreApi internal constructor(private val server: OkHttpClient, privat
         useCall(server.newCall(b.build())) { response ->
             if (!response.isSuccessful) throw responseFailure(response.code, response.header("Content-Type"), "", true)
             val body = response.body ?: throw localFailure("protocol")
+            val limit = minOf(maxOf(item.sizeBytes, 1L), 64L * 1024 * 1024)
+            var total = 0L
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
             body.byteStream().use { input ->
                 destination.outputStream().buffered().use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
                         val n = input.read(buffer); if (n < 0) break
+                        total += n
+                        if (total > limit) throw localFailure("too_large")
+                        digest.update(buffer, 0, n)
                         output.write(buffer, 0, n)
                     }
                 }
             }
+            if (item.sha256.isNotBlank() &&
+                digest.digest().joinToString("") { "%02x".format(it) } != item.sha256.lowercase())
+                throw localFailure("protocol")
         }
     }
 
@@ -799,10 +808,10 @@ internal suspend fun chatBody(request: ChatRequest, media: File, persona: String
         }
         if (message.role !in setOf("user", "assistant")) continue
         if (message.role == "assistant" && message.content.isBlank()) continue
-        if (message.role != "user" && message.attachments.any { !it.localOnly }) throw localFailure("attachment")
+        if (message.role != "user") { /* 助手/导入附件不回传，避免导入会话每轮报错 */ }
         val text = StringBuilder(message.content)
         val images = JSONArray()
-        for (attachment in message.attachments) {
+        for (attachment in if (message.role == "user") message.attachments else emptyList()) {
             if (attachment.localOnly && !isExtractableDocument(attachment)) continue
             if (attachment.missing && attachment.text.isEmpty()) {
                 text.append("\n[历史附件：").append(attachment.name.take(200)).append("；原件缺失，未发送附件内容。]")

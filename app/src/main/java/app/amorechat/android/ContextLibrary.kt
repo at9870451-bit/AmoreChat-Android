@@ -57,7 +57,7 @@ data class PersonaProfile(
     /** 会话自主聊天：开启后按频率主动往主会话发消息（与小手机自主分开计时）。 */
     val autonomousChatEnabled: Boolean = false,
     val autonomousChatInterval: AutonomousInterval = AutonomousInterval.THREE_HOURS,
-    /** 锁手机：开启后打开其他 App 自动返回 AmoreChat（需使用情况+悬浮窗权限）。 */
+    /** 锁手机权利：开启只是授权 TA 决定锁不锁，不会立刻锁（需使用情况+悬浮窗权限）。 */
     val phoneLockEnabled: Boolean = false,
     /** 锁手机白名单：勾选后可打开的 App 包名（空=除 AmoreChat/系统设置外全锁）。 */
     val phoneLockAllowedPackages: List<String> = emptyList(),
@@ -65,10 +65,27 @@ data class PersonaProfile(
     val engineEnabled: Boolean = true,
 )
 
+/**
+ * 人设语音输出总闸：选中人设且其「主动语音」关闭时，该人设只回文字——
+ * 全局「AI语音回复」开着也不合成语音条、不自动朗读（fix29 修关闭仍输出）。
+ * 人设开启时：全局开 = 每条语音；全局关 = 按人设频率触发。
+ * 没选中人设时只看全局开关。
+ */
+fun personaVoiceHit(persona: PersonaProfile?, globalEveryReply: Boolean, roll: Double): Boolean =
+    if (persona == null) globalEveryReply
+    else persona.proactiveVoice &&
+        (globalEveryReply || roll < persona.proactiveVoiceFrequency.probability)
+
+/** 人设是否允许自动语音输出（合成/朗读前的复查，不含频率抽签）。 */
+fun personaVoiceOutputAllowed(persona: PersonaProfile?): Boolean =
+    persona?.proactiveVoice ?: true
+
 data class ContextLibrary(
     val personas: List<PersonaProfile> = emptyList(),
     val worldBooks: List<WorldBook> = emptyList(),
     val selectedPersonaId: String = "",
+    /** 原始 JSON 解码失败：禁止用空库覆盖原数据。 */
+    val decodeFailed: Boolean = false,
 ) {
     val selectedPersona: PersonaProfile? get() = personas.firstOrNull { it.id == selectedPersonaId }
 
@@ -106,7 +123,8 @@ data class ContextLibrary(
      * .personaEngine 在请求层注入。引擎关时保持旧行为（世界书全文+回忆检索）。
      */
     fun injectionText(query: String, sessions: List<ChatSession>, currentSessionId: String, now: Long,
-                      engineEnabled: Boolean = false): String? {
+                      engineEnabled: Boolean = false,
+                      includePhoneLock: Boolean = false): String? {
         val parts = mutableListOf<String>()
         selectedPersona?.let { p ->
             val block = StringBuilder()
@@ -123,12 +141,22 @@ data class ContextLibrary(
                     else "人设（${p.globalInjectionType.label}）"
                 parts.add("【$label】\n${block.toString().trim()}")
             }
+            // 锁手机权利只注入能执行决定的路径（主聊天/会话自主聊天/查手机回复），
+            // 假微信/笔记/日记/动态不注入，避免标记漏进那些内容又不执行。
+            if (includePhoneLock && p.phoneLockEnabled) {
+                parts.add("【锁手机权利】\n主人把锁手机的权利给了你：这不代表现在已经锁了，" +
+                    "打开其他 App 也不会自动锁。只有你自己决定要锁时，才在回复里单独一行写 " +
+                    "[[锁手机:分钟]]（5 到 60 分钟，你定；不写分钟默认 10 分钟），" +
+                    "App 收到标记才真正锁：锁定期内打开未放行的其他 App 会被拦回 AmoreChat，" +
+                    "到期自动解开。你想提前解开时单独一行写 [[解锁手机]]。" +
+                    "不要每条都锁，也不要嘴上说锁了却不写标记；写了标记就配一句话告诉主人为什么锁、锁多久。")
+            }
             if (p.appendTime) {
                 val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.getDefault()).format(Date(now))
                 parts.add("【当前时间】\n$time")
             }
             if (!engineEnabled && p.memoryEnabled && p.recallPast && p.memoryCount > 0) {
-                val memories = recall(query, sessions, currentSessionId, p.memoryCount.coerceIn(1, 50))
+                val memories = recall(query, sessions.filter { it.personaId == p.id }, currentSessionId, p.memoryCount.coerceIn(1, 50))
                 if (memories.isNotEmpty()) parts.add("【长期记忆（来自本机过去对话）】\n${memories.joinToString("\n\n")}")
             }
         }
@@ -137,8 +165,10 @@ data class ContextLibrary(
             // 不再只带最新 20 条；图在聊天 [[记忆网]] 标记/设置页由 HTML 呈现。
             val recentForNet = sessions.firstOrNull { it.id == currentSessionId }
                 ?.messages?.takeLast(4)?.joinToString("\n") { it.content }.orEmpty()
-            MemoryNet.injectionText(query + "\n" + recentForNet, sessions,
-                selectedPersona?.name.orEmpty())?.let { parts.add(it) }
+            if (selectedPersona?.memoryEnabled == true)
+                MemoryNet.injectionText(query + "\n" + recentForNet,
+                    sessions.filter { it.personaId == selectedPersona?.id },
+                    selectedPersona?.name.orEmpty(), currentSessionId)?.let { parts.add(it) }
             // 世界书：常驻优先、关键词按本轮+最近对话相关性排序，正文有上限，
             // 超限条目列索引不静默丢弃（见 PersonaEngine.worldBookText）。
             val recent = sessions.firstOrNull { it.id == currentSessionId }
@@ -198,9 +228,14 @@ data class ContextLibrary(
         fun decode(raw: String?): ContextLibrary = runCatching {
             if (raw.isNullOrBlank()) return@runCatching ContextLibrary()
             val root = JSONObject(raw)
+            // 结构损坏必须整库判失败，禁止静默丢条目后保存覆盖原数据。
+            if ((root.has("personas") && root.optJSONArray("personas") == null) ||
+                (root.has("worldBooks") && root.optJSONArray("worldBooks") == null) ||
+                (root.has("selectedPersonaId") && root.opt("selectedPersonaId") !is String))
+                error("context library corrupt")
             val personas = root.optJSONArray("personas")?.let { a ->
-                (0 until a.length()).mapNotNull { i ->
-                    val o = a.optJSONObject(i) ?: return@mapNotNull null
+                (0 until a.length()).map { i ->
+                    val o = a.optJSONObject(i) ?: error("persona corrupt")
                     PersonaProfile(
                         id = o.optString("id").ifBlank { newId() }, name = o.optString("name"),
                         description = o.optString("description"), basic = o.optString("basic"),
@@ -234,15 +269,17 @@ data class ContextLibrary(
                 }
             }.orEmpty()
             val books = root.optJSONArray("worldBooks")?.let { a ->
-                (0 until a.length()).mapNotNull { i ->
-                    val o = a.optJSONObject(i) ?: return@mapNotNull null
+                (0 until a.length()).map { i ->
+                    val o = a.optJSONObject(i) ?: error("world book corrupt")
                     WorldBook(o.optString("id").ifBlank { newId() }, o.optString("name"),
                         o.optString("description"), o.optString("content"), o.optBoolean("enabled", true),
                         o.optString("keywords"), o.optBoolean("constant", true))
                 }
             }.orEmpty()
+            if (personas.map { it.id }.distinct().size != personas.size ||
+                books.map { it.id }.distinct().size != books.size) error("duplicate id")
             val selected = root.optString("selectedPersonaId").takeIf { id -> personas.any { it.id == id } }.orEmpty()
             ContextLibrary(personas, books, selected)
-        }.getOrDefault(ContextLibrary())
+        }.getOrElse { ContextLibrary(decodeFailed = !raw.isNullOrBlank()) }
     }
 }

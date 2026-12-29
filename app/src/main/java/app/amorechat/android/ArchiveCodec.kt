@@ -147,7 +147,8 @@ object ArchiveCodec {
         return ChatSession(Wire.id(s), Wire.string(s, "title", "新对话"), messages,
             Wire.long(s, "updatedAt", 0), Wire.string(s, "draft"), Wire.bool(s, "pinned", false),
             runCatching { readCompaction(s) }.getOrNull(), Wire.list(s, "draftAttachments").map(::readAttachment),
-            Wire.string(s, "marketPrompt").takeIf { it.isNotBlank() }, Wire.bool(s, "isEditSnapshot", false))
+            Wire.string(s, "marketPrompt").takeIf { it.isNotBlank() }, Wire.bool(s, "isEditSnapshot", false),
+            Wire.string(s, "personaId"))
     }
 
     private fun readAttachment(raw: Any): Attachment {
@@ -175,7 +176,7 @@ object ArchiveCodec {
         }
         return ReplyVersion(Wire.string(m, "content"), Wire.string(m, "reasoning"), Wire.long(m, "createdAt", 0), status,
             if (rawStatus == "streaming") INTERRUPTED else Wire.string(m, "failure"), attachments, sources,
-            readVote(m), Wire.long(m, "reasoningMillis", 0).also { if (it < 0) Wire.fail("archive_corrupt") })
+            readVote(m), Wire.long(m, "reasoningMillis", 0).also { if (it < 0) Wire.fail("archive_corrupt") }, Wire.bool(m, "voiceReply", false))
     }
 
     internal fun readVote(m: JSONObject): Int = Wire.long(m, "vote", 0).also {
@@ -274,6 +275,7 @@ object ArchiveCodec {
         }))
         .put("marketPrompt", s.marketPrompt ?: JSONObject.NULL)
         .apply { if (s.isEditSnapshot) put("isEditSnapshot", true) }
+        .put("personaId", s.personaId)
         .put("messages", Wire.array(s.messages.map { m ->
             reply(m.replyVersion(), portable).put("id", m.id).put("role", m.role).put("voiceReply", m.voiceReply).apply {
                 if (m.otherReplyVersions.isNotEmpty() || m.replyVersionIndex != 0) {
@@ -286,7 +288,7 @@ object ArchiveCodec {
     private fun reply(v: ReplyVersion, portable: Boolean): JSONObject = JSONObject()
         .put("content", v.content).put("reasoning", v.reasoning)
         .put("createdAt", v.createdAt).put("status", v.status).put("failure", v.failure)
-        .put("vote", v.vote).put("reasoningMillis", v.reasoningMillis)
+        .put("vote", v.vote).put("reasoningMillis", v.reasoningMillis).put("voiceReply", v.voiceReply)
         .put("sources", Wire.array(v.sources.map { JSONObject().put("title", it.title).put("url", it.url) }))
         .put("attachments", Wire.array(v.attachments.map { a ->
             JSONObject().put("id", a.id).put("name", a.name).put("mime", a.mime)

@@ -61,7 +61,8 @@ internal fun OperitSummarySettingsUi(vm: AmoreViewModel, state: AppState) {
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("查看记忆网图（HTML）") }
         Text("记忆网由本机从会话提取关键记忆节点与关联，每轮按话题相关性召回注入；聊天里让 AI 发记忆网图也会出图。只在本机生成，不上传。")
         if (memoryNetOpen) MemoryNetDialog(state.sessions,
-            ContextLibrary.decode(state.preferences.contextJson).selectedPersona?.name) {
+            ContextLibrary.decode(state.preferences.contextJson).selectedPersona?.name,
+            ContextLibrary.decode(state.preferences.contextJson).selectedPersona?.id) {
             memoryNetOpen = false }
         }
         HorizontalDivider()

@@ -7,7 +7,7 @@ import java.util.UUID
 const val BACKEND_ORIGIN = "https://ww.uc0.cn"
 const val BACKUP_BACKEND_ORIGIN = "https://www.daykai.asia"
 const val API_BACKEND_ORIGIN = "https://api.daykai.asia"
-const val APP_VERSION = "0.1.87"
+const val APP_VERSION = "0.2.5"
 fun newId(): String = UUID.randomUUID().toString()
 
 @Immutable
@@ -38,6 +38,7 @@ data class ReplyVersion(
     val content: String, val reasoning: String, val createdAt: Long,
     val status: String, val failure: String, val attachments: List<Attachment>,
     val sources: List<WebSource>, val vote: Int, val reasoningMillis: Long,
+    val voiceReply: Boolean = false,
 )
 @Immutable
 data class WebSource(val title: String, val url: String)
@@ -49,6 +50,8 @@ data class ChatSession(
     val compaction: CompactionState? = null, val draftAttachments: List<Attachment> = emptyList(),
     val marketPrompt: String? = null,
     val isEditSnapshot: Boolean = false,
+    /** 会话所属人设；空=旧存档未归属，记忆注入时不跨人设使用。 */
+    val personaId: String = "",
 )
 @Immutable
 data class CompactionState(val summary: String, val coveredIds: List<String>, val digest: String, val lastUserId: String,
