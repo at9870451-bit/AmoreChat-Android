@@ -1010,7 +1010,7 @@ class AmoreViewModel private constructor(application: Application,
         val mood = listOf("撒娇","傲娇","逗他","温柔","坏笑","困倦","吃醋","宠溺").random()
         generate(session.id, history,
             hiddenTrigger = ChatMessage(role = "user",
-                content = "（小人互动）对方$action。以你的人设$mood地回一句，20字内，每次换说法，别提系统/隐藏消息。"),
+                content = "（小人互动）对方${action}。以你的人设${mood}地回一句，20字内，每次换说法，别提系统/隐藏消息。"),
             fallbackContent = fallback)
         return true
     }
