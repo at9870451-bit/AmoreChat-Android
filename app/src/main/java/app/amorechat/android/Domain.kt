@@ -138,6 +138,8 @@ data class Preferences(
     val announcementsRead: String = "",
     /** 人设引擎全局开关（活人感+记忆短版注入），默认开启，设置里可关。 */
     val personaEngine: Boolean = true,
+    /** 通知模式：自主动态/回复完成走系统通知栏（安卓无灵动岛，用高优先级悬浮通知）。默认开。 */
+    val notifications: Boolean = true,
 )
 data class Archive(
     val sessions: List<ChatSession> = emptyList(), val models: List<ModelProfile> = emptyList(),
@@ -164,6 +166,9 @@ data class AppState(
     val autonomousBanner: AutonomousBanner? = null,
     /** 跳进小手机指定页的深链（横幅点开时设置，PhoneScreen 消费）。 */
     val phoneDeepLink: PhoneDeepLink? = null,
+    /** AI 想检查用户小手机的待确认请求（人设 id/名），弹窗同意/拒绝。 */
+    val phoneCheckPersonaId: String = "",
+    val phoneCheckPersonaName: String = "",
 ) {
     val current: ChatSession? get() = sessions.firstOrNull { it.id == currentSessionId }
     val allModels: List<ModelProfile> get() = serverModels + models

@@ -51,7 +51,7 @@ object ArchiveCodec {
                 .put("language", p.language).put("voiceName", p.voiceName).put("muted", p.muted)
                 .put("backgroundRefresh", p.backgroundRefresh).put("selectedServerModel", p.selectedServerModel).put("contextJson", p.contextJson).put("summaryJson", p.summaryJson).put("themeAmbient", p.themeAmbient)
                 .put("remoteVoiceId", p.remoteVoiceId).put("announcementsRead", p.announcementsRead)
-                .put("personaEngine", p.personaEngine))
+                .put("personaEngine", p.personaEngine).put("notifications", p.notifications))
             .apply { if (portable) put("notice", "仅含文字与附件缺失标记，不含原图、附件原件、头像、账号缓存或凭据。") }
     }
 
@@ -115,7 +115,7 @@ object ArchiveCodec {
             Wire.string(p, "language", "zh-Hans"), Wire.string(p, "voiceName"), Wire.bool(p, "muted", true),
             Wire.bool(p, "backgroundRefresh", false),Wire.string(p,"selectedServerModel",""),Wire.string(p,"contextJson",""),Wire.string(p,"summaryJson",""),Wire.bool(p,"themeAmbient",true),
             Wire.string(p,"remoteVoiceId",""),Wire.string(p,"announcementsRead",""),
-            Wire.bool(p,"personaEngine",true))
+            Wire.bool(p,"personaEngine",true),Wire.bool(p,"notifications",true))
         return Archive(sessions, models, Wire.string(root, "selectedSessionId"), preferences)
     }
 

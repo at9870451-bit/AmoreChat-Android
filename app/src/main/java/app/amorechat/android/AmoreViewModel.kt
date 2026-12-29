@@ -234,8 +234,37 @@ class AmoreViewModel private constructor(application: Application,
 
     private fun refreshAutonomousBanner() {
         val pending = AutonomousStore(getApplication()).pendingBanner() ?: return
-        if (mutable.value.autonomousBanner?.at != pending.at)
+        if (mutable.value.autonomousBanner?.at != pending.at) {
             mutable.update { it.copy(autonomousBanner = pending) }
+            // 通知模式：自主动态走系统通知栏/悬浮横幅（安卓无灵动岛）。
+            if (mutable.value.preferences.notifications)
+                AmoreNotifications.notify(getApplication(), "AmoreChat", pending.text)
+        }
+    }
+
+    /** AI 想检查用户小手机：弹窗等用户同意/拒绝（每人设每天最多问一次）。 */
+    fun maybeRequestPhoneCheck(persona: PersonaProfile?) {
+        persona ?: return
+        if (mutable.value.phoneCheckPersonaId.isNotBlank()) return
+        val prefs = getApplication<Application>()
+            .getSharedPreferences("amore_phone_check", android.content.Context.MODE_PRIVATE)
+        val day = java.text.SimpleDateFormat("yyyyMMdd", Locale.CHINA)
+            .format(java.util.Date())
+        if (prefs.getString("asked_${persona.id}", "") == day) return
+        prefs.edit().putString("asked_${persona.id}", day).apply()
+        mutable.update { it.copy(phoneCheckPersonaId = persona.id,
+            phoneCheckPersonaName = persona.name.ifBlank { "TA" }) }
+    }
+
+    fun resolvePhoneCheck(agree: Boolean) {
+        val name = mutable.value.phoneCheckPersonaName.ifBlank { "TA" }
+        val id = mutable.value.phoneCheckPersonaId
+        mutable.update { it.copy(phoneCheckPersonaId = "", phoneCheckPersonaName = "") }
+        if (agree) {
+            mutable.update { it.copy(phoneDeepLink =
+                PhoneDeepLink("home", mine = true, personaId = id)) }
+            notice("已同意，$name 正在看你的小手机。")
+        } else notice("已拒绝，$name 看不到你的小手机。")
     }
 
     fun dismissAutonomousBanner() {
@@ -370,6 +399,10 @@ class AmoreViewModel private constructor(application: Application,
     private fun proactiveAfterReply(sessionId: String, messageId: String, reply: String) {
         if (reply.isBlank()) return
         val persona = contextLibrary().selectedPersona ?: return
+        // AI 在回复里提出想看/检查用户小手机时，弹窗让用户同意或拒绝。
+        if (listOf("检查你的小手机", "看看你的小手机", "查你的小手机", "检查你的手机",
+                "看看你的手机", "查你的手机").any { it in reply })
+            maybeRequestPhoneCheck(persona)
         val voiceHit = persona.proactiveVoice && !mutable.value.preferences.muted &&
             kotlin.random.Random.nextDouble() < persona.proactiveVoiceFrequency.probability
         val imageHit = persona.proactiveImage &&
@@ -887,9 +920,11 @@ class AmoreViewModel private constructor(application: Application,
      * 生成中不触发。返回是否真的触发（供小人气泡动画判断）。
      */
     fun pokeBuddy(): Boolean {
+        // 无当前会话时先建一个，避免小挂件连戳毫无反应（安卓挂件不互动修复）。
+        if (mutable.value.current == null) newSession()
         val session = mutable.value.current ?: return false
         val now = System.currentTimeMillis()
-        if (mutable.value.generating || now - lastPokeAt < 8_000L) return false
+        if (mutable.value.generating || now - lastPokeAt < 3_000L) return false
         lastPokeAt = now
         val strip = ChatMessage(role = "system",
             content = "小人互动：对方刚才连续戳了你趴在输入栏上的像素小人（3下）")

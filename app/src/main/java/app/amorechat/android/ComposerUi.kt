@@ -291,7 +291,7 @@ private fun PokeBuddy(vm: AmoreViewModel, style: AmoreStyle?) {
         targetValue = if (excited) 1.35f else 0.6f,
         animationSpec = tween(260, easing = FastOutSlowInEasing), label = "pokeBang")
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.size(40.dp).testTag("composer.poke.buddy")
+        Box(Modifier.size(48.dp).testTag("composer.poke.buddy")
             .clip(RoundedCornerShape(percent = 50))
             .clickable {
                 wiggle++
@@ -306,7 +306,13 @@ private fun PokeBuddy(vm: AmoreViewModel, style: AmoreStyle?) {
                         bubble = "等一下嘛"
                         excited = false
                     }
-                } else taps = recent
+                } else {
+                    taps = recent
+                    // 每戳一下都有气泡+弹跳反馈，连戳 3 下触发互动，
+                    // 不再出现安卓挂件戳了没反应的情况。
+                    bubble = if (recent.size == 1) "嗯？" else "再戳一下"
+                    excited = recent.size == 2
+                }
             },
             contentAlignment = Alignment.BottomCenter) {
             PixelBuddy(buddyCategory,

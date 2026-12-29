@@ -68,6 +68,56 @@ internal object ContextJson {
         return name.take(120) to readable(o)
     }
 
+    /** 导入文件自动识别结果：名字/简介/正文/标签/性别，表单自动填入。 */
+    data class Imported(val name: String, val description: String, val body: String,
+                        val tags: List<String> = emptyList(), val gender: String = "")
+
+    /**
+     * txt/md/docx/pdf 纯文本或 JSON 角色卡/世界书统一识别：
+     * 名字取 JSON name / 一级标题 / 首行【人设】X / 文件名；
+     * 简介取「简介：」行或首段；标签/性别取对应行；正文保留全文。
+     */
+    fun imported(fileName: String, raw: String): Imported {
+        val fallback = fileName.substringBeforeLast('.').trim()
+            .removeSuffix("副本").trim().take(80)
+        persona(raw)?.let { p ->
+            if (p.name.isNotBlank() || p.basic.isNotBlank() || p.description.isNotBlank())
+                return Imported(p.name.ifBlank { fallback }, p.description,
+                    listOf(p.basic, p.systemPrompt, p.instruction)
+                        .filter { it.isNotBlank() }.joinToString("\n\n"))
+        }
+        val text = raw.trim()
+        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        fun field(vararg keys: String): String = lines.firstNotNullOfOrNull { line ->
+            keys.firstNotNullOfOrNull { key ->
+                line.removePrefix("$key：").removePrefix("$key:")
+                    .takeIf { it != line }?.trim()?.takeIf { it.isNotBlank() }
+            }
+        }.orEmpty()
+        val bracketName = lines.firstOrNull()?.let {
+            Regex("【(?:人设|世界书)】\\s*(.+)").find(it)?.groupValues?.get(1)?.trim()
+        }.orEmpty()
+        val heading = lines.firstOrNull { it.startsWith("#") }
+            ?.trim('#', ' ', '《', '》')?.takeIf { it.length in 1..40 }.orEmpty()
+        val name = field("名称", "名字", "人设名", "世界书名")
+            .ifBlank { bracketName }.ifBlank { heading }.ifBlank { fallback }
+        val description = field("简介", "介绍", "描述", "一句话介绍")
+            .ifBlank { lines.firstOrNull { it.length in 8..160 && !it.startsWith("#") &&
+                !it.startsWith("【") && "：" !in it.take(8) }.orEmpty() }
+            .take(500)
+        val tags = field("标签", "tags").split('、', ',', '，', '/', ' ')
+            .map { it.trim() }.filter { it.isNotBlank() }.distinct().take(12)
+        val genderRaw = field("性别")
+        val gender = when {
+            genderRaw.startsWith("男") -> "男"
+            genderRaw.startsWith("女") -> "女"
+            else -> ""
+        }
+        // 世界书 JSON 条目展开成正文；纯文本保留全文不截断。
+        val body = if (root(raw) != null) world(raw, fallback).second.ifBlank { text } else text
+        return Imported(name.take(120), description, body, tags, gender)
+    }
+
     fun readable(raw: String): String {
         val o = root(raw) ?: return raw
         val persona = persona(raw)

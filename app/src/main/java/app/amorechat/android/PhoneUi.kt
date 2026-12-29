@@ -219,7 +219,13 @@ internal fun PhoneScreen(vm: AmoreViewModel, state: AppState, onOpenPersona: () 
             }
         }
         Column(Modifier.fillMaxSize()) {
-            PhoneOwnerSwitch(mine = mine, style = style, onSelect = { mine = it; route = "home" })
+            // 子页（小手机 app）全屏：不显示顶部切换栏，内容占满全面屏。
+            if (!unlocked || route == "home")
+                PhoneOwnerSwitch(mine = mine, style = style, onSelect = {
+                    mine = it; route = "home"
+                    // 切到 TA 小手机时，TA 可能想检查你的小手机（弹窗同意/拒绝）。
+                    if (!it) vm.maybeRequestPhoneCheck(persona)
+                })
             if (!unlocked) {
                 PhoneLockScreen(mine = mine, personaName = persona?.name.orEmpty(), style = style,
                     progress = unlockProgress,
@@ -486,28 +492,8 @@ private fun PhoneDesktop(vm: AmoreViewModel, mine: Boolean, personaName: String,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
             Spacer(Modifier.height(4.dp))
         }
-        // 底部玻璃 dock
-        Box(Modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 10.dp),
-            contentAlignment = Alignment.Center) {
-            Row(Modifier.fillMaxWidth()
-                .then(style?.let { Modifier.amoreGlass(it, 28.dp, AmoreShapeKind.ROUND, elevation = 10.dp) }
-                    ?: Modifier.amoreGlass(MaterialTheme.colorScheme.surfaceContainer, 28.dp, elevation = 10.dp))
-                .padding(horizontal = 18.dp, vertical = 10.dp).testTag("phone.dock"),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically) {
-                listOf(
-                    DeskIcon(if (mine) "diary" else "taDiary", "日记", Icons.Outlined.MenuBook),
-                    DeskIcon("todo", "待办", Icons.Outlined.CheckCircleOutline),
-                    DeskIcon("music", "音乐", Icons.Outlined.LibraryMusic),
-                    DeskIcon("aiEdit", "让AI改", Icons.Outlined.AutoAwesome),
-                ).forEachIndexed { index, desk ->
-                    DeskIconCell(desk.label, desk.icon, index + 2, style, Modifier.width(62.dp),
-                        dock = true) {
-                        if (desk.route == "aiEdit") onAiEdit() else onOpen(desk.route)
-                    }
-                }
-            }
-        }
+        // 底部 app 栏已去掉（太占位置），功能都在桌面图标网格里。
+
     }
 }
 
@@ -547,7 +533,11 @@ private fun ClockWidget(vm: AmoreViewModel, style: AmoreStyle?) {
                 if (recent.size >= 3) {
                     taps = emptyList()
                     bubble = if (vm.pokeBuddy()) listOf("戳三下干嘛", "嗯？").random() else "等一下嘛"
-                } else taps = recent
+                } else {
+                    taps = recent
+                    // 每戳一下都有气泡反馈，不再连戳没反应。
+                    bubble = if (recent.size == 1) "嗯？" else "再戳一下"
+                }
             }, contentAlignment = Alignment.Center) {
             PixelBuddy(style?.category ?: renderTheme().aiMascotCategory,
                 Modifier.size(width = 50.dp, height = 58.dp).graphicsLayer {
@@ -648,8 +638,9 @@ private fun PhoneSubPage(vm: AmoreViewModel, route: String, mine: Boolean, perso
                 color = style?.text ?: MaterialTheme.colorScheme.onBackground,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 6.dp),
+        Column(Modifier.fillMaxSize()
+            .then(if (aiApp != null) Modifier else Modifier.verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 6.dp)),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             when {
                 aiApp != null -> AiAppPage(vm, aiApp, persona, style, store, reloadKey, initialContact)
@@ -693,7 +684,7 @@ private fun PhoneSubPage(vm: AmoreViewModel, route: String, mine: Boolean, perso
                 route == "music" -> MusicPage(style, store)
                 else -> PlaceholderPage(route, style)
             }
-            Spacer(Modifier.height(10.dp))
+            if (aiApp == null) Spacer(Modifier.height(10.dp))
         }
     }
 }
@@ -1386,12 +1377,21 @@ private fun aiItems(app: MiniPhoneApp): List<AiItem> {
 private fun AiAppPage(vm: AmoreViewModel, app: MiniPhoneApp, persona: PersonaProfile?,
                       style: AmoreStyle?, store: PhoneStore,
                       reloadKey: Long = 0L, initialContact: String = "") {
-    when (app.type) {
-        "wechat", "chat" -> AiChatListPage(vm, app, persona, style, store, reloadKey, initialContact)
-        "weather" -> AiWeatherPage(app, style)
-        "date", "calendar" -> AiDatePage(app, style)
-        "note", "notes" -> AiNotePage(vm, app, persona, style, store, reloadKey)
-        else -> AiGenericPage(vm, app, style, store)
+    if (app.type in setOf("wechat", "chat")) {
+        AiChatListPage(vm, app, persona, style, store, reloadKey, initialContact)
+    } else {
+        // 其余 app 同样全屏铺满，内容区自己滚动，不再是居中一张小卡。
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            when (app.type) {
+                "weather" -> AiWeatherPage(app, style)
+                "date", "calendar" -> AiDatePage(app, style)
+                "note", "notes" -> AiNotePage(vm, app, persona, style, store, reloadKey)
+                else -> AiGenericPage(vm, app, style, store)
+            }
+            Spacer(Modifier.height(10.dp))
+        }
     }
 }
 
@@ -1403,9 +1403,9 @@ private fun AiChatListPage(vm: AmoreViewModel, app: MiniPhoneApp, persona: Perso
                            reloadKey: Long = 0L, initialContact: String = "") {
     // 联系人来自 AI 建 app 时的条目或自主模式写入；没有时只给人设本人一个
     // 空会话入口（无假消息/假时间），点开真调模型聊天。
-    val items = aiItems(app).ifEmpty {
-        listOf(AiItem(persona?.name?.ifBlank { "TA" } ?: "TA", "", ""))
-    }
+    // 只留真人设一个会话，删掉 AI 建 app 时塞的假联系人（小明/阿May 等
+    // 内置示例内容一律不显示），消息只来自本机真实聊天记录。
+    val items = listOf(AiItem(persona?.name?.ifBlank { "TA" } ?: "TA", "点开聊天", ""))
     var openContact by remember(app.id, reloadKey) {
         mutableStateOf(items.firstOrNull { it.title == initialContact && initialContact.isNotBlank() })
     }
@@ -1414,7 +1414,9 @@ private fun AiChatListPage(vm: AmoreViewModel, app: MiniPhoneApp, persona: Perso
         AiWeChatConversation(vm, app, contact, persona, style, store, reloadKey) { openContact = null }
         return
     }
-    PhoneCard(style) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(horizontal = 16.dp, vertical = 8.dp)) {
+        PhoneCard(style) {
         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
             items.forEachIndexed { index, item ->
                 Row(Modifier.fillMaxWidth().clickable { openContact = item }
@@ -1446,6 +1448,7 @@ private fun AiChatListPage(vm: AmoreViewModel, app: MiniPhoneApp, persona: Perso
             }
             Text(tr("本机仿制页面 · 不是真微信，点会话就能和 AI 聊"), Modifier.padding(16.dp),
                 fontSize = 12.sp, color = style?.muted ?: MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         }
     }
 }
@@ -1515,7 +1518,8 @@ private fun AiWeChatConversation(vm: AmoreViewModel, app: MiniPhoneApp, contact:
             } finally { busy = false }
         }
     }
-    // 对话页顶栏：返回会话列表 + 联系人名
+    // 微信对话全屏：顶栏 + 消息区占满剩余高度滚动 + 输入栏贴底。
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
             Icon(Icons.Outlined.ArrowBack, tr("返回会话列表"),
@@ -1526,6 +1530,8 @@ private fun AiWeChatConversation(vm: AmoreViewModel, app: MiniPhoneApp, contact:
         if (busy) Text(tr("  对方正在输入…"), fontSize = 13.sp,
             color = style?.muted ?: MaterialTheme.colorScheme.onSurfaceVariant)
     }
+    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
     if (messages.isEmpty()) Text(
         tr("还没有消息。发一条，TA 会用当前模型真回复；开启自主模式后 TA 也会自己发来。"),
         fontSize = 13.sp, textAlign = TextAlign.Center,
@@ -1566,7 +1572,8 @@ private fun AiWeChatConversation(vm: AmoreViewModel, app: MiniPhoneApp, contact:
             Text(tr("重试"))
         }
     }
-    // 输入栏：玻璃胶囊 + 发送
+    } // 消息滚动区
+    // 输入栏：玻璃胶囊 + 发送，贴在全屏底部
     Row(Modifier.fillMaxWidth()
         .then(style?.let { Modifier.amoreGlass(it, 24.dp, AmoreShapeKind.ROUND) }
             ?: Modifier.amoreGlass(MaterialTheme.colorScheme.surfaceContainer, 24.dp))
@@ -1586,6 +1593,8 @@ private fun AiWeChatConversation(vm: AmoreViewModel, app: MiniPhoneApp, contact:
                 contentColor = style?.selectedFg ?: MaterialTheme.colorScheme.onPrimary)) {
             Text(tr("发送"))
         }
+    }
+    Spacer(Modifier.height(10.dp))
     }
 }
 
@@ -1882,7 +1891,15 @@ private fun AiPhoneEditDialog(vm: AmoreViewModel, style: AmoreStyle?,
                 val raw = vm.miniAppReply(listOf(
                     ChatMessage(role = "system", content = AI_PHONE_SYSTEM_PROMPT),
                     ChatMessage(role = "user", content = wish)))
-                onApps(parseAiPhoneApps(raw))
+                // 解析失败自动让模型按格式重发一次，不直接报失败让用户重试。
+                val apps = runCatching { parseAiPhoneApps(raw) }.getOrElse {
+                    val fixed = vm.miniAppReply(listOf(
+                        ChatMessage(role = "system", content = AI_PHONE_SYSTEM_PROMPT),
+                        ChatMessage(role = "user", content =
+                            "上次输出无法解析，请严格只输出 {\"apps\":[...]} JSON，不要解释。需求：$wish")))
+                    parseAiPhoneApps(fixed)
+                }
+                onApps(apps)
             } catch (cancel: CancellationException) { throw cancel }
             catch (e: Exception) {
                 error = e.message?.takeIf { it.isNotBlank() }

@@ -310,7 +310,7 @@ internal fun MarketScreen(vm: AmoreViewModel, state: AppState, onClose: () -> Un
         confirmButton = {},
         dismissButton = { TextButton(onClick = { uploadChooser = false }) { Text(tr("取消")) } })
     fileUploadUri?.let { uri ->
-        MarketUploadDialog(uri, limit, colors, onDismiss = { fileUploadUri = null },
+        MarketUploadDialog(vm, uri, limit, colors, onDismiss = { fileUploadUri = null },
             upload = { parsed, title, description -> vm.marketUpload(uri, parsed, title, description) }) {
             fileUploadUri = null; notice = tr("已上传到市场。"); reloadTick++
         }
@@ -732,6 +732,26 @@ private fun MarketUploadForm(vm: AmoreViewModel, state: AppState, kind: MarketKi
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var loginPrompt by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
+    // 从文件导入自动识别填入名字/简介/设定或条目/标签/性别。
+    val importPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            importing = true; error = ""
+            scope.launch {
+                runCatching { vm.importContextText(uri) }.onSuccess { (fileName, text) ->
+                    val parsed = ContextJson.imported(fileName, text)
+                    if (parsed.name.isNotBlank()) name = parsed.name
+                    if (parsed.description.isNotBlank()) intro = parsed.description.take(500)
+                    if (parsed.tags.isNotEmpty()) tags = parsed.tags
+                    if (parsed.gender.isNotBlank()) gender = parsed.gender
+                    if (kind == MarketKind.PERSONA) setting = parsed.body.take(20000)
+                    else entries = parsed.body.take(50000)
+                }.onFailure { error = it.message ?: tr("导入失败。") }
+                importing = false
+            }
+        }
+    }
     val signedIn = state.account != null
 
     fun assembledText(): String = if (kind == MarketKind.PERSONA) {
@@ -810,6 +830,14 @@ private fun MarketUploadForm(vm: AmoreViewModel, state: AppState, kind: MarketKi
                     Text(tr("上传需要登录账号。"), Modifier.weight(1f),
                         fontSize = 14.sp, color = colors.text)
                     TextButton(onClick = onOpenSettings) { Text(tr("去设置登录")) }
+                }
+                OutlinedButton(onClick = {
+                    runCatching { importPicker.launch("*/*") }
+                        .onFailure { error = tr("无法打开文件选择器。") }
+                }, enabled = !importing && !busy, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Outlined.UploadFile, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(tr(if (importing) "正在识别文件…" else "导入文件自动识别填入"))
                 }
                 MarketCoverPicker(coverUri, colors, onPick = { coverUri = it }, onError = { error = it })
                 MarketField(tr("名字"), name, { name = it }, colors, maxLength = 120,
@@ -1093,7 +1121,7 @@ private fun MarketDetailPage(vm: AmoreViewModel, state: AppState, item: MarketIt
 
 /** 原文件上传入口：选文件后填类型/标题/说明。 */
 @Composable
-private fun MarketUploadDialog(uri: Uri, limit: Long, colors: MarketColors, onDismiss: () -> Unit,
+private fun MarketUploadDialog(vm: AmoreViewModel, uri: Uri, limit: Long, colors: MarketColors, onDismiss: () -> Unit,
                                upload: suspend (MarketKind, String, String) -> MarketItem,
                                onUploaded: () -> Unit) {
     val context = LocalContext.current
@@ -1104,12 +1132,24 @@ private fun MarketUploadDialog(uri: Uri, limit: Long, colors: MarketColors, onDi
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     LaunchedEffect(uri) {
-        runCatching {
-            context.contentResolver.query(uri,
-                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                if (it.moveToFirst() && !it.isNull(0)) it.getString(0).substringBeforeLast('.') else ""
+        // 自动识别文件内容填入类型/标题/说明，不用手填。
+        runCatching { vm.importContextText(uri) }.onSuccess { (fileName, text) ->
+            val parsed = ContextJson.imported(fileName, text)
+            title = parsed.name.take(120)
+            description = parsed.description.take(1000)
+            kind = when {
+                "世界书" in text.take(200) || "条目内容" in text.take(500) -> MarketKind.WORLDBOOK
+                "人设" in text.take(200) || "人物设定" in text.take(500) -> MarketKind.PERSONA
+                else -> kind
             }
-        }.onSuccess { if (!it.isNullOrBlank()) title = it.take(120) }
+        }.onFailure {
+            runCatching {
+                context.contentResolver.query(uri,
+                    arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst() && !it.isNull(0)) it.getString(0).substringBeforeLast('.') else ""
+                }
+            }.onSuccess { if (!it.isNullOrBlank()) title = it.take(120) }
+        }
     }
     AlertDialog(onDismissRequest = { if (!busy) onDismiss() },
         shape = RoundedCornerShape(24.dp), containerColor = colors.card,

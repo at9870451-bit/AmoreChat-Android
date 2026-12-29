@@ -109,11 +109,12 @@ private fun WorldBookEditor(vm: AmoreViewModel, initial: WorldBook, onDismiss: (
             scope.launch {
                 runCatching { vm.importContextText(uri) }
                     .onSuccess { (name, text) ->
-                        val ext = name.substringAfterLast('.', "").lowercase()
-                        val parsed = if (ext == "json") ContextJson.world(text, name.substringBeforeLast('.').take(80)) else name.substringBeforeLast('.').take(80) to text
+                        // 自动识别填入：名字/简介/正文都从文件里认，不用手填。
+                        val parsed = ContextJson.imported(name, text)
                         value = value.copy(
-                            name = value.name.ifBlank { parsed.first.take(80) },
-                            content = parsed.second)
+                            name = parsed.name.ifBlank { value.name },
+                            description = parsed.description.ifBlank { value.description },
+                            content = parsed.body)
                     }
                     .onFailure { error = it.message ?: tr("导入失败。") }
                 importing = false
@@ -234,13 +235,18 @@ private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: (
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) scope.launch {
-            runCatching { vm.importContextText(uri) }.onSuccess { (_, text) ->
+            runCatching { vm.importContextText(uri) }.onSuccess { (fileName, text) ->
+                // txt/md/docx/pdf/json 都自动识别填入名字/简介/设定，
+                // 不再只认角色卡 JSON、其余文件直接报错。
                 val p = ContextJson.persona(text)
-                if (p == null) importError = tr("不是可识别的角色卡 JSON。")
-                else value = value.copy(
-                    name = p.name.ifBlank { value.name }, description = p.description.ifBlank { value.description },
-                    basic = p.basic.ifBlank { value.basic }, systemPrompt = p.systemPrompt.ifBlank { value.systemPrompt },
-                    instruction = p.instruction.ifBlank { value.instruction })
+                val parsed = ContextJson.imported(fileName, text)
+                value = value.copy(
+                    name = parsed.name.ifBlank { value.name },
+                    description = parsed.description.ifBlank { value.description },
+                    basic = parsed.body.ifBlank { value.basic },
+                    systemPrompt = p?.systemPrompt?.ifBlank { value.systemPrompt } ?: value.systemPrompt,
+                    instruction = p?.instruction?.ifBlank { value.instruction } ?: value.instruction)
+                importError = ""
             }.onFailure { importError = it.message ?: tr("导入失败。") }
         }
     }
@@ -266,7 +272,7 @@ private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: (
                     OutlinedTextField(value.basic, { value = value.copy(basic = it) },
                         label = { Text(tr("基础设置")) }, minLines = 6, modifier = Modifier.fillMaxWidth())
                     OutlinedButton(onClick = { runCatching { picker.launch("*/*") }.onFailure { importError = tr("无法打开文件选择器。") } }) {
-                        Icon(Icons.Outlined.UploadFile, null, Modifier.size(17.dp)); Spacer(Modifier.width(5.dp)); Text(tr("导入角色卡 JSON"))
+                        Icon(Icons.Outlined.UploadFile, null, Modifier.size(17.dp)); Spacer(Modifier.width(5.dp)); Text(tr("导入文件自动识别"))
                     }
                     if (importError.isNotBlank()) Text(importError, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                     Text(tr("全局注入类型"), fontWeight = FontWeight.SemiBold)

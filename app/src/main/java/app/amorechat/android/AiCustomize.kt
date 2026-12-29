@@ -12,6 +12,7 @@ import org.json.JSONObject
 /** 从模型回复里抠出第一个完整 JSON 对象（容忍代码围栏/前后废话）。 */
 internal fun extractJsonObject(raw: String): JSONObject? {
     val text = raw.replace("```json", " ").replace("```", " ")
+        .replace(Regex(",\\s*([}\\]])"), "$1") // 容忍模型多写的尾逗号
     var start = text.indexOf('{')
     while (start >= 0) {
         var depth = 0
@@ -57,18 +58,33 @@ internal data class MiniPhoneApp(
 
     companion object {
         fun fromJson(o: JSONObject): MiniPhoneApp? {
-            val name = o.optString("name").trim().take(12)
+            // 容忍模型字段别名：title/label 当 name，body/items 写在顶层等。
+            val name = o.optString("name").ifBlank { o.optString("title") }
+                .ifBlank { o.optString("label") }.trim().take(12)
             if (name.isBlank()) return null
             val content = when (val c = o.opt("content")) {
                 is JSONObject -> c
                 is String -> JSONObject().put("body", c.take(2000))
                 else -> JSONObject()
             }
+            if (!content.has("body")) o.optString("body").takeIf { it.isNotBlank() }
+                ?.let { content.put("body", it.take(2000)) }
+            if (!content.has("items")) o.optJSONArray("items")?.let { content.put("items", it) }
+            val rawType = o.optString("type").trim().lowercase()
+            // type 缺失/写错时按应用名推断，不再整批生成失败。
+            val type = when {
+                rawType in setOf("wechat", "chat", "weather", "date", "calendar", "note", "notes") -> rawType
+                "微信" in name || "聊天" in name -> "wechat"
+                "天气" in name -> "weather"
+                "日历" in name || "日期" in name -> "date"
+                "笔记" in name || "备忘" in name -> "note"
+                else -> "generic"
+            }
             return MiniPhoneApp(
                 id = o.optString("id").ifBlank { newId() },
                 name = name,
-                icon = o.optString("icon").trim().lowercase().take(24).ifBlank { "app" },
-                type = o.optString("type").trim().lowercase().take(24).ifBlank { "generic" },
+                icon = o.optString("icon").trim().lowercase().take(24).ifBlank { type },
+                type = type,
                 content = content,
                 layout = if (o.optString("layout") == "widget") "widget" else "icon",
             )
@@ -82,20 +98,63 @@ internal const val AI_PHONE_SYSTEM_PROMPT = """你是 AmoreChat「小手机」�
 规则：
 1. icon 只能从这些键里选：wechat,chat,weather,sun,cloud,calendar,date,note,photo,camera,music,map,shop,wallet,heart,star,clock,book,game,mail,phone,settings,app。
 2. type 只能选：wechat(仿聊天列表页),weather(天气页),date(日期日历页),note(笔记页),generic(通用页)。微信类用 wechat，天气用 weather，日期/日历用 date，笔记/备忘录用 note，其余 generic。
-3. content.items 给 3-8 条贴合该应用的示例内容；wechat 的 items 是会话列表（title=联系人,subtitle=最后一条消息,time=时间）；weather 的 content 额外给 temp(如"22°")、condition(如"晴")、city；date 给 body 写日程；note 给 body 写笔记正文。
+3. content.items 给 3-8 条贴合该应用的示例内容；wechat 的 items 必须给空数组 []（联系人只用真人设，不许编假联系人和假消息）；weather 的 content 额外给 temp(如"22°")、condition(如"晴")、city；date 给 body 写日程；note 给 body 写笔记正文。
 4. layout：普通应用用 icon；天气/时钟/音乐这类想做桌面小组件的用 widget。
 5. 一次最多生成 4 个 apps。所有文字用中文。只输出 JSON。"""
 
 internal fun parseAiPhoneApps(raw: String): List<MiniPhoneApp> {
-    val root = extractJsonObject(raw)
-        ?: throw IllegalStateException("AI 返回的内容不是有效的 JSON，请换个说法重试。")
-    val array = root.optJSONArray("apps")
-        ?: throw IllegalStateException("AI 没有生成应用列表，请把需求说具体一点再重试。")
-    val apps = (0 until minOf(array.length(), 4)).mapNotNull { i ->
-        array.optJSONObject(i)?.let { MiniPhoneApp.fromJson(it) }
+    // 容忍多种模型输出形态：{"apps":[...]}、直接 [...]、单个 app 对象、
+    // {"data":{"apps":[...]}}、字段别名。以前只认严格格式，安卓上
+    // 模型稍一跑偏就整批「生成失败」。
+    val cleaned = raw.replace("```json", " ").replace("```", " ")
+        .replace(Regex(",\\s*([}\\]])"), "$1")
+    val arrays = mutableListOf<JSONArray>()
+    val objects = mutableListOf<JSONObject>()
+    extractJsonObject(raw)?.let { root ->
+        objects += root
+        listOf("apps", "app", "data", "list", "items").forEach { key ->
+            root.optJSONArray(key)?.let { arrays += it }
+            root.optJSONObject(key)?.let { nested ->
+                objects += nested
+                nested.optJSONArray("apps")?.let { arrays += it }
+            }
+        }
     }
-    if (apps.isEmpty()) throw IllegalStateException("AI 生成的应用为空，请重试一次。")
-    return apps
+    // 顶层数组：抠第一个 [ ... ] 试解析
+    val start = cleaned.indexOf('[')
+    if (start >= 0) {
+        var depth = 0; var inString = false; var escaped = false
+        for (i in start until cleaned.length) {
+            val c = cleaned[i]
+            if (inString) {
+                if (escaped) escaped = false
+                else if (c == '\\') escaped = true
+                else if (c == '"') inString = false
+            } else when (c) {
+                '"' -> inString = true
+                '[' -> depth++
+                ']' -> { depth--; if (depth == 0) {
+                    runCatching { arrays += JSONArray(cleaned.substring(start, i + 1)) }
+                    break
+                } }
+            }
+        }
+    }
+    val apps = mutableListOf<MiniPhoneApp>()
+    for (array in arrays) {
+        for (i in 0 until minOf(array.length(), 4)) {
+            array.optJSONObject(i)?.let { MiniPhoneApp.fromJson(it) }
+                ?.let { if (apps.none { a -> a.name == it.name }) apps += it }
+        }
+        if (apps.isNotEmpty()) break
+    }
+    if (apps.isEmpty()) {
+        // 单个 app 对象（没有 apps 数组）
+        objects.firstNotNullOfOrNull { MiniPhoneApp.fromJson(it) }?.let { apps += it }
+    }
+    if (apps.isEmpty())
+        throw IllegalStateException("AI 返回的内容不是有效的 JSON，请换个说法重试。")
+    return apps.take(4)
 }
 
 // ---------------- AI 改主题 ----------------

@@ -1,6 +1,8 @@
 package app.amorechat.android
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -80,6 +82,7 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
     // 图标圆颜色顺序与 iOS SettingsView.iconIndex 对齐（粉0/紫1/蓝2）：
     // 账号粉 Token紫 数据蓝 / 添加粉 压缩紫 / 语言蓝 外观紫 字体粉 个性化蓝 / 朗读粉 / 更新蓝 协议紫 / 帮助粉。
     val bannerStyle = amoreStyle()
+    val context = LocalContext.current
     Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 20.dp),
@@ -120,6 +123,24 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
                 }
                 Switch(checked = state.preferences.personaEngine,
                     onCheckedChange = { vm.preferences { p -> p.copy(personaEngine = it) } })
+            }
+            val notifyPermission = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()) { }
+            Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("通知模式"))
+                    Text(tr("人设动态和自主生成走系统通知栏悬浮横幅。安卓没有灵动岛，用高优先级通知实现同样的弹出效果。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = state.preferences.notifications,
+                    onCheckedChange = { on ->
+                        vm.preferences { p -> p.copy(notifications = on) }
+                        if (on && android.os.Build.VERSION.SDK_INT >= 33 &&
+                            !AmoreNotifications.permitted(context))
+                            notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    })
             }
         }
       }
