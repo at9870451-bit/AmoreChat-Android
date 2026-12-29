@@ -57,6 +57,7 @@ class ContextLibraryTest {
         val p = PersonaProfile(name = "保存人设", memoryEnabled = true, recallPast = true,
             memoryCount = 7, worldBookCount = 3, globalInjectionType = GlobalInjectionType.INSTRUCTION,
             autonomousChatEnabled = true, autonomousChatInterval = AutonomousInterval.HALF_HOUR,
+            autonomousCustomMinutes = 45, autonomousChatCustomMinutes = 7,
             phoneLockEnabled = true,
             phoneLockAllowedPackages = listOf("com.tencent.mm", "com.example.app"))
         val library = ContextLibrary(listOf(p), listOf(WorldBook(name = "书", content = "正文", enabled = false)), p.id)
@@ -67,9 +68,26 @@ class ContextLibraryTest {
         assertEquals(GlobalInjectionType.INSTRUCTION, decoded.selectedPersona!!.globalInjectionType)
         assertTrue(decoded.selectedPersona!!.autonomousChatEnabled)
         assertEquals(AutonomousInterval.HALF_HOUR, decoded.selectedPersona!!.autonomousChatInterval)
+        // 自定义间隔往返不丢，且盖过预设档位生效。
+        assertEquals(45, decoded.selectedPersona!!.autonomousCustomMinutes)
+        assertEquals(7, decoded.selectedPersona!!.autonomousChatCustomMinutes)
+        assertEquals(45, decoded.selectedPersona!!.autonomousIntervalMinutes)
+        assertEquals(7, decoded.selectedPersona!!.autonomousChatIntervalMinutes)
         assertTrue(decoded.selectedPersona!!.phoneLockEnabled)
         assertEquals(listOf("com.tencent.mm", "com.example.app"),
             decoded.selectedPersona!!.phoneLockAllowedPackages)
         assertFalse(decoded.worldBooks.single().enabled)
+    }
+
+    @Test fun customIntervalLabelAndClamp() {
+        assertEquals("7分钟", autonomousIntervalLabel(7))
+        assertEquals("2小时", autonomousIntervalLabel(120))
+        assertEquals("1小时30分钟", autonomousIntervalLabel(90))
+        assertEquals("2天", autonomousIntervalLabel(2880))
+        // 没填自定义用预设；超上限钳到 7 天。
+        assertEquals(180, PersonaProfile().autonomousChatIntervalMinutes)
+        assertEquals(PersonaProfile.MAX_CUSTOM_MINUTES,
+            PersonaProfile(autonomousChatCustomMinutes = 999999)
+                .autonomousChatIntervalMinutes)
     }
 }

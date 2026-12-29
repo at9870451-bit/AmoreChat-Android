@@ -54,6 +54,11 @@ internal class AutonomousStore(context: Context) {
     fun lastError(id: String): String = prefs.getString("error_$id", "") ?: ""
     fun setLastError(id: String, text: String) { prefs.edit().putString("error_$id", text).apply() }
 
+    /** 刚开启/改间隔时清计时：下一次检查立即到期，不等旧间隔走完。 */
+    fun resetTimer(id: String) {
+        prefs.edit().remove("last_$id").remove("retry_$id").remove("error_$id").apply()
+    }
+
     /** 已生成内容摘要（防重复注入提示词），最多留 12 条。 */
     fun history(id: String): List<String> = runCatching {
         val array = JSONArray(prefs.getString("history_$id", "[]"))
@@ -133,6 +138,11 @@ internal object AutonomousEngine {
     /** 打开 App 补跑错过轮次的上限，防长时间没打开一次刷爆额度。 */
     const val MAX_CATCH_UP = 3
     private const val RETRY_DELAY_MS = 15 * 60_000L
+
+    /** 失败重试间隔：配置未就绪 1 分钟；其余不超过 15 分钟、也不超过本身间隔。 */
+    private fun retryDelayMs(error: Exception, intervalMs: Long): Long =
+        if ((error as? AppFailure)?.kind == "config") 60_000L
+        else minOf(RETRY_DELAY_MS, maxOf(60_000L, intervalMs))
     private val rotation = AutonomousKind.entries.filter { it != AutonomousKind.CHAT }
 
     /**
@@ -156,7 +166,7 @@ internal object AutonomousEngine {
         }
         for (persona in targets) {
             val now = System.currentTimeMillis()
-            val intervalMs = persona.autonomousInterval.minutes * 60_000L
+            val intervalMs = persona.autonomousIntervalMinutes * 60_000L
             val rounds = when {
                 persona.id == forcePersonaId -> 1
                 now < store.retryAfter(persona.id) -> 0
@@ -200,8 +210,10 @@ internal object AutonomousEngine {
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (e: Exception) {
-                // 失败静默：不推进轮换/时间，下次检查（15 分钟后）重试同一类。
-                store.setRetryAfter(persona.id, System.currentTimeMillis() + RETRY_DELAY_MS)
+                // 失败静默：不推进轮换/时间，稍后重试同一类。模型还没就绪
+                // （启动时服务器模型未拉到）只等 1 分钟，别一等 15 分钟像没开。
+                store.setRetryAfter(persona.id,
+                    System.currentTimeMillis() + retryDelayMs(e, intervalMs))
                 store.setLastError(persona.id,
                     e.message?.takeIf { it.isNotBlank() } ?: "自主生成失败，请检查模型后重试。")
             } finally {
@@ -231,22 +243,24 @@ internal object AutonomousEngine {
         context: Context,
         library: ContextLibrary,
         sessions: List<ChatSession>,
+        forcePersonaId: String? = null,
         stillEnabled: (String) -> Boolean = { true },
         appendChat: suspend (PersonaProfile, String) -> Boolean,
         reply: suspend (PersonaProfile, List<ChatMessage>) -> String,
     ): List<AutonomousResult> {
         val store = AutonomousStore(context)
         val results = mutableListOf<AutonomousResult>()
-        for (persona in library.personas.filter { it.autonomousChatEnabled }) {
+        for (persona in library.personas.filter {
+            it.autonomousChatEnabled || it.id == forcePersonaId }) {
             val key = "chat_${persona.id}"
             val now = System.currentTimeMillis()
-            val intervalMs = persona.autonomousChatInterval.minutes * 60_000L
-            val due = now >= store.retryAfter(key) &&
-                (store.lastAt(key) <= 0L || now - store.lastAt(key) >= intervalMs)
+            val intervalMs = persona.autonomousChatIntervalMinutes * 60_000L
+            val due = persona.id == forcePersonaId || (now >= store.retryAfter(key) &&
+                (store.lastAt(key) <= 0L || now - store.lastAt(key) >= intervalMs))
             if (!due || !store.claim(key, now)) continue
             try {
                 val text = generate(persona, AutonomousKind.CHAT, store, sessions, reply)
-                if (!stillEnabled(persona.id)) continue
+                if (persona.id != forcePersonaId && !stillEnabled(persona.id)) continue
                 if (!appendChat(persona, text)) throw IllegalStateException("会话暂时不可用。")
                 store.setLastAt(key, System.currentTimeMillis())
                 store.setRetryAfter(key, 0L)
@@ -262,7 +276,8 @@ internal object AutonomousEngine {
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (e: Exception) {
-                store.setRetryAfter(key, System.currentTimeMillis() + RETRY_DELAY_MS)
+                store.setRetryAfter(key,
+                    System.currentTimeMillis() + retryDelayMs(e, intervalMs))
                 store.setLastError(key,
                     e.message?.takeIf { it.isNotBlank() } ?: "自主聊天没能发出去，会自动重试。")
             } finally {
@@ -518,9 +533,9 @@ internal object AutonomousScheduler {
     fun configure(context: Context, library: ContextLibrary) {
         val app = context.applicationContext
         val schedule = library.personas.filter { it.autonomousEnabled }
-            .associate { it.id to it.autonomousInterval.minutes }
+            .associate { it.id to it.autonomousIntervalMinutes }
         val chatSchedule = library.personas.filter { it.autonomousChatEnabled }
-            .associate { it.id to it.autonomousChatInterval.minutes }
+            .associate { it.id to it.autonomousChatIntervalMinutes }
         AutonomousStore(app).saveSchedule(schedule)
         AutonomousStore(app).saveChatSchedule(chatSchedule)
         val manager = WorkManager.getInstance(app)
@@ -528,11 +543,13 @@ internal object AutonomousScheduler {
             manager.cancelUniqueWork(UNIQUE)
             return
         }
-        val work = PeriodicWorkRequestBuilder<AutonomousWorker>(30, TimeUnit.MINUTES)
+        // 系统周期任务最短 15 分钟；UPDATE 让改间隔/新开启立刻按新周期排，
+        // 旧 KEEP 会一直沿用第一次的周期，主动消息像没生效。
+        val work = PeriodicWorkRequestBuilder<AutonomousWorker>(15, TimeUnit.MINUTES)
             .setConstraints(Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
-        manager.enqueueUniquePeriodicWork(UNIQUE, ExistingPeriodicWorkPolicy.KEEP, work)
+        manager.enqueueUniquePeriodicWork(UNIQUE, ExistingPeriodicWorkPolicy.UPDATE, work)
     }
 }
 

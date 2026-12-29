@@ -117,7 +117,19 @@ class AmoreViewModel private constructor(application: Application,
             launch {
                 while (true) {
                     checkAutonomous()
-                    delay(60_000)
+                    // 自定义间隔可以短到 1 分钟：按最短间隔缩短检查周期，
+                    // 没人开启时 1 分钟查一次足够，不空转耗电。
+                    val shortest = contextLibrary().personas.flatMap {
+                        listOfNotNull(
+                            it.autonomousIntervalMinutes.takeIf { _ -> it.autonomousEnabled },
+                            it.autonomousChatIntervalMinutes.takeIf { _ -> it.autonomousChatEnabled })
+                    }.minOrNull()
+                    delay(when {
+                        shortest == null -> 60_000L
+                        shortest <= 5 -> 15_000L
+                        shortest <= 30 -> 30_000L
+                        else -> 60_000L
+                    })
                 }
             }
         }
@@ -177,7 +189,16 @@ class AmoreViewModel private constructor(application: Application,
         writeOnce { api.createMembershipOrder(it, planId, provider) }
     suspend fun membershipOrder(orderNo: String): MembershipOrder =
         read { api.membershipOrder(it, orderNo) }
-    fun contextLibrary(): ContextLibrary = ContextLibrary.decode(mutable.value.preferences.contextJson)
+    // 人设/世界书 JSON 解析缓存：contextLibrary() 被自主检查、语音判断等
+    // 高频调用，原文没变就复用同一份，不反复解析（流畅性）。
+    @Volatile private var libraryCache: Pair<String, ContextLibrary>? = null
+    fun contextLibrary(): ContextLibrary {
+        val raw = mutable.value.preferences.contextJson
+        libraryCache?.let { if (it.first == raw) return it.second }
+        val decoded = ContextLibrary.decode(raw)
+        libraryCache = raw to decoded
+        return decoded
+    }
     fun updateContextLibrary(library: ContextLibrary) {
         if (contextLibrary().decodeFailed) {
             // 先把损坏原文备份到独立键，之后才允许重建；空库仍禁止直接覆盖。
@@ -192,6 +213,23 @@ class AmoreViewModel private constructor(application: Application,
             }
             notice("人设/世界书原文已备份，现按新数据保存。")
         }
+        // 刚开启或改了间隔：清掉旧计时，保存后立刻到期先发一轮。
+        // 以前重新开启还要等旧 lastAt 走满整个间隔，像主动消息没生效。
+        runCatching {
+            val before = contextLibrary().personas.associateBy { it.id }
+            val store = AutonomousStore(getApplication())
+            library.personas.forEach { persona ->
+                val old = before[persona.id]
+                if (persona.autonomousEnabled &&
+                    (old?.autonomousEnabled != true ||
+                        old.autonomousIntervalMinutes != persona.autonomousIntervalMinutes))
+                    store.resetTimer(persona.id)
+                if (persona.autonomousChatEnabled &&
+                    (old?.autonomousChatEnabled != true ||
+                        old.autonomousChatIntervalMinutes != persona.autonomousChatIntervalMinutes))
+                    store.resetTimer("chat_${persona.id}")
+            }
+        }
         preferences { it.copy(contextJson = library.encode()) }
         // 自主模式开关/频率变了：同步后台调度，并立刻检查一次（刚开启先生成一轮）。
         runCatching { AutonomousScheduler.configure(getApplication(), library) }
@@ -201,36 +239,47 @@ class AmoreViewModel private constructor(application: Application,
 
     // ---------------- 自主模式循环引擎（前台） ----------------
     private val autonomousChecking = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val autonomousPending = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var autonomousPendingForce: String? = null
+    @Volatile private var autonomousPendingForceChat = false
 
-    /** App 打开/切到聊天或小手机/每分钟 loop 调用：到期就真调模型生成，失败静默重试。 */
-    fun checkAutonomous(forcePersonaId: String? = null) {
+    /**
+     * App 打开/回前台/切 tab/定时 loop 调用：到期就真调模型生成。
+     * 会话自主聊天先跑（主动发信息不被小手机补跑 3 轮堵住）；
+     * 正在检查时来的新请求不丢弃，排队在本轮结束后补跑。
+     */
+    fun checkAutonomous(forcePersonaId: String? = null, forceChat: Boolean = false) {
         if (mutable.value.loading) return
-        if (!autonomousChecking.compareAndSet(false, true)) return
+        if (!autonomousChecking.compareAndSet(false, true)) {
+            autonomousPending.set(true)
+            if (forcePersonaId != null) {
+                autonomousPendingForce = forcePersonaId
+                autonomousPendingForceChat = forceChat
+            }
+            return
+        }
         viewModelScope.launch {
             try {
                 refreshAutonomousBanner()
                 val library = contextLibrary()
                 if (forcePersonaId == null &&
-                    library.personas.none { it.autonomousEnabled || it.autonomousChatEnabled }) return@launch
+                    library.personas.none { it.autonomousEnabled || it.autonomousChatEnabled })
+                    return@launch
                 if (mutable.value.generating && forcePersonaId == null) return@launch
-                val results = AutonomousEngine.runDue(
-                    getApplication(), library, mutable.value.sessions, forcePersonaId,
-                    stillEnabled = { id ->
-                        contextLibrary().personas.any { it.id == id && it.autonomousEnabled }
-                    }
-                ) { persona, history ->
-                    autonomousReply(persona, history, library, phoneLock = false)
-                }
-                if (forcePersonaId == null) {
-                    AutonomousEngine.runDueChat(getApplication(), library,
-                        mutable.value.sessions,
+                var chatResults: List<AutonomousResult> = emptyList()
+                if (forcePersonaId == null || forceChat) {
+                    chatResults = AutonomousEngine.runDueChat(
+                        getApplication(), library, mutable.value.sessions,
+                        forcePersonaId = if (forceChat) forcePersonaId else null,
                         stillEnabled = { id -> contextLibrary().personas.any {
                             it.id == id && it.autonomousChatEnabled } },
                         appendChat = { persona, rawText ->
                             val fresh = contextLibrary().personas.firstOrNull { it.id == persona.id }
-                            if (fresh?.autonomousChatEnabled != true) return@runDueChat false
+                            if (fresh?.autonomousChatEnabled != true &&
+                                !(forceChat && persona.id == forcePersonaId))
+                                return@runDueChat false
                             val applied = PhoneLock.applyDecision(
-                                getApplication(), fresh, rawText)
+                                getApplication(), fresh ?: persona, rawText)
                             if (persona.phoneLockEnabled &&
                                 PhoneLock.parseDecision(rawText) is PhoneLock.Decision.Lock &&
                                 !PhoneLock.canEnforce(getApplication()))
@@ -239,6 +288,7 @@ class AmoreViewModel private constructor(application: Application,
                                 if (PhoneLock.parseDecision(rawText) is PhoneLock.Decision.Lock)
                                     "手机锁住了。" else applied
                             }
+                            if (text.isBlank()) return@runDueChat false
                             val target = mutable.value.current?.takeIf { it.personaId == persona.id }
                                 ?: mutable.value.sessions.filter {
                                     !it.isEditSnapshot && it.personaId == persona.id }
@@ -259,21 +309,60 @@ class AmoreViewModel private constructor(application: Application,
                                 true
                             }
                         }) { persona, history ->
-                            autonomousReply(persona, history, library, phoneLock = true) }
+                        autonomousReply(persona, history, library, phoneLock = true) }
+                }
+                var results: List<AutonomousResult> = emptyList()
+                if (!forceChat) {
+                    results = AutonomousEngine.runDue(
+                        getApplication(), library, mutable.value.sessions, forcePersonaId,
+                        stillEnabled = { id ->
+                            contextLibrary().personas.any { it.id == id && it.autonomousEnabled }
+                        }
+                    ) { persona, history ->
+                        autonomousReply(persona, history, library, phoneLock = false)
+                    }
                 }
                 refreshAutonomousBanner()
-                if (forcePersonaId != null && results.isEmpty()) {
-                    val error = AutonomousStore(getApplication()).lastError(forcePersonaId)
+                if (forcePersonaId != null && results.isEmpty() && chatResults.isEmpty()) {
+                    val store = AutonomousStore(getApplication())
+                    val error = store.lastError(
+                        if (forceChat) "chat_$forcePersonaId" else forcePersonaId)
                     notice(error.ifBlank { "自主生成没能完成，请检查模型后重试。" })
                 }
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { /* 静默：引擎已记录失败并安排重试 */ }
-            finally { autonomousChecking.set(false) }
+            finally {
+                autonomousChecking.set(false)
+                if (autonomousPending.getAndSet(false)) {
+                    val force = autonomousPendingForce
+                    val forceChatNext = autonomousPendingForceChat
+                    autonomousPendingForce = null
+                    autonomousPendingForceChat = false
+                    checkAutonomous(force, forceChatNext)
+                }
+            }
         }
     }
 
     /** 设置页「立即生成一次」：无视间隔生成一轮，结果走横幅提示。 */
     fun generateAutonomousNow(personaId: String) = checkAutonomous(personaId)
+
+    /** 人设页「立即让 TA 发一条」：无视聊天频率，马上主动发一条到会话。 */
+    fun generateAutonomousChatNow(personaId: String) =
+        checkAutonomous(personaId, forceChat = true)
+
+    /** 会话自主聊天状态文案（人设页显示上次主动发/失败原因）。 */
+    fun autonomousChatStatus(personaId: String): String {
+        val store = AutonomousStore(getApplication())
+        val key = "chat_$personaId"
+        val error = store.lastError(key)
+        if (error.isNotBlank()) return "上次主动发信息失败：$error（会自动重试，也可点下面立即发一条）"
+        val last = store.lastAt(key)
+        if (last <= 0L) return "还没主动发过，开启并保存后会先发一条。"
+        val time = java.text.SimpleDateFormat("M月d日 HH:mm", Locale.CHINA)
+            .format(java.util.Date(last))
+        return "上次主动发信息：$time"
+    }
 
     /** 自主模式状态文案（设置页显示上次生成/失败原因）。 */
     fun autonomousStatus(personaId: String): String {
@@ -958,7 +1047,11 @@ class AmoreViewModel private constructor(application: Application,
                 try { val config=api.publicConfig();mutable.update { it.copy(config=config) } }catch(_:Exception){}
             }catch(e:CancellationException){throw e}
             catch(e:Exception){if(epoch==accountGeneration)mutable.update { it.copy(accountStatus=safe(e,"无法连接，当前显示上次同步资料。")) }}
-            finally {if(epoch==accountGeneration)mutable.update { it.copy(accountBusy=false) }}
+            finally {
+                if(epoch==accountGeneration)mutable.update { it.copy(accountBusy=false) }
+                // 服务器模型刚拉到：之前因模型未就绪没发出的主动消息立刻补查。
+                if(epoch==accountGeneration)checkAutonomous()
+            }
         }
     }
     private var mergingDisk = false
@@ -996,6 +1089,8 @@ class AmoreViewModel private constructor(application: Application,
     }
     fun foreground() {
         mergeFromDisk()
+        // 回前台立刻查到期主动消息，不等定时 loop。
+        if (archiveReady) checkAutonomous()
         if (archiveReady) runCatching { PhoneLock.sync(getApplication(), contextLibrary()) }
         if(!archiveReady || mutable.value.generating)return
         readCachedConfig(getApplication())?.let { config->mutable.update { it.copy(config=config) } }
@@ -1247,6 +1342,8 @@ class AmoreViewModel private constructor(application: Application,
                     leaseEnd()
                     mutable.update { it.copy(generating=false) };persist()
                     if(model.server)refreshAccount()
+                    // 生成期间到期没发的主动消息，生成一结束立刻补查。
+                    checkAutonomous()
                 }
             }
         }
@@ -1413,12 +1510,26 @@ class AmoreViewModel private constructor(application: Application,
             mutable.update { it.copy(importPreview=preview) }
         }catch(e:Exception){notice(safe(e,"官方ZIP无法校验，原有聊天未改变。"))} }
     }
-    suspend fun marketItems(kind: MarketKind?, query: String): List<MarketItem> =
-        withContext(io) { api.marketItems(kind?.api ?: "ALL", query) }
+    // 市场列表短缓存：切 tab 会关闭市场内部窗口并重建页面，60 秒内
+    // 回来直接用缓存秒开，不重复拉网络（上传/删除后清缓存）。
+    private val marketCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<MarketItem>>>()
+    suspend fun marketItems(kind: MarketKind?, query: String): List<MarketItem> {
+        val key = "${kind?.api ?: "ALL"}|$query"
+        marketCache[key]?.let { (at, items) ->
+            if (System.currentTimeMillis() - at < 60_000) return items
+        }
+        val items = withContext(io) { api.marketItems(kind?.api ?: "ALL", query) }
+        marketCache[key] = System.currentTimeMillis() to items
+        return items
+    }
     suspend fun marketLimit(): Long = withContext(io) { api.marketLimit() }
-    suspend fun marketDelete(id: Long) = writeOnce { token -> withContext(io) { api.marketDelete(token, id) } }
+    suspend fun marketDelete(id: Long): Unit {
+        marketCache.clear()
+        writeOnce { token -> withContext(io) { api.marketDelete(token, id) } }
+    }
     suspend fun marketUpload(uri: Uri, kind: MarketKind, title: String, description: String,
                              meta: MarketUploadMeta = MarketUploadMeta()): MarketItem {
+        marketCache.clear()
         if (title.trim().isEmpty() || title.length > 120 || description.length > 1000) throw AppFailure("validation", "标题需为 1–120 字，说明不能超过 1000 字。")
         val context = getApplication<Application>()
         val temp = File.createTempFile("amore-market-", ".upload", context.cacheDir)
@@ -1457,6 +1568,7 @@ class AmoreViewModel private constructor(application: Application,
     suspend fun marketUploadForm(kind: MarketKind, title: String, description: String,
                                  text: String, coverUri: Uri?, tags: List<String>,
                                  gender: String, intro: String): MarketUploadResult {
+        marketCache.clear()
         if (title.trim().isEmpty() || title.length > 120 || description.length > 1000)
             throw AppFailure("validation", "标题需为 1–120 字，说明不能超过 1000 字。")
         val body = text.trim()

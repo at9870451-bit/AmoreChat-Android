@@ -54,16 +54,40 @@ data class PersonaProfile(
     /** 自主模式：开启后按频率真调当前模型，在小手机里轮换写笔记/日记/假微信/动态。 */
     val autonomousEnabled: Boolean = false,
     val autonomousInterval: AutonomousInterval = AutonomousInterval.THREE_HOURS,
+    /** 自定义生成间隔（分钟，0=用上面的预设档位；1 分钟到 7 天）。 */
+    val autonomousCustomMinutes: Int = 0,
     /** 会话自主聊天：开启后按频率主动往主会话发消息（与小手机自主分开计时）。 */
     val autonomousChatEnabled: Boolean = false,
     val autonomousChatInterval: AutonomousInterval = AutonomousInterval.THREE_HOURS,
+    /** 自定义聊天频率（分钟，0=用上面的预设档位；1 分钟到 7 天）。 */
+    val autonomousChatCustomMinutes: Int = 0,
     /** 锁手机权利：开启只是授权 TA 决定锁不锁，不会立刻锁（需使用情况+悬浮窗权限）。 */
     val phoneLockEnabled: Boolean = false,
     /** 锁手机白名单：勾选后可打开的 App 包名（空=除 AmoreChat/系统设置外全锁）。 */
     val phoneLockAllowedPackages: List<String> = emptyList(),
     /** 人设引擎（活人感+记忆短版）对该人设是否开启，默认开，人设设置里可关。 */
     val engineEnabled: Boolean = true,
-)
+) {
+    /** 实际生效的生成间隔分钟数（自定义优先）。 */
+    val autonomousIntervalMinutes: Int
+        get() = if (autonomousCustomMinutes > 0)
+            autonomousCustomMinutes.coerceIn(1, MAX_CUSTOM_MINUTES)
+        else autonomousInterval.minutes
+    /** 实际生效的聊天频率分钟数（自定义优先）。 */
+    val autonomousChatIntervalMinutes: Int
+        get() = if (autonomousChatCustomMinutes > 0)
+            autonomousChatCustomMinutes.coerceIn(1, MAX_CUSTOM_MINUTES)
+        else autonomousChatInterval.minutes
+    companion object { const val MAX_CUSTOM_MINUTES = 7 * 24 * 60 }
+}
+
+/** 间隔分钟数的人话说法（自定义时间显示用）。 */
+fun autonomousIntervalLabel(minutes: Int): String = when {
+    minutes < 60 -> "${minutes}分钟"
+    minutes % (24 * 60) == 0 -> "${minutes / (24 * 60)}天"
+    minutes % 60 == 0 -> "${minutes / 60}小时"
+    else -> "${minutes / 60}小时${minutes % 60}分钟"
+}
 
 /**
  * 人设语音输出总闸：选中人设且其「主动语音」关闭时，该人设只回文字——
@@ -104,8 +128,10 @@ data class ContextLibrary(
             .put("proactiveImageFrequency", p.proactiveImageFrequency.key)
             .put("autonomousEnabled", p.autonomousEnabled)
             .put("autonomousInterval", p.autonomousInterval.key)
+            .put("autonomousCustomMinutes", p.autonomousCustomMinutes)
             .put("autonomousChatEnabled", p.autonomousChatEnabled)
             .put("autonomousChatInterval", p.autonomousChatInterval.key)
+            .put("autonomousChatCustomMinutes", p.autonomousChatCustomMinutes)
             .put("phoneLockEnabled", p.phoneLockEnabled)
             .put("phoneLockAllowedPackages", JSONArray(p.phoneLockAllowedPackages))
             .put("engineEnabled", p.engineEnabled) }))
@@ -257,8 +283,12 @@ data class ContextLibrary(
                         proactiveImageFrequency = ProactiveFrequency.from(o.optString("proactiveImageFrequency")),
                         autonomousEnabled = o.optBoolean("autonomousEnabled"),
                         autonomousInterval = AutonomousInterval.from(o.optString("autonomousInterval")),
+                        autonomousCustomMinutes = o.optInt("autonomousCustomMinutes")
+                            .coerceIn(0, PersonaProfile.MAX_CUSTOM_MINUTES),
                         autonomousChatEnabled = o.optBoolean("autonomousChatEnabled"),
                         autonomousChatInterval = AutonomousInterval.from(o.optString("autonomousChatInterval")),
+                        autonomousChatCustomMinutes = o.optInt("autonomousChatCustomMinutes")
+                            .coerceIn(0, PersonaProfile.MAX_CUSTOM_MINUTES),
                         phoneLockEnabled = o.optBoolean("phoneLockEnabled"),
                         phoneLockAllowedPackages = o.optJSONArray("phoneLockAllowedPackages")?.let { a ->
                             (0 until a.length()).map { a.optString(it) }

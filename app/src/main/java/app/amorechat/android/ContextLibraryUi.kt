@@ -374,15 +374,22 @@ private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: (
                             onCheckedChange = { value = value.copy(autonomousEnabled = it) })
                     }
                     if (value.autonomousEnabled) {
-                        Text(tr("生成频率"), fontWeight = FontWeight.SemiBold)
+                        Text(tr("生成间隔"), fontWeight = FontWeight.SemiBold)
                         AutonomousInterval.entries.chunked(3).forEach { row ->
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 row.forEach { interval ->
-                                    FilterChip(selected = value.autonomousInterval == interval,
-                                        onClick = { value = value.copy(autonomousInterval = interval) },
+                                    FilterChip(
+                                        selected = value.autonomousCustomMinutes <= 0 &&
+                                            value.autonomousInterval == interval,
+                                        onClick = { value = value.copy(
+                                            autonomousInterval = interval,
+                                            autonomousCustomMinutes = 0) },
                                         label = { Text(tr(interval.label)) })
                                 }
                             }
+                        }
+                        CustomIntervalRow(value.autonomousCustomMinutes) { minutes ->
+                            value = value.copy(autonomousCustomMinutes = minutes)
                         }
                         Text(tr("App 打开时定时循环生成；后台由系统周期任务尽力生成（可能被系统推迟），重新打开会补跑错过的轮次（最多补 3 轮，防刷额度）。每次生成都会消耗当前模型的额度，失败会静默重试、不写假内容。"),
                             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -411,11 +418,29 @@ private fun PersonaEditor(vm: AmoreViewModel, initial: PersonaProfile, onBack: (
                         AutonomousInterval.entries.chunked(3).forEach { row ->
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 row.forEach { interval ->
-                                    FilterChip(selected = value.autonomousChatInterval == interval,
-                                        onClick = { value = value.copy(autonomousChatInterval = interval) },
+                                    FilterChip(
+                                        selected = value.autonomousChatCustomMinutes <= 0 &&
+                                            value.autonomousChatInterval == interval,
+                                        onClick = { value = value.copy(
+                                            autonomousChatInterval = interval,
+                                            autonomousChatCustomMinutes = 0) },
                                         label = { Text(tr(interval.label)) })
                                 }
                             }
+                        }
+                        CustomIntervalRow(value.autonomousChatCustomMinutes) { minutes ->
+                            value = value.copy(autonomousChatCustomMinutes = minutes)
+                        }
+                        Text(vm.autonomousChatStatus(value.id), fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedButton(onClick = {
+                            // 保存后立刻让 TA 主动发一条，验证主动聊天通不通。
+                            onSave(value.copy(name = value.name.trim()
+                                .ifBlank { tr("未命名人设") }))
+                            vm.generateAutonomousChatNow(value.id)
+                        }) {
+                            Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(17.dp))
+                            Spacer(Modifier.width(5.dp)); Text(tr("保存并立即让 TA 发一条"))
                         }
                     }
                     HorizontalDivider()
@@ -507,6 +532,54 @@ private fun NumberField(label: String, value: Int, min: Int, max: Int, onChange:
     OutlinedTextField(value.toString(), { raw ->
         raw.filter { it.isDigit() }.take(2).toIntOrNull()?.let { onChange(it.coerceIn(min, max)) }
     }, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+}
+
+/**
+ * 自定义间隔：填数字选分钟/小时（1 分钟到 7 天），填了就盖过预设档位；
+ * 清空回到预设。输入中不强行改写文本，失焦/保存时以分钟数落盘。
+ */
+@Composable
+private fun CustomIntervalRow(customMinutes: Int, onChange: (Int) -> Unit) {
+    var hours by remember(customMinutes) {
+        mutableStateOf(customMinutes >= 60 && customMinutes % 60 == 0)
+    }
+    var text by remember(customMinutes) {
+        mutableStateOf(when {
+            customMinutes <= 0 -> ""
+            customMinutes >= 60 && customMinutes % 60 == 0 -> (customMinutes / 60).toString()
+            else -> customMinutes.toString()
+        })
+    }
+    Row(verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(text, { raw ->
+            val digits = raw.filter { it.isDigit() }.take(5)
+            text = digits
+            val amount = digits.toIntOrNull()
+            onChange(when {
+                amount == null || amount <= 0 -> 0
+                hours -> (amount * 60).coerceAtMost(PersonaProfile.MAX_CUSTOM_MINUTES)
+                else -> amount.coerceAtMost(PersonaProfile.MAX_CUSTOM_MINUTES)
+            })
+        }, label = { Text(tr("自定义时间")) }, singleLine = true,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+            modifier = Modifier.weight(1f))
+        FilterChip(selected = !hours, onClick = {
+            if (hours) { hours = false
+                text.toIntOrNull()?.let { text = (it * 60).toString() } }
+        }, label = { Text(tr("分钟")) })
+        FilterChip(selected = hours, onClick = {
+            if (!hours) { hours = true
+                text.toIntOrNull()?.let { text = maxOf(1, it / 60).toString()
+                    onChange((maxOf(1, it / 60) * 60)
+                        .coerceAtMost(PersonaProfile.MAX_CUSTOM_MINUTES)) } }
+        }, label = { Text(tr("小时")) })
+    }
+    Text(if (customMinutes > 0)
+        tr("已自定义：每 ${autonomousIntervalLabel(customMinutes)} 一次（盖过上面的预设，保存后生效）")
+        else tr("不填就用上面的预设；可填 1 分钟到 7 天。后台系统周期最快约 15 分钟检查一次，更短的间隔主要靠 App 打开时触发。"),
+        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

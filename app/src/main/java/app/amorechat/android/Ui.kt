@@ -112,6 +112,19 @@ fun AmoreApp(vm: AmoreViewModel) {
     var picker by remember { mutableStateOf(false) }
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
     var contextPage by rememberSaveable { mutableStateOf("") }
+    // 切 tab 时递增：各 tab 内部窗口（市场详情/搜索/上传、设置子页、
+    // 小手机子页等）随 key 变化全部关闭重建，不残留盖住新 tab。
+    var tabEpoch by rememberSaveable { mutableIntStateOf(0) }
+    // 打开其他 tab 就关闭其他窗口并直接跳到该 tab：人设/世界书/模型
+    // 覆盖层、模型选择、历史抽屉一律关掉，不再点会话 tab 还停在旧窗口。
+    val selectTab = remember { { selected: Int ->
+        if (selected != tab) tabEpoch++
+        contextPage = ""
+        models = false
+        picker = false
+        drawerOpen = false
+        tab = selected
+    } }
     val keyboard=LocalSoftwareKeyboardController.current
     val focus=LocalFocusManager.current
     val density=LocalDensity.current
@@ -129,13 +142,13 @@ fun AmoreApp(vm: AmoreViewModel) {
     // 设置 tab 的返回由 SettingsUi/IosSettingsSheet 自己处理（子页→首页→会话）；
     // 模型/人设/世界书覆盖层各有 BackHandler。这里只管市场 tab 与侧栏抽屉。
     BackHandler(enabled = tab == 1 || tab == 2 || (tab == 0 && !models && contextPage.isBlank() && drawerOpen)) {
-        if (tab == 1 || tab == 2) tab = 0 else drawerOpen = false
+        if (tab == 1 || tab == 2) selectTab(0) else drawerOpen = false
     }
     LaunchedEffect(drawerOpen,tab,models,contextPage) { if(drawerOpen||tab!=0||models||contextPage.isNotBlank()) { keyboard?.hide();focus.clearFocus() } }
     // 自主模式：切到聊天/小手机时检查到期生成；横幅点开深链跳小手机 tab。
     LaunchedEffect(tab) { if (tab == 0 || tab == 2) vm.checkAutonomous() }
     LaunchedEffect(state.phoneDeepLink?.nonce) {
-        if (state.phoneDeepLink != null) { tab = 2; drawerOpen = false }
+        if (state.phoneDeepLink != null) selectTab(2)
     }
     AmoreTheme(state.preferences) {
       OperitSystemBars(ThemeManager.config)
@@ -185,7 +198,7 @@ fun AmoreApp(vm: AmoreViewModel) {
                     CompositionLocalProvider(LocalContentColor provides drawer.color("fg", MaterialTheme.colorScheme.onBackground)) {
                         if(ThemeManager.config.operit.b("navigation_drawer_water_glass")&&android.os.Build.VERSION.SDK_INT>=33)
                             OperitGlassLayer("water",Modifier.matchParentSize(),0f)
-                        HistoryDrawer(vm,state,onSelect={drawerOpen=false},onSettings={tab=3;drawerOpen=false})
+                        HistoryDrawer(vm,state,onSelect={drawerOpen=false},onSettings={selectTab(3)})
                     }
                 }
             }
@@ -266,13 +279,15 @@ fun AmoreApp(vm: AmoreViewModel) {
                     }
                     // 覆盖层（市场/设置 tab 与二级页）：盖住常驻聊天层并吞掉
                     // 空白处触摸，聊天组合不销毁。二级页优先于 tab 页。
+                    key(tabEpoch) {
                     when {
                         contextPage == "persona" -> OverlayPage { PersonaScreen(vm) { contextPage = "" } }
                         contextPage == "worldbook" -> OverlayPage { WorldBookScreen(vm) { contextPage = "" } }
                         models -> OverlayPage { ModelsUi(vm, state) { models = false } }
-                        tab == 1 -> OverlayPage { MarketScreen(vm, state, onClose = { tab = 0 }, onOpenSettings = { tab = 3 }) }
+                        tab == 1 -> OverlayPage { MarketScreen(vm, state, onClose = { selectTab(0) }, onOpenSettings = { selectTab(3) }) }
                         tab == 2 -> OverlayPage { PhoneScreen(vm, state, onOpenPersona = { contextPage = "persona" }) }
-                        tab == 3 -> OverlayPage { SettingsUi(vm, state, onClose = { tab = 0 }) }
+                        tab == 3 -> OverlayPage { SettingsUi(vm, state, onClose = { selectTab(0) }) }
+                    }
                     }
                 // 自主模式横幅：TA 刚生成了内容，点开进小手机对应页，12 秒自动收起。
                 state.autonomousBanner?.let { banner ->
@@ -343,11 +358,7 @@ fun AmoreApp(vm: AmoreViewModel) {
                         })
                 }
             }
-            val onTabSelect = remember { { selected: Int ->
-                tab = selected
-                if (selected != 0) drawerOpen = false
-            } }
-            AmoreBottomTabs(tab, onTabSelect)
+            AmoreBottomTabs(tab, selectTab)
             }
             }
             // 左缘 16dp 拖拽条：右滑开抽屉（只占最左缘，不挡顶栏菜单钮点按）。

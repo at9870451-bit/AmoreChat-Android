@@ -159,7 +159,7 @@ internal object MemoryNet {
             "不要提「记忆网/节点」这些词）】\n$lines"
     }
 
-    /** 自包含 HTML 记忆网图：无外链，拖动平移、滚轮/双指缩放、点节点看原文、搜索高亮。 */
+    /** 自包含 HTML 记忆关系图（案件关系图风格）：深色底、彩色圆节点内白字、弧线箭头、边上黑底关系标签、左侧图例；无外链，拖动平移、滚轮/双指缩放、点节点看原文（选中只亮相连边）、搜索高亮。 */
     fun html(sessions: List<ChatSession>, personaName: String = "",
              worldBooks: List<WorldBook> = emptyList(), personaId: String? = null): String {
         val net = build(sessions, personaName, worldBooks, personaId)
@@ -176,27 +176,41 @@ internal object MemoryNet {
 
     private const val HTML_TEMPLATE = """<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>记忆网</title><style>
-*{box-sizing:border-box}body{margin:0;font-family:-apple-system,'PingFang SC',sans-serif;background:#fff5f8;color:#4a2b3a;overflow:hidden}
-#bar{position:fixed;top:0;left:0;right:0;padding:10px 14px;display:flex;gap:8px;align-items:center;background:rgba(255,245,248,.92);z-index:3}
-#bar b{font-size:17px}#bar span{color:#b06a86;font-size:12px}
-#q{flex:1;border:1px solid #f3c3d4;border-radius:999px;padding:8px 14px;font-size:14px;background:#fff;outline:none}
+<title>记忆关系图</title><style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,'PingFang SC',sans-serif;background:#232b36;color:#f2f5f9;overflow:hidden}
+#bar{position:fixed;top:0;left:0;right:0;padding:10px 12px 8px;z-index:3;background:linear-gradient(rgba(35,43,54,.96),rgba(35,43,54,.72) 78%,transparent)}
+#bar h1{margin:0 0 8px;text-align:center;font-size:17px;font-weight:600;letter-spacing:.06em}
+#bar .row{display:flex;gap:8px;align-items:center}
+#bar span{color:rgba(255,255,255,.55);font-size:12px;white-space:nowrap}
+#q{flex:1;min-width:0;border:1px solid rgba(255,255,255,.22);border-radius:999px;padding:7px 12px;font-size:14px;background:rgba(255,255,255,.08);color:#fff;outline:none}
+#q::placeholder{color:rgba(255,255,255,.45)}
 canvas{position:fixed;inset:0;touch-action:none}
-#tip{position:fixed;left:12px;right:12px;bottom:12px;background:#fff;border:1px solid #f3c3d4;border-radius:16px;
-padding:12px 14px;font-size:14px;line-height:1.55;display:none;z-index:3;box-shadow:0 6px 24px rgba(214,90,140,.18)}
-#legend{position:fixed;left:12px;bottom:12px;font-size:11px;color:#b06a86;z-index:2;line-height:1.7}
-.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:-1px}
+#tip{position:fixed;left:12px;right:12px;bottom:12px;background:rgba(16,20,27,.94);border:1px solid rgba(255,255,255,.16);border-radius:14px;
+padding:12px 14px;font-size:14px;line-height:1.55;display:none;z-index:3;box-shadow:0 6px 24px rgba(0,0,0,.4)}
+#legend{position:fixed;left:14px;top:50%;transform:translateY(-50%);z-index:2;font-size:12px;color:rgba(255,255,255,.85);line-height:2;pointer-events:none;text-shadow:0 1px 4px rgba(0,0,0,.6)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px}
+#hint{position:fixed;right:12px;bottom:12px;font-size:11px;color:rgba(255,255,255,.45);z-index:2}
 </style></head><body>
-<div id="bar"><b>记忆网</b><span>__COUNT__ 条关键记忆</span><input id="q" placeholder="搜记忆…"></div>
+<div id="bar"><h1>记忆关系图</h1><div class="row"><span>__COUNT__ 条关键记忆</span><input id="q" placeholder="搜记忆…"></div></div>
 <canvas id="c"></canvas>
-<div id="legend"><span class="dot" style="background:#e7548c"></span>人
-<span class="dot" style="background:#8b6fd8"></span>类别
-<span class="dot" style="background:#f2a65a"></span>记忆
-<span class="dot" style="background:#5aa9e6"></span>关键词/世界书<br>拖动平移 · 双指缩放 · 点节点看原文</div>
-<div id="tip"></div>
+<div id="legend">
+<div><span class="dot" style="background:#ff9800"></span>主人</div>
+<div><span class="dot" style="background:#1e88ff"></span>人设</div>
+<div><span class="dot" style="background:#c04df9"></span>类别</div>
+<div><span class="dot" style="background:#ff3b30"></span>记忆</div>
+<div><span class="dot" style="background:#38bdf8"></span>关键词/世界书</div>
+</div>
+<div id="tip"></div><div id="hint">拖动平移 · 双指缩放 · 点节点看原文</div>
 <script>
 const D=__DATA__,cv=document.getElementById('c'),ctx=cv.getContext('2d'),tip=document.getElementById('tip');
-const COLORS={who:'#e7548c',category:'#8b6fd8',memory:'#f2a65a',keyword:'#5aa9e6',worldbook:'#43b581'};
+const palette=['#ff9800','#1e88ff','#22c55e','#c04df9','#ff3b30','#38bdf8','#f5c518','#fb7185'];
+function hash(s){let h=0;for(let i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))>>>0;return h}
+function colorFor(n){
+ if(n.kind==='who')return n.label==='主人'?'#ff9800':'#1e88ff';
+ if(n.kind==='category')return palette[3+hash(n.id)%2];
+ if(n.kind==='keyword')return '#38bdf8';
+ if(n.kind==='worldbook')return '#22c55e';
+ return palette[hash(n.id)%palette.length]}
 let W,H,dpr=Math.min(devicePixelRatio||1,2);
 function resize(){W=innerWidth;H=innerHeight;cv.width=W*dpr;cv.height=H*dpr;cv.style.width=W+'px';cv.style.height=H+'px'}
 resize();addEventListener('resize',resize);
@@ -208,31 +222,61 @@ const memCat={};D.edges.forEach(e=>{if(e.label==='属于')memCat[e.from]=e.to});
 let seed=7;const rnd=()=>{seed=(seed*1103515245+12345)%2147483648;return seed/2147483648};
 const perCat={};
 D.nodes.forEach(n=>{
- if(n.kind==='who'){n.x=n.label==='主人'?-70:70;n.y=0;n.r=26}
- else if(n.kind==='category'){const a=catAngle[n.id];n.x=Math.cos(a)*150;n.y=Math.sin(a)*150;n.r=20}
- else if(n.kind==='memory'){const c=memCat[n.id],a=(catAngle[c]||rnd()*6.28)+(rnd()-.5)*.9;
-   const k=(perCat[c]=(perCat[c]||0)+1),rad=235+ (k%3)*52+rnd()*26;
-   n.x=Math.cos(a)*rad;n.y=Math.sin(a)*rad;n.r=9+n.w*2.2}
- else{const a=rnd()*6.28,rad=380+rnd()*90;n.x=Math.cos(a)*rad;n.y=Math.sin(a)*rad;n.r=8}
+ n.color=colorFor(n);
+ if(n.kind==='who'){n.x=n.label==='主人'?-64:64;n.y=0;n.r=42}
+ else if(n.kind==='category'){const a=catAngle[n.id];n.x=Math.cos(a)*142;n.y=Math.sin(a)*142;n.r=36}
+ else if(n.kind==='memory'){const c=memCat[n.id],a=(catAngle[c]||rnd()*6.28)+(rnd()-.5)*.95;
+   const k=(perCat[c]=(perCat[c]||0)+1),rad=228+(k%3)*50+rnd()*30;
+   n.x=Math.cos(a)*rad;n.y=Math.sin(a)*rad;n.r=31+n.w*2}
+ else{const a=rnd()*6.28,rad=372+rnd()*80;n.x=Math.cos(a)*rad;n.y=Math.sin(a)*rad;n.r=27}
 });
-let ox=0,oy=0,scale=Math.min(W,H)/760||.6,sel=null,query='';
+let ox=0,oy=0,scale=Math.min(W,H)/860||.5,sel=null,query='';
+function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
+function wrapInside(label){const per=4,max=per*3;let s=label.replace(/\s+/g,'');
+ if(s.length>max)s=s.slice(0,max-1)+'…';const lines=[];
+ for(let i=0;i<s.length;i+=per)lines.push(s.slice(i,i+per));return lines}
+function drawEdge(e){
+ const a=byId[e.from],b=byId[e.to];if(!a||!b)return;
+ const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1,ux=dx/d,uy=dy/d;
+ const bend=Math.min(64,d*0.2)*((hash(e.from+'|'+e.to)%2)?1:-1);
+ const cx=(a.x+b.x)/2-uy*bend,cy=(a.y+b.y)/2+ux*bend;
+ const sx=a.x+ux*a.r,sy=a.y+uy*a.r,ex=b.x-ux*(b.r+4),ey=b.y-uy*(b.r+4);
+ const hot=!sel||e.from===sel||e.to===sel;
+ ctx.globalAlpha=hot?1:0.14;
+ ctx.strokeStyle='rgba(205,216,228,.62)';ctx.lineWidth=2.2;
+ ctx.beginPath();ctx.moveTo(sx,sy);ctx.quadraticCurveTo(cx,cy,ex,ey);ctx.stroke();
+ const ang=Math.atan2(ey-cy,ex-cx),ah=13;
+ ctx.fillStyle='rgba(225,233,242,.9)';ctx.beginPath();ctx.moveTo(ex,ey);
+ ctx.lineTo(ex-ah*Math.cos(ang-0.42),ey-ah*Math.sin(ang-0.42));
+ ctx.lineTo(ex-ah*Math.cos(ang+0.42),ey-ah*Math.sin(ang+0.42));ctx.closePath();ctx.fill();
+ if(e.label&&(hot||D.edges.length<=80)){
+  const mx=0.25*sx+0.5*cx+0.25*ex,my=0.25*sy+0.5*cy+0.25*ey;
+  let ta=Math.atan2(ey-sy,ex-sx);if(ta>Math.PI/2)ta-=Math.PI;if(ta<-Math.PI/2)ta+=Math.PI;
+  ctx.save();ctx.translate(mx,my);ctx.rotate(ta);
+  ctx.font='17px sans-serif';const tw=ctx.measureText(e.label).width;
+  ctx.fillStyle='rgba(8,10,14,.8)';rr(-tw/2-8,-13,tw+16,26,5);ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.92)';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText(e.label,0,1);ctx.restore()}
+ ctx.globalAlpha=1}
 function draw(){
- ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
- ctx.translate(W/2+ox,H/2+oy+14);ctx.scale(scale,scale);
- ctx.lineWidth=1.1/scale;
- D.edges.forEach(e=>{const a=byId[e.from],b=byId[e.to];if(!a||!b)return;
-  const hot=sel&&(e.from===sel||e.to===sel);
-  ctx.strokeStyle=hot?'rgba(231,84,140,.85)':'rgba(214,130,165,.30)';
-  ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()});
+ ctx.setTransform(dpr,0,0,dpr,0,0);
+ ctx.fillStyle='#232b36';ctx.fillRect(0,0,W,H);
+ ctx.translate(W/2+ox,H/2+oy+26);ctx.scale(scale,scale);
+ D.edges.forEach(drawEdge);
  D.nodes.forEach(n=>{
   const hit=query&&(n.label.includes(query)||(n.detail||'').includes(query));
-  ctx.beginPath();ctx.arc(n.x,n.y,n.r+(hit?4:0),0,6.29);
-  ctx.fillStyle=COLORS[n.kind]||'#f2a65a';ctx.globalAlpha=query&&!hit?.35:1;ctx.fill();ctx.globalAlpha=1;
-  if(n.id===sel){ctx.lineWidth=3/scale;ctx.strokeStyle='#e7548c';ctx.stroke()}
-  ctx.fillStyle='#4a2b3a';ctx.textAlign='center';
-  ctx.font=(n.kind==='memory'?11:13)+'px sans-serif';
-  const label=n.kind==='memory'&&n.label.length>10?n.label.slice(0,10)+'…':n.label;
-  ctx.fillText(label,n.x,n.y+n.r+15)});
+  const dim=(query&&!hit)||(sel&&n.id!==sel&&!D.edges.some(e=>(e.from===sel&&e.to===n.id)||(e.to===sel&&e.from===n.id)));
+  ctx.globalAlpha=dim?0.22:1;
+  ctx.save();ctx.shadowColor=n.color;ctx.shadowBlur=26;
+  ctx.beginPath();ctx.arc(n.x,n.y,n.r+(hit?5:0),0,6.29);
+  ctx.fillStyle=n.color;ctx.fill();ctx.restore();
+  if(n.id===sel){ctx.lineWidth=3;ctx.strokeStyle='rgba(255,255,255,.9)';ctx.beginPath();ctx.arc(n.x,n.y,n.r+4,0,6.29);ctx.stroke()}
+  const lines=wrapInside(n.label);
+  ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.font='600 '+(n.r>=40?21:18)+'px sans-serif';
+  ctx.shadowColor='rgba(0,0,0,.35)';ctx.shadowBlur=4;
+  lines.forEach((line,i)=>ctx.fillText(line,n.x,n.y+(i-(lines.length-1)/2)*22));
+  ctx.shadowBlur=0;ctx.globalAlpha=1});
 }
 draw();
 let drag=null,pinch=0;
@@ -240,18 +284,18 @@ cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,moved:false}
 cv.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
  if(Math.abs(dx)+Math.abs(dy)>4)drag.moved=true;ox+=dx;oy+=dy;drag.x=e.clientX;drag.y=e.clientY;draw()});
 cv.addEventListener('pointerup',e=>{if(drag&&!drag.moved){
-  const px=(e.clientX-W/2-ox)/scale,py=(e.clientY-H/2-oy-14)/scale;
-  let best=null,bd=1e9;D.nodes.forEach(n=>{const d=(n.x-px)**2+(n.y-py)**2;if(d<bd){bd=d;best=n}});
-  if(best&&bd<Math.pow(best.r+16,2)){sel=best.id;
+  const px=(e.clientX-W/2-ox)/scale,py=(e.clientY-H/2-oy-26)/scale;
+  let best=null,bd=1e18;D.nodes.forEach(n=>{const d=(n.x-px)**2+(n.y-py)**2;if(d<bd){bd=d;best=n}});
+  if(best&&bd<Math.pow(best.r+18,2)){sel=best.id;
     tip.style.display='block';tip.textContent=best.detail||best.label;
     document.getElementById('legend').style.display='none';
   }else{sel=null;tip.style.display='none';document.getElementById('legend').style.display='block'}
   draw()}drag=null});
 cv.addEventListener('touchmove',e=>{if(e.touches.length===2){e.preventDefault();
  const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
- if(pinch)scale=Math.max(.25,Math.min(2.6,scale*d/pinch));pinch=d;draw()}},{passive:false});
+ if(pinch)scale=Math.max(.22,Math.min(2.6,scale*d/pinch));pinch=d;draw()}},{passive:false});
 cv.addEventListener('touchend',()=>pinch=0);
-cv.addEventListener('wheel',e=>{e.preventDefault();scale=Math.max(.25,Math.min(2.6,scale*(e.deltaY<0?1.1:.9)));draw()},{passive:false});
+cv.addEventListener('wheel',e=>{e.preventDefault();scale=Math.max(.22,Math.min(2.6,scale*(e.deltaY<0?1.1:.9)));draw()},{passive:false});
 document.getElementById('q').addEventListener('input',e=>{query=e.target.value.trim();draw()});
 </script></body></html>"""
 }

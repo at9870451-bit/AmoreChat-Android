@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -36,13 +37,14 @@ internal fun MemoryNetDialog(sessions: List<ChatSession>, personaName: String?, 
     }
     Dialog(onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize()) {
+        Surface(Modifier.fillMaxSize(), color = Color(0xFF232B36), contentColor = Color.White) {
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("记忆网", style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(12.dp))
-                    TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp)) {
+                    TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
                         Text("关闭")
                     }
                 }
