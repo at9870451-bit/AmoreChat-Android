@@ -1,3 +1,7 @@
+## fix35 (0.2.8 / versionCode 109，基线 fix34)
+小手机接进「蜜桃农场」：我的/TA 小手机桌面新增「蜜桃农场」图标，点开全屏 WebView 游戏页（无子页顶栏/边距，离线加载 assets/PeachFarm.html，开 JS/DOM storage，导航不许离开 assets），横竖屏都支持（MainActivity 声明 orientation|screenSize|keyboardHidden，旋转不重建页面、补发 resize），游戏 exit 事件/左上返回按钮/系统返回键都回小手机桌面。桥协议与游戏 HTML 一致：JS 经 AmoreNative.postMessage 发 ready/playerMessage/playerNearTA/taState/save/exit，原生经 window.AmoreFarm.receive 下发 init(taName/taColor/save)/say/moveTo/action(farm/feed/home/sit/sleep/follow/idle)/voiceState；save 按人设存 SharedPreferences，下次 init 下发。AI 接管：走现有 personaReply 管线（当前模型/线路 + 当前人设注入），定时每 45-90 秒、玩家在游戏里说话、玩家走近 TA 时触发决策，模型只输出 JSON {say,action} 解析下发（可选 x/z 走位），玩家消息决策进行中排队不丢、格式不对重试一次，模型失败这一轮什么都不发、不写假台词；没选人设只玩游戏、TA 不说话。语音：say 同时朗读，人设语音输出关或全局静音只出气泡，开着走人设音色远程 TTS、失败改系统离线朗读，同时只播一条、新 say 打断旧的，真实播放状态回 voiceState，退出农场停播。只加农场，不改其他页面；APP_VERSION 同步 0.2.8（此前滞后 0.2.6）。
+assets/PeachFarm.html 已放入桥版游戏文件（peachfarm-bridge/PeachFarm-Bridge.html 原样拷贝），原生侧与游戏侧桥协议已逐项核对一致。
+验证：无 Java/Android SDK，未真编译/未运行单测；新增 PeachFarmTest 单测（决策解析+桥命令字段，未运行），做 diff、括号与协议字段核对。先小范围装机再推全量，旧包保留回退；重点验桌面点「蜜桃农场」全屏打开、横竖屏旋转不重开、返回回桌面，验 TA 定时/走近/说话真回复、say 气泡+朗读（人设关语音只气泡）、存档重进还在。
 ## fix34 (0.2.7 / versionCode 108，基线 fix33)
 记忆网改案件关系图风格（按用户图）：深色底（#232b36）、顶部居中「记忆关系图」、彩色圆节点（主人橙/人设蓝/类别紫粉/记忆多色/关键词天蓝/世界书绿）带同色辉光、节点名白字写在圆内（长名圆内截断换行、点节点看原文）、关系边改弧线+箭头指向目标、边中点黑底白字关系标签沿弧线方向旋转、左侧竖排图例（主人/人设/类别/记忆/关键词·世界书）。选中节点只亮相连边与标签、其余变淡；边很多（>80）时未选中只画弧线箭头不堆标签。拖动平移、双指缩放、搜索高亮保留；弹窗顶栏同步深色。
 验证：无 Java/Android SDK，未真编译/未运行单测；JS 已抽出用 node --check 验语法，做 diff、括号与 zip 完整性核对。先小范围装机再推全量，旧包保留回退；重点验聊天发「记忆网图」或设置页打开是深色关系图、圆内白字、弧线箭头与黑底关系标签、左侧图例、点记忆节点出原文、双指缩放。

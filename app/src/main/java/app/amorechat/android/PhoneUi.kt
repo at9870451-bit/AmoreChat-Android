@@ -272,6 +272,10 @@ internal fun PhoneScreen(vm: AmoreViewModel, state: AppState, onOpenPersona: () 
                     onAiEdit = { showAiEdit = true },
                     onDeleteAiApp = { deleteTarget = it },
                     onLock = { if (mine) unlockedMine = false else { unlockedTa = false; taConsented = false }; route = "home" })
+            } else if (route == "peachFarm") {
+                // 蜜桃农场全屏游戏页（无子页顶栏/边距，WebView 占满）。
+                PeachFarmPage(vm = vm, state = state, persona = persona, style = style,
+                    onBack = { route = "home" })
             } else {
                 PhoneSubPage(
                     vm = vm, route = route, mine = mine, persona = persona, personas = library.personas, style = style,
@@ -479,6 +483,7 @@ private fun PhoneDesktop(vm: AmoreViewModel, mine: Boolean, personaName: String,
         DeskIcon("memory", "记忆墙", Icons.Outlined.CollectionsBookmark),
         DeskIcon("receipt", "营养小票", Icons.Outlined.ReceiptLong),
         DeskIcon("music", "音乐", Icons.Outlined.LibraryMusic),
+        DeskIcon("peachFarm", "蜜桃农场", Icons.Outlined.WbSunny),
     ) else listOf(
         DeskIcon("taDiary", "TA日记", Icons.Outlined.MenuBook),
         DeskIcon("taFeed", "TA动态", Icons.Outlined.AutoAwesome),
@@ -492,6 +497,7 @@ private fun PhoneDesktop(vm: AmoreViewModel, mine: Boolean, personaName: String,
         DeskIcon("memory", "记忆墙", Icons.Outlined.CollectionsBookmark),
         DeskIcon("receipt", "营养小票", Icons.Outlined.ReceiptLong),
         DeskIcon("music", "音乐", Icons.Outlined.LibraryMusic),
+        DeskIcon("peachFarm", "蜜桃农场", Icons.Outlined.WbSunny),
     )
     val widgetApps = aiApps.filter { it.layout == "widget" }
     val iconApps = aiApps.filter { it.layout != "widget" }
