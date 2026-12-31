@@ -393,7 +393,7 @@ internal class PeachFarmEglConfigChooser : GLSurfaceView.EGLConfigChooser {
             EGL10.EGL_DEPTH_SIZE, depth,
             EGL10.EGL_SURFACE_TYPE, EGL10.EGL_WINDOW_BIT,
             EGL10.EGL_RENDERABLE_TYPE, renderable,
-            EGL10.EGL_CONFORMANT, renderable,
+            0x3042, renderable, // EGL_CONFORMANT：Android 的 EGL10 接口未暴露该常量
             *(if (msaa) intArrayOf(EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, 4)
               else intArrayOf()),
             EGL10.EGL_NONE,
