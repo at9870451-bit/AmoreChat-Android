@@ -3,38 +3,87 @@
 // AI 决策/线路切换/TTS 不在此处：宿主走 App 内部管线后经命令队列下发。
 #include <jni.h>
 
+#include <climits>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "peachfarm/farm_core.h"
+#include "peachfarm/farm_render_gl.h"  // PfGame 的定义；只读当前 vista，不改变 PfHud 布局
 
 namespace {
 PfGame* fromHandle(jlong handle) {
     return reinterpret_cast<PfGame*>(static_cast<intptr_t>(handle));
 }
+// JNI 的 modified UTF-8 会把一个 emoji 写成两段代理项，不能交给共享核心。
+// 入参按 UTF-16 解码；孤立代理项及 C 字符串无法容纳的内嵌 NUL 用 U+FFFD。
 std::string toStdString(JNIEnv* env, jstring value) {
-    if (!value) return "";
-    const char* chars = env->GetStringUTFChars(value, nullptr);
-    std::string out = chars ? chars : "";
-    if (chars) env->ReleaseStringUTFChars(value, chars);
+    if (!value) return {};
+    const jsize n = env->GetStringLength(value);
+    std::string out;
+    out.reserve(static_cast<size_t>(n) * 3);
+    const jchar* s = env->GetStringChars(value, nullptr);
+    if (!s) return {};
+    for (jsize i = 0; i < n; ++i) {
+        uint32_t c = s[i];
+        if (c >= 0xd800 && c <= 0xdbff && i+1 < n && s[i+1] >= 0xdc00 && s[i+1] <= 0xdfff)
+            c = 0x10000 + ((c - 0xd800) << 10) + (s[++i] - 0xdc00);
+        else if (!c || (c >= 0xd800 && c <= 0xdfff)) c = 0xfffd;
+        if (c < 0x80) { out += static_cast<char>(c); continue; }
+        if (c < 0x800) out += static_cast<char>(0xc0 | (c >> 6));
+        else {
+            if (c < 0x10000) out += static_cast<char>(0xe0 | (c >> 12));
+            else {
+                out += static_cast<char>(0xf0 | (c >> 18));
+                out += static_cast<char>(0x80 | ((c >> 12) & 63));
+            }
+            out += static_cast<char>(0x80 | ((c >> 6) & 63));
+        }
+        out += static_cast<char>(0x80 | (c & 63));
+    }
+    env->ReleaseStringChars(value, s);
     return out;
 }
-jstring fromStdString(JNIEnv* env, const std::string& value) {
-    return env->NewStringUTF(value.c_str());
+
+jstring fromUtf8(JNIEnv* env, const char* data, int length) {
+    const auto* p = reinterpret_cast<const unsigned char*>(data);
+    jchar small[192];
+    std::vector<jchar> large;
+    if (length > 192) large.resize(static_cast<size_t>(length));
+    jchar* dst = large.empty() ? small : large.data();
+    jsize n = 0;
+    for (int i = 0; i < length;) {
+        uint32_t c = p[i++];
+        if (c >= 0x80) {
+            const int extra = c < 0xc2 || c > 0xf4 ? 0 : c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
+            c &= 0x3f >> extra;
+            int j = 0;
+            for (; j < extra && i < length && (p[i] & 0xc0) == 0x80; ++j)
+                c = (c << 6) | (p[i++] & 63);
+            if (!extra || j != extra || (extra == 2 && c < 0x800) ||
+                (extra == 3 && c < 0x10000) || c > 0x10ffff ||
+                (c >= 0xd800 && c <= 0xdfff)) c = 0xfffd;
+        }
+        if (c >= 0x10000) {
+            c -= 0x10000;
+            dst[n++] = static_cast<jchar>(0xd800 + (c >> 10));
+            c = 0xdc00 + (c & 1023);
+        }
+        dst[n++] = static_cast<jchar>(c);
+    }
+    return env->NewString(dst, n);
 }
-std::string saveJson(PfGame* game) {
-    int need = pf_save_json(game, nullptr, 0);
-    std::string out(static_cast<size_t>(need) + 1, '\0');
-    pf_save_json(game, out.data(), need + 1);
-    out.resize(static_cast<size_t>(need));
-    return out;
-}
-std::string taStateJson(PfGame* game) {
-    int need = pf_ta_state_json(game, nullptr, 0);
-    std::string out(static_cast<size_t>(need) + 1, '\0');
-    pf_ta_state_json(game, out.data(), need + 1);
-    out.resize(static_cast<size_t>(need));
-    return out;
+
+// pf_* 返回所需字节数（不含 NUL）。HUD 短串一次完成，长串按需扩容。
+template<class Write> jstring readText(JNIEnv* env, Write write) {
+    if (env->ExceptionCheck()) return nullptr;
+    char small[192];
+    int need = write(small, static_cast<int>(sizeof small));
+    if (need < 0 || need == INT_MAX) return env->NewString(nullptr, 0);
+    if (need < static_cast<int>(sizeof small)) return fromUtf8(env, small, need);
+    std::vector<char> buf(static_cast<size_t>(need) + 1);
+    int got = write(buf.data(), need + 1);
+    return fromUtf8(env, buf.data(), got > 0 && got <= need ? got : 0);
 }
 }  // namespace
 
@@ -58,12 +107,33 @@ Java_app_amorechat_android_PeachFarmNative_nativeLoadSave(JNIEnv* env, jobject,
 JNIEXPORT jstring JNICALL
 Java_app_amorechat_android_PeachFarmNative_nativeSaveJson(JNIEnv* env, jobject,
                                                           jlong handle) {
-    return fromStdString(env, saveJson(fromHandle(handle)));
+    return readText(env, [handle](char* out, int cap) {
+        return pf_save_json(fromHandle(handle), out, cap);
+    });
 }
 JNIEXPORT jstring JNICALL
 Java_app_amorechat_android_PeachFarmNative_nativeTaStateJson(JNIEnv* env, jobject,
                                                              jlong handle) {
-    return fromStdString(env, taStateJson(fromHandle(handle)));
+    return readText(env, [handle](char* out, int cap) {
+        return pf_ta_state_json(fromHandle(handle), out, cap);
+    });
+}
+JNIEXPORT jstring JNICALL
+Java_app_amorechat_android_PeachFarmNative_nativeShortSpeech(JNIEnv* env, jobject, jstring input) {
+    const std::string raw = toStdString(env, input);
+    return readText(env, [&raw](char* out, int cap) {
+        return pf_short_speech(raw.c_str(), out, cap);
+    });
+}
+JNIEXPORT jstring JNICALL
+Java_app_amorechat_android_PeachFarmNative_nativeGlLastError(JNIEnv* env, jobject, jlong handle) {
+    return readText(env, [handle](char* out, int cap) {
+        return pf_gl_last_error(fromHandle(handle), out, cap);
+    });
+}
+JNIEXPORT jint JNICALL
+Java_app_amorechat_android_PeachFarmNative_nativeGlFramesDrawn(JNIEnv*, jobject, jlong handle) {
+    return pf_gl_frames_drawn(fromHandle(handle));
 }
 JNIEXPORT jboolean JNICALL
 Java_app_amorechat_android_PeachFarmNative_nativeSaveDirty(JNIEnv*, jobject, jlong handle) {
@@ -98,6 +168,11 @@ Java_app_amorechat_android_PeachFarmNative_nativeTaAction(JNIEnv* env, jobject,
                                                           jlong handle, jstring action) {
     std::string raw = toStdString(env, action);
     pf_ta_action(fromHandle(handle), raw.c_str());
+}
+JNIEXPORT jboolean JNICALL
+Java_app_amorechat_android_PeachFarmNative_nativeIsVista(JNIEnv*, jobject, jlong handle) {
+    const PfGame* game = fromHandle(handle);
+    return game && game->game.vista ? JNI_TRUE : JNI_FALSE;
 }
 JNIEXPORT void JNICALL
 Java_app_amorechat_android_PeachFarmNative_nativeSetTaSpeaking(JNIEnv*, jobject,
@@ -149,12 +224,9 @@ Java_app_amorechat_android_PeachFarmNative_nativeHudFloats(JNIEnv* env, jobject,
 JNIEXPORT jstring JNICALL
 Java_app_amorechat_android_PeachFarmNative_nativeHudText(JNIEnv* env, jobject,
                                                          jlong handle, jint which) {
-    PfGame* game = fromHandle(handle);
-    int need = pf_hud_text(game, which, nullptr, 0);
-    std::string out(static_cast<size_t>(need) + 1, '\0');
-    pf_hud_text(game, which, out.data(), need + 1);
-    out.resize(static_cast<size_t>(need));
-    return fromStdString(env, out);
+    return readText(env, [handle, which](char* out, int cap) {
+        return pf_hud_text(fromHandle(handle), which, out, cap);
+    });
 }
 
 }  // extern "C"

@@ -1,3 +1,8 @@
+## fix41（0.3.4 / versionCode 115，基线 fix40 的 EGL10 编译修正版）
+- 蜜桃农场改用花田长街 V7 建模参数与双端共用的 C++17 核心，80 垄、8 种四期作物、5 种动物、四栋实体建筑、同伴寻路和真实生产、v3 分人设存档。详见 AVENUE.md。
+- Kotlin / JNI 负责传递输入、贴边控件、取景方向、语音和模型管线。加入右半屏双视角转头、底部安全区短输入框、键盘避让、全景按钮、逐帧显示的短气泡和同句语音。保持 EGL 降级、双 ARM 和原签名配置。
+- 本机已跑 C++ 编译、离屏绘制和逻辑回归；未跑完整 Android SDK/NDK 发布构建和装机。先备份旧档和安装包，小范围验证。
+
 ## fix40 (0.3.3 / versionCode 114，基线 fix39)
 安卓农场实测整屏品红只有 HUD、打开不自动横屏，修两件：
 1) 自动横屏沉浸：进农场即 requestedOrientation=SENSOR_LANDSCAPE + 隐藏系统栏（WindowInsetsControllerCompat，滑动暂显）+ PeachFarmFullscreen 通知 Ui.kt 隐藏底部 tab 并去掉根部 safeDrawingPadding，GL 占满整屏；退出恢复进入前方向/系统栏/tab。SideEffect 重申防主题系统栏 effect 把栏 show 回来。HUD 横屏安全区：摇杆/动作按钮底部间距 96->76dp 适配横屏矮高、气泡坐标钳制屏内，顶栏/输入框仍 safeDrawingPadding（刘海安全区）。

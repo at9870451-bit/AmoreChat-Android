@@ -26,6 +26,11 @@ internal object PeachFarmNative {
     external fun nativeLoadSave(handle: Long, json: String?)
     external fun nativeSaveJson(handle: Long): String
     external fun nativeTaStateJson(handle: Long): String
+    // 唯一无句柄、可脱离 GL 线程调用的纯函数。
+    external fun nativeShortSpeech(input: String): String
+    external fun nativeGlFramesDrawn(handle: Long): Int
+    external fun nativeGlLastError(handle: Long): String
+    external fun nativeIsVista(handle: Long): Boolean
     external fun nativeSaveDirty(handle: Long): Boolean
     external fun nativeClearSaveDirty(handle: Long)
     external fun nativeInteract(handle: Long)
@@ -52,14 +57,14 @@ internal data class FarmHud(
     val actionLabel: String?, val seedLabel: String,
     val toast: String?, val toastSeq: Int,
     val bubble: String, val bubbleX: Float, val bubbleY: Float, val bubbleVisible: Boolean,
-    val nearTa: Boolean, val firstPerson: Boolean,
+    val nearTa: Boolean, val firstPerson: Boolean, val vista: Boolean = !firstPerson,
 )
 
 /** C++ HUD 数值+文本解码成 FarmHud（纯函数，可单测）。 */
 internal fun farmHudFromNative(
     floats: FloatArray,
     actionLabel: String, seedLabel: String, toast: String, bubble: String,
-    firstPerson: Boolean,
+    firstPerson: Boolean, vista: Boolean = !firstPerson,
 ): FarmHud = FarmHud(
     coins = floats[0].toInt(), day = floats[1].toInt(), hour = floats[2],
     actionLabel = actionLabel.takeIf { it.isNotBlank() },
@@ -67,7 +72,7 @@ internal fun farmHudFromNative(
     toast = toast.takeIf { it.isNotBlank() }, toastSeq = floats[3].toInt(),
     bubble = bubble, bubbleX = floats[4], bubbleY = floats[5],
     bubbleVisible = floats[6] > 0.5f,
-    nearTa = floats[7] > 0.5f, firstPerson = firstPerson,
+    nearTa = floats[7] > 0.5f, firstPerson = firstPerson, vista = vista,
 )
 
 /**
@@ -80,17 +85,50 @@ internal class PeachFarmGlRenderer(
     private val commands: ConcurrentLinkedQueue<() -> Unit>,
     private val onHud: (FarmHud) -> Unit,
     private val onNearTa: () -> Unit,
-    private val onQualityScale: (Float) -> Unit,
+    private val onRateHint: (Float) -> Unit,
     private val onSaveSnapshot: (String) -> Unit,
 ) : GLSurfaceView.Renderer {
 
     @Volatile var joyX = 0f
     @Volatile var joyY = 0f
-    @Volatile var camYaw = 0.785f
-    @Volatile var camPitch = 0.785f
-    @Volatile var firstPerson = false
+    @Volatile private var camYaw = 0f
+    @Volatile private var camPitch = 0f
+    @Volatile private var firstPerson = false
 
-    /** 供 AI 决策读取的 TA 状态快照（GL 线程约每 0.5 秒刷新）。 */
+    // 手指增量已经换算为 dp。以正前方为零；右转为正、抬头为正。
+    fun turn(dx: Float, dy: Float) {
+        if (!dx.isFinite() || !dy.isFinite()) return
+        camYaw = (camYaw + dx * .0042f) % (2f * kotlin.math.PI.toFloat())
+        camPitch = limitPitch(camPitch - dy * .0038f)
+    }
+
+    private fun limitPitch(value: Float): Float = if (firstPerson)
+        value.coerceIn(-1.1f, 1.1f) else value.coerceIn(-.42f, .42f)
+
+    fun togglePerson() {
+        firstPerson = !firstPerson
+        camPitch = limitPitch(camPitch)
+    }
+
+    fun toggleVista() {
+        firstPerson = false
+        camPitch = limitPitch(camPitch)
+        commands.add { PeachFarmNative.nativeTaAction(handle, "vista") }
+    }
+
+    /** 只能在 GLSurfaceView.onPause() 等待 GL 线程停稳后调用。 */
+    fun snapshotWhilePaused() {
+        joyX = 0f
+        joyY = 0f
+        lastNs = 0L
+        val json = PeachFarmNative.nativeSaveJson(handle)
+        if (json.isNotBlank() && json != lastSaveJson) {
+            lastSaveJson = json
+            onSaveSnapshot(json)
+        }
+    }
+
+    /** 供 AI 决策读取的 TA 状态快照（GL 线程定期刷新）。 */
     @Volatile var taStateJson: JSONObject = JSONObject()
     @Volatile var nearTa: Boolean = false
     /** 最近一次存档快照（离开页面兜底落盘）。 */
@@ -107,10 +145,45 @@ internal class PeachFarmGlRenderer(
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         PeachFarmNative.nativeSurfaceChanged(handle, width, height)
+        onRateHint(120f)
+        rate = 120f
+        lastNs = 0L
+    }
+
+    // 只给系统提示目标帧率；不再根据 qualityScale 缩小 Surface。
+    private var rate = 120f
+    private var sampleStart = 0L
+    private var sampleFrames = 0
+    private var renderNs = 0L
+
+    private fun sampleRate(start: Long) {
+        renderNs += System.nanoTime() - start
+        sampleFrames++
+        val elapsed = start - sampleStart
+        if (elapsed < (if (rate == 120f) 2_000_000_000L else 5_000_000_000L)) return
+        val costMs = renderNs / (sampleFrames * 1_000_000.0)
+        val fps = sampleFrames * 1_000_000_000.0 / elapsed
+        val next = when {
+            rate == 120f && (costMs > 10.5 || fps < 54) -> 60f
+            rate == 60f && costMs < 6.5 && fps >= 57 -> 120f
+            else -> rate
+        }
+        if (next != rate) {
+            rate = next
+            onRateHint(next)
+        }
+        sampleStart = start
+        sampleFrames = 0
+        renderNs = 0L
     }
 
     override fun onDrawFrame(gl: GL10?) {
         val nowNs = System.nanoTime()
+        if (lastNs == 0L) {
+            sampleStart = nowNs
+            sampleFrames = 0
+            renderNs = 0L
+        }
         val dt = if (lastNs == 0L) 0.016f
             else ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
         lastNs = nowNs
@@ -120,12 +193,13 @@ internal class PeachFarmGlRenderer(
             cmd()
         }
 
+        val person = firstPerson
         val enteredNear = PeachFarmNative.nativeDrawFrame(
-            handle, dt, joyX, joyY, camYaw, camPitch, firstPerson)
+            handle, dt, joyX, joyY, camYaw, camPitch, person)
         if (enteredNear) onNearTa()
+        sampleRate(nowNs)
 
         PeachFarmNative.nativeHudFloats(handle, hudFloats)
-        if (hudFloats[9] > 0.5f) onQualityScale(hudFloats[8])
         nearTa = hudFloats[7] > 0.5f
         onHud(farmHudFromNative(
             floats = hudFloats,
@@ -133,7 +207,8 @@ internal class PeachFarmGlRenderer(
             seedLabel = PeachFarmNative.nativeHudText(handle, 1),
             toast = PeachFarmNative.nativeHudText(handle, 2),
             bubble = PeachFarmNative.nativeHudText(handle, 3),
-            firstPerson = firstPerson,
+            firstPerson = person,
+            vista = PeachFarmNative.nativeIsVista(handle),
         ))
 
         // 存档快照在 GL 线程生成（序列化在 C++），宿主只负责落盘。

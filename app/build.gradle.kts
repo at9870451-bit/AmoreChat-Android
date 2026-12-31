@@ -6,7 +6,7 @@ android {
     ndkVersion = "27.2.12479018"
     defaultConfig {
         applicationId = "app.amorechat.android"; minSdk = 26; targetSdk = 35
-        versionCode = 114; versionName = "0.3.3"
+        versionCode = 115; versionName = "0.3.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // arm64 为主 + armeabi-v7a 兼容旧机；STL 用 c++_static 单 .so 自包含
         // （不打包 libc++_shared.so，避开 STL 版本不一致，见 cpp/CMakeLists.txt）

@@ -222,7 +222,9 @@ fun AmoreApp(vm: AmoreViewModel) {
                 .then(if (farmFullscreen) Modifier else Modifier.safeDrawingPadding())) {
             // imePadding 只加在内容区：键盘升起时输入栏贴键盘上沿，
             // 底部 tab 栏留在原位被键盘盖住，不被顶起。
-            Box(Modifier.weight(1f).fillMaxWidth().imePadding()) {
+            // 农场让 HUD 输入条自己消费 IME，不能把整张 GL 画面和投影一起挤高。
+            Box(Modifier.weight(1f).fillMaxWidth()
+                .then(if (farmFullscreen) Modifier else Modifier.imePadding())) {
                     // 聊天主页常驻组合：切到市场/设置 tab 时只被覆盖层盖住，
                     // 不销毁组合，会话草稿/滚动位置/抽屉状态全部保留。
                     val overlayOpen = tab != 0 || models || contextPage.isNotBlank()
