@@ -1,7 +1,11 @@
 package app.amorechat.android
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.opengl.GLSurfaceView
+import android.util.Log
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.BackHandler
@@ -34,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,12 +51,19 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -78,6 +90,14 @@ import kotlin.random.Random
  * 请求、不写死接口或密钥。say 头顶气泡 + 按人设音色朗读；
  * 存档按人设分开，旧存档只继承金币/天数。
  */
+
+/**
+ * 农场全屏状态（fix40）：PeachFarmPage 进入时置 true，Ui.kt 据此隐藏
+ * 底部 tab 并去掉根部 safeDrawingPadding，农场真正占满整屏；退出恢复。
+ */
+internal object PeachFarmFullscreen {
+    var active by mutableStateOf(false)
+}
 
 internal val PEACH_FARM_ACTIONS = setOf("farm", "feed", "home", "sit", "sleep", "follow", "idle")
 
@@ -359,37 +379,94 @@ internal class PeachFarmController(
     }
 }
 
-/** EGL 配置选择：优先 RGBA8888 + 深度16 + MSAA 4x，无则回退无 MSAA。 */
+/**
+ * EGL 配置选择（fix40 回退链）：ES3+MSAA4 -> ES3 -> ES3 深度24 ->
+ * ES2+MSAA4 -> ES2 -> 任意 RGBA8888+深度16。旧版只有 ES3 两档且
+ * 第二档失败直接 configs[0]!! 崩；现在逐档试、带 WINDOW_BIT/CONFORMANT，
+ * 全失败才抛带原因的异常。C++ 侧按上下文实际版本走 ES3/ES2 双路径。
+ */
 internal class PeachFarmEglConfigChooser : GLSurfaceView.EGLConfigChooser {
     override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
-        val attribs = intArrayOf(
+        fun attribs(renderable: Int, msaa: Boolean, depth: Int) = intArrayOf(
             EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8,
             EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
-            EGL10.EGL_DEPTH_SIZE, 16,
-            EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, 4,
-            EGL10.EGL_RENDERABLE_TYPE, 0x40, // EGL_OPENGL_ES3_BIT_KHR
+            EGL10.EGL_DEPTH_SIZE, depth,
+            EGL10.EGL_SURFACE_TYPE, EGL10.EGL_WINDOW_BIT,
+            EGL10.EGL_RENDERABLE_TYPE, renderable,
+            EGL10.EGL_CONFORMANT, renderable,
+            *(if (msaa) intArrayOf(EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, 4)
+              else intArrayOf()),
             EGL10.EGL_NONE,
+        )
+        val es3 = 0x40 // EGL_OPENGL_ES3_BIT_KHR
+        val es2 = 0x04 // EGL_OPENGL_ES2_BIT
+        val attempts = listOf(
+            attribs(es3, msaa = true, depth = 16),
+            attribs(es3, msaa = false, depth = 16),
+            attribs(es3, msaa = false, depth = 24),
+            attribs(es2, msaa = true, depth = 16),
+            attribs(es2, msaa = false, depth = 16),
+            intArrayOf(
+                EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8,
+                EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
+                EGL10.EGL_DEPTH_SIZE, 16,
+                EGL10.EGL_SURFACE_TYPE, EGL10.EGL_WINDOW_BIT,
+                EGL10.EGL_NONE,
+            ),
         )
         val configs = arrayOfNulls<EGLConfig>(1)
         val counts = IntArray(1)
-        if (egl.eglChooseConfig(display, attribs, configs, 1, counts) && counts[0] > 0)
-            return configs[0]!!
-        val fallback = intArrayOf(
-            EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8,
-            EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
-            EGL10.EGL_DEPTH_SIZE, 16,
-            EGL10.EGL_RENDERABLE_TYPE, 0x40,
-            EGL10.EGL_NONE,
-        )
-        egl.eglChooseConfig(display, fallback, configs, 1, counts)
-        return configs[0]!!
+        for ((index, attempt) in attempts.withIndex()) {
+            if (egl.eglChooseConfig(display, attempt, configs, 1, counts) &&
+                counts[0] > 0 && configs[0] != null
+            ) {
+                Log.i("PeachFarmGL", "EGL config attempt=$index ok")
+                return configs[0]!!
+            }
+        }
+        throw IllegalStateException("PeachFarm: no usable EGL config")
     }
 }
 
 /**
- * 全屏游戏页（小手机子页结构：无顶部切换栏、无边距，GL 占满）。
- * 横竖屏都支持（MainActivity 已声明 orientation configChanges，旋转
- * 不重建）；退出走原生返回按钮或系统返回键，回小手机桌面。
+ * EGL 上下文工厂（fix40）：先建 ES3 上下文，失败回退 ES2（C++ 按
+ * GL_VERSION 探测走双路径）。旧版 setEGLContextClientVersion(3) 写死，
+ * ES3 建上下文失败时 GLSurfaceView 直接抛错/黑屏无回退。
+ */
+internal class PeachFarmEglContextFactory : GLSurfaceView.EGLContextFactory {
+    override fun createContext(
+        egl: EGL10, display: EGLDisplay, config: EGLConfig,
+    ): javax.microedition.khronos.egl.EGLContext {
+        for (version in intArrayOf(3, 2)) {
+            val attribs = intArrayOf(
+                0x3098, version, // EGL_CONTEXT_CLIENT_VERSION
+                EGL10.EGL_NONE,
+            )
+            val context = egl.eglCreateContext(
+                display, config, EGL10.EGL_NO_CONTEXT, attribs)
+            if (context != null && context != EGL10.EGL_NO_CONTEXT) {
+                Log.i("PeachFarmGL", "EGL context ES$version created")
+                return context
+            }
+            Log.w("PeachFarmGL",
+                "EGL context ES$version failed err=${egl.eglGetError()}")
+        }
+        throw IllegalStateException("PeachFarm: eglCreateContext ES3/ES2 both failed")
+    }
+
+    override fun destroyContext(
+        egl: EGL10, display: EGLDisplay,
+        context: javax.microedition.khronos.egl.EGLContext,
+    ) {
+        egl.eglDestroyContext(display, context)
+    }
+}
+
+/**
+ * 全屏游戏页（fix40：打开自动横屏 SENSOR_LANDSCAPE + 沉浸全屏隐藏
+ * 系统栏与底部 tab，GL 占满整屏；退出恢复原方向/系统栏/tab。
+ * MainActivity 已声明 orientation configChanges，旋转不重建页面、
+ * GL surface 只改尺寸；退出走原生返回按钮或系统返回键，回小手机桌面。
  */
 @Composable
 internal fun PeachFarmPage(
@@ -462,6 +539,64 @@ internal fun PeachFarmPage(
     }
 
     BackHandler { onBack() }
+
+    // fix40 自动横屏 + 沉浸全屏：进入即 SENSOR_LANDSCAPE 并隐藏系统栏，
+    // PeachFarmFullscreen 让 Ui.kt 隐藏底部 tab/去掉根部安全区内边距；
+    // 退出（dispose）恢复进入前的方向与系统栏。SideEffect 每帧重组后
+    // 重申，防止主题 OperitSystemBars 的 effect 把系统栏重新 show 出来。
+    val farmView = LocalView.current
+    val farmActivity = remember(context) {
+        var ctx: Context? = context
+        while (ctx is ContextWrapper && ctx !is Activity) ctx = ctx.baseContext
+        ctx as? Activity
+    }
+    DisposableEffect(farmActivity) {
+        val activity = farmActivity
+        if (activity == null) {
+            PeachFarmFullscreen.active = true
+            onDispose { PeachFarmFullscreen.active = false }
+        } else {
+            val previousOrientation = activity.requestedOrientation
+            PeachFarmFullscreen.active = true
+            activity.requestedOrientation =
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            val controller = WindowCompat.getInsetsController(
+                activity.window, farmView)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            onDispose {
+                PeachFarmFullscreen.active = false
+                activity.requestedOrientation = previousOrientation
+                WindowCompat.getInsetsController(activity.window, farmView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+    SideEffect {
+        val activity = farmActivity ?: return@SideEffect
+        if (activity.requestedOrientation !=
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        ) activity.requestedOrientation =
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        WindowCompat.getInsetsController(activity.window, farmView)
+            .hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    // GLSurfaceView 生命周期转发（fix40）：旧版只在 dispose 时 onPause、
+    // 从未 onResume，切后台再回来 surface 可能停在未呈现帧（品红/冻屏）。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> glViewRef?.onResume()
+                Lifecycle.Event.ON_PAUSE -> glViewRef?.onPause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(controller) {
         delay(700)
         controller.onEnter()
@@ -497,8 +632,13 @@ internal fun PeachFarmPage(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 GLSurfaceView(ctx).apply {
-                    setEGLContextClientVersion(3)
+                    // fix40：ES3 建上下文失败回退 ES2（见工厂/配置回退链），
+                    // 不再 setEGLContextClientVersion(3) 写死无回退。
+                    setEGLContextFactory(PeachFarmEglContextFactory())
                     setEGLConfigChooser(PeachFarmEglConfigChooser())
+                    // 旋转横屏/切后台尽量保住 EGL 上下文，避免重建丢帧；
+                    // 保不住时 C++ surfaceCreated 会完整重建 GL 对象。
+                    preserveEGLContextOnPause = true
                     setRenderer(qualityRenderer)
                     renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
                     glViewRef = this
@@ -529,8 +669,10 @@ internal fun PeachFarmPage(
             val density = LocalDensity.current
             val bubbleWidthDp = 220.dp
             val xPx = with(density) { (maxWidth * hud.bubbleX - bubbleWidthDp / 2).toPx() }
-            val yPx = with(density) { (maxHeight * hud.bubbleY).toPx() } -
-                with(density) { 86.dp.toPx() }
+                .coerceIn(8f, with(density) { (maxWidth - bubbleWidthDp - 8.dp).toPx() }
+                    .coerceAtLeast(8f))
+            val yPx = (with(density) { (maxHeight * hud.bubbleY).toPx() } -
+                with(density) { 86.dp.toPx() }).coerceAtLeast(8f)
             Box(
                 Modifier.offset { IntOffset(xPx.roundToInt(), yPx.roundToInt()) }
                     .widthIn(max = bubbleWidthDp)
@@ -602,7 +744,7 @@ internal fun PeachFarmPage(
         // 左下虚拟摇杆
         Box(
             Modifier.align(Alignment.BottomStart).safeDrawingPadding()
-                .padding(start = 22.dp, bottom = 96.dp).size(124.dp)
+                .padding(start = 22.dp, bottom = 76.dp).size(124.dp)
                 .clip(CircleShape)
                 .background(Color.White.copy(alpha = 0.22f))
                 .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
@@ -641,7 +783,7 @@ internal fun PeachFarmPage(
         // 右下：种子切换 + 上下文动作大按钮
         Box(
             Modifier.align(Alignment.BottomEnd).safeDrawingPadding()
-                .padding(end = 20.dp, bottom = 96.dp),
+                .padding(end = 20.dp, bottom = 76.dp),
         ) {
             Box(
                 Modifier.align(Alignment.BottomEnd).offset(y = (-92).dp)

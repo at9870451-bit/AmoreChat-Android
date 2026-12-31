@@ -215,7 +215,11 @@ fun AmoreApp(vm: AmoreViewModel) {
                 .background(drawerThemeStyle?.sheetBackground
                     ?: MaterialTheme.colorScheme.background)) {
             drawerThemeStyle?.let { AmoreThemedBackground(it, Modifier.fillMaxSize(), windowAligned = false) }
-            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            // fix40：农场全屏（横屏沉浸）时去掉根部安全区内边距并隐藏
+            // 底部 tab，GL 占满整屏；退出农场自动恢复。
+            val farmFullscreen = PeachFarmFullscreen.active
+            Column(Modifier.fillMaxSize()
+                .then(if (farmFullscreen) Modifier else Modifier.safeDrawingPadding())) {
             // imePadding 只加在内容区：键盘升起时输入栏贴键盘上沿，
             // 底部 tab 栏留在原位被键盘盖住，不被顶起。
             Box(Modifier.weight(1f).fillMaxWidth().imePadding()) {
@@ -358,7 +362,7 @@ fun AmoreApp(vm: AmoreViewModel) {
                         })
                 }
             }
-            AmoreBottomTabs(tab, selectTab)
+            if (!farmFullscreen) AmoreBottomTabs(tab, selectTab)
             }
             }
             // 左缘 16dp 拖拽条：右滑开抽屉（只占最左缘，不挡顶栏菜单钮点按）。

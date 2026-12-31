@@ -1,6 +1,9 @@
-// 蜜桃农场 OpenGL ES 3.0 渲染（平台无关，Android/iOS 共用）：
-// 方向光 + 1024 阴影贴图 PCF、昼夜天空/雾、EGL MSAA 抗锯齿配合
+// 蜜桃农场 OpenGL ES 渲染（平台无关，Android/iOS 共用）：
+// 方向光 + 1024 阴影贴图 PCF（ES3）、昼夜天空/雾、EGL MSAA 抗锯齿配合
 // （宿主选 MSAA 配置）、全分辨率、帧率自适应降档（1/0.85/0.7）。
+// fix40：ES3/ES2 双路径（上下文实际版本探测，ES2 无 VAO/阴影贴图、
+// 着色器降级 GLSL ES 1.00）、着色器编译/链接检查+日志+简单着色器
+// 降级、每帧先清天空色（任何后续失败都不会露出未初始化帧缓冲的品红）。
 #pragma once
 
 #include "farm_core.h"
@@ -31,14 +34,17 @@ class FarmRenderer {
     unsigned emissiveVao_ = 0, emissiveVbo_ = 0;
     unsigned skyVao_ = 0, skyVbo_ = 0;
     size_t staticCount_ = 0;
-    unsigned shadowFbo_ = 0, shadowTex_ = 0;
+    unsigned shadowFbo_ = 0, shadowTex_ = 0, dummyTex_ = 0;
     bool shadowReady_ = false, ready_ = false;
+    bool es3_ = true;          // 上下文实际版本（GL_VERSION 探测）
+    bool mainFallback_ = false;  // 主着色器失败已降级简单顶点色着色器
     int width_ = 1, height_ = 1;
     float elapsed_ = 0;
     Color taColor_ = rgb(0xFF5C9A);
     MeshBuilder staticBuilder_, dynamicBuilder_, emissiveBuilder_;
     float frameEmaMs_ = 16.0f, qualityTimer_ = 0;
     int qualityTier_ = 0;
+    unsigned frameCount_ = 0;
 
     void adaptQuality(float dt, PfHud& hud);
 };
