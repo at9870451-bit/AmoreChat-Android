@@ -84,5 +84,10 @@ class PeachFarmTest {
         assertNull(empty.actionLabel)
         assertNull(empty.toast)
         assertTrue(empty.firstPerson)
+        assertTrue(!empty.vista)
+        assertTrue(hud.vista)
+        val near = farmHudFromNative(floats, "", "葡萄", "", "", false, vista = false)
+        assertTrue(!near.vista && !near.firstPerson)
+        assertEquals("葡萄", near.seedLabel)
     }
 }
