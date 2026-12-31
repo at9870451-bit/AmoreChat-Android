@@ -41,6 +41,14 @@ internal object MemoryNet {
     /** 抽关键记忆句：去重（同句只留最新），按时间升序，上限 120 条原始池。 */
     fun memories(sessions: List<ChatSession>, excludeSessionId: String = "",
                  personaId: String? = null): List<Memory> {
+        // fix39：提取下沉 C++，失败回退原实现。
+        AmoreCoreJson.memoryExtractNet(sessions, excludeSessionId, personaId)
+            ?.let { return it }
+        return memoriesFallback(sessions, excludeSessionId, personaId)
+    }
+
+    private fun memoriesFallback(sessions: List<ChatSession>, excludeSessionId: String = "",
+                 personaId: String? = null): List<Memory> {
         val found = mutableListOf<Memory>()
         var scanned = 0
         val recent = sessions.filter { !it.isEditSnapshot && it.id != excludeSessionId &&
@@ -79,6 +87,13 @@ internal object MemoryNet {
     fun build(sessions: List<ChatSession>, personaName: String = "",
               worldBooks: List<WorldBook> = emptyList(), personaId: String? = null): Net {
         val pool = memories(sessions, personaId = personaId)
+        // fix39：建图下沉 C++，失败回退原实现。
+        AmoreCoreJson.memoryBuild(pool, personaName, worldBooks)?.let { return it }
+        return buildFallback(pool, personaName, worldBooks)
+    }
+
+    private fun buildFallback(pool: List<Memory>, personaName: String = "",
+              worldBooks: List<WorldBook> = emptyList()): Net {
         val nodes = LinkedHashMap<String, Node>()
         val edges = LinkedHashSet<Edge>()
         fun node(n: Node): String { nodes.putIfAbsent(n.id, n); return n.id }
@@ -135,6 +150,13 @@ internal object MemoryNet {
                  excludeSessionId: String = "", personaId: String? = null): List<Memory> {
         val pool = memories(sessions, excludeSessionId, personaId)
         if (pool.isEmpty()) return emptyList()
+        // fix39：召回主路径切 C++ 统一语义（安卓基分 overlap*2+
+        // 重要度+新鲜度*1.5 不变，叠加 iOS topics 子串命中*1.0+
+        // topics 重叠*0.5+图邻居加分 0.75/个上限 4 个）；上限与
+        // 注入顺序（按时间升序）不变。失败回退原安卓打分。
+        AmoreCoreJson.memoryRecall(query, pool, limit)?.let { indices ->
+            return indices.map { pool[it] }
+        }
         val now = max(pool.maxOfOrNull { it.at } ?: 0L, 1L)
         val q = bigrams(query)
         fun score(m: Memory): Double {

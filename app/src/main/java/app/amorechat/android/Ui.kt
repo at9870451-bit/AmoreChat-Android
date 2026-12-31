@@ -695,7 +695,12 @@ private fun HistorySearchDialog(vm: AmoreViewModel, state: AppState, onClose: ()
     val results by produceState<List<Pair<ChatSession, ChatMessage>>>(emptyList(), state.sessions, query) {
         delay(160)
         value = withContext(Dispatchers.Default) {
-            state.sessions.mapNotNull { session ->
+            // fix39：历史搜索下沉 C++，失败回退原扫描。
+            AmoreCoreJson.historySearch(query, state.sessions)?.map { (si, mi) ->
+                val session = state.sessions[si]
+                session to if (mi >= 0) session.messages[mi]
+                           else ChatMessage(role = "assistant")
+            } ?: state.sessions.mapNotNull { session ->
                 val match = session.messages.lastOrNull {
                     it.content.contains(query, true) || it.reasoning.contains(query, true)
                 }

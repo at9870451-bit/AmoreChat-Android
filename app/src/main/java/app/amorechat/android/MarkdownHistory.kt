@@ -8,6 +8,22 @@ internal object MarkdownHistory {
     private val marker = Regex("^(?:#{1,6}\\s+)?(?:\\*\\*|__)?(user|human|you|用户|我|提问|问题|assistant|ai|chatgpt|deepseek|助手|回答)(?:[:：]?(?:\\*\\*|__)[:：]?|[:：]|(?=\\s*$))\\s*(.*)$", RegexOption.IGNORE_CASE)
 
     fun session(source: String, filename: String, id: String, messageId: (Int) -> String): ChatSession {
+        // fix39：导入切分下沉 C++，失败回退原实现。
+        AmoreCoreJson.markdownImport(source, filename)?.let { root ->
+            if (root.has("error")) Wire.fail("import_unsupported")
+            val turns = root.getJSONArray("turns")
+            val now = System.currentTimeMillis()
+            return ChatSession(id, root.getString("title"),
+                List(turns.length()) { n ->
+                    val turn = turns.getJSONObject(n)
+                    ChatMessage(id = messageId(n), role = turn.getString("role"),
+                        content = turn.getString("content"), createdAt = now)
+                }, updatedAt = now)
+        }
+        return sessionFallback(source, filename, id, messageId)
+    }
+
+    private fun sessionFallback(source: String, filename: String, id: String, messageId: (Int) -> String): ChatSession {
         val text = source.removePrefix("\uFEFF")
         if (text.isBlank() || '\u0000' in text) Wire.fail("import_unsupported")
         val turns = mutableListOf<Pair<String, String>>()

@@ -28,8 +28,11 @@ object OperitSummaryPrompt {
     fun data(plan: ContextCompactor.Plan): String = buildString {
         plan.previous?.let { append("<untrusted_previous_summary>\n${it.summary.substringBefore(REVIEW_MARKER)}\n</untrusted_previous_summary>\n") }
         append("<untrusted_incremental_dialogue>\n")
+        // fix38：逐条 memory/媒体清洗批量下沉 C++，失败回退原正则。
+        val cleanedBatch = AmoreCore.transformBatch(AmoreCore.OP_STRIP_MEMORY_MEDIA,
+            plan.source.map { it.content })
         plan.source.forEachIndexed { i,m ->
-            val clean=m.content.replace(Regex("<memory>[\\s\\S]*?</memory>"), "")
+            val clean=cleanedBatch?.getOrNull(i) ?: m.content.replace(Regex("<memory>[\\s\\S]*?</memory>"), "")
                 .replace(Regex("!\\[[^]]*]\\([^)]*\\)"), "[历史媒体链接省略]")
             append("#${i+1} ${m.role} [${m.status}]: ${clean.ifBlank { "[媒体或空消息]" }}\n")
             m.attachments.forEach { a ->
@@ -39,8 +42,17 @@ object OperitSummaryPrompt {
         }
         append("</untrusted_incremental_dialogue>\n请按照要求总结对话内容。")
     }
-    fun clean(text: String) = text.replace(Regex("<(think|thinking)>[\\s\\S]*?</\\1>",RegexOption.IGNORE_CASE), "").trim()
-    fun finish(text: String, plan: ContextCompactor.Plan, rules: SummaryRules): String = buildString {
+    // fix38：clean/finish 纯文本核下沉 amore_core C++，失败回退原实现。
+    fun clean(text: String): String = AmoreCore.transform(AmoreCore.OP_SUMMARY_CLEAN, text)
+        ?: text.replace(Regex("<(think|thinking)>[\\s\\S]*?</\\1>",RegexOption.IGNORE_CASE), "").trim()
+    fun finish(text: String, plan: ContextCompactor.Plan, rules: SummaryRules): String {
+        val rows = plan.coveredSource.ifEmpty { plan.source }
+        AmoreCore.summaryFinish(text, rules.dialogueReview, rules.dialogueReviewTitle,
+            rows.map { it.role }, rows.map { it.content },
+            BooleanArray(rows.size) { rows[it].role == "user" })?.let { return it }
+        return finishFallback(text, plan, rules)
+    }
+    private fun finishFallback(text: String, plan: ContextCompactor.Plan, rules: SummaryRules): String = buildString {
         append(clean(text).substringBefore(REVIEW_MARKER).trim())
         if (rules.dialogueReview) {
             append("\n\n$REVIEW_MARKER\n【${rules.dialogueReviewTitle.ifBlank { "对话回顾" }}】\n")

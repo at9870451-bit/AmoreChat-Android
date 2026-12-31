@@ -283,11 +283,16 @@ private class PayloadReader(private val check: () -> Unit) : java.io.Closeable {
     private val plain = ByteArray(BLOCK_SIZE)
     private val inflater = Inflater(true)
     private val crc = CRC32()
+    // fix38：CRC32 下沉 amore_core C++（slicing-by-8），失败回退 java.util.zip.CRC32。
+    private var crcState = -1
+    private var crcNative = true
 
     fun verify(input: InputStream, e: Member, output: OutputStream?) {
         var remaining = e.compressed
         var written = 0L
         crc.reset()
+        crcState = -1
+        crcNative = AmoreCore.available
         fun take(): Int {
             val n = input.read(source, 0, minOf(remaining, source.size.toLong()).toInt())
             if (n <= 0) badZip()
@@ -298,7 +303,15 @@ private class PayloadReader(private val check: () -> Unit) : java.io.Closeable {
             check()
             if (n > e.size - written) badZip()
             written += n
-            crc.update(bytes, 0, n)
+            if (crcNative) {
+                val next = AmoreCore.crc32(bytes, 0, n, crcState)
+                if (next == null) {
+                    // 中途失败不能只喂后半段给回退实现：整段重算不可得，
+                    // 故 native 不可用时从一开始就走回退（见 verify 入口探测）。
+                    crcNative = false
+                    crc.update(bytes, 0, n)
+                } else crcState = next
+            } else crc.update(bytes, 0, n)
             output?.write(bytes, 0, n)
         }
         if (e.method == 0) {
@@ -313,7 +326,8 @@ private class PayloadReader(private val check: () -> Unit) : java.io.Closeable {
             }
             if (remaining != 0L || inflater.bytesRead != e.compressed) badZip()
         }
-        if (written != e.size || crc.value != e.crc) badZip()
+        val crcValue = if (crcNative) crcState.inv().toLong() and 0xFFFF_FFFFL else crc.value
+        if (written != e.size || crcValue != e.crc) badZip()
     }
 
     override fun close() = inflater.end()

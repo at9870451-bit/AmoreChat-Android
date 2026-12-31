@@ -46,6 +46,15 @@ private data class ZipSlot(val token: String, val file: File, val section: ZipSe
                 job?.ensureActive()
                 val got = input.read(buf, 0, minOf(left, buf.size.toLong()).toInt())
                 if (got < 1) throw IOException("ZIP 文本读取中断")
+                // fix38：整块 JSON 转义下沉 amore_core C++（线格式逐字节不变），
+                // 失败回退原逐字节循环。
+                val escapedChunk = AmoreCore.jsonEscape(buf, 0, got)
+                if (escapedChunk != null) {
+                    sink?.write(escapedChunk)
+                    emitted = Math.addExact(emitted, escapedChunk.size.toLong())
+                    left -= got
+                    continue
+                }
                 var run = 0
                 for (i in 0 until got) {
                     val b = buf[i].toInt() and 255

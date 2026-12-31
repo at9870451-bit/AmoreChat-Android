@@ -165,8 +165,19 @@ internal object PhoneLock {
     private val lockMarker = Regex("\\[\\[\\s*锁手机\\s*(?:[:：]\\s*(\\d{1,3})\\s*(?:分钟)?)?\\s*]]")
     private val unlockMarker = Regex("\\[\\[\\s*解锁手机\\s*]]")
 
-    /** 纯解析（可单测）：最后一个标记为准；锁定时长夹 5..60，缺省 10。 */
+    /** 纯解析（可单测）：最后一个标记为准；锁定时长夹 5..60，缺省 10。
+     *  fix38 下沉 amore_core C++，失败回退原正则实现。 */
     fun parseDecision(reply: String): Decision? {
+        AmoreCore.lockParse(reply)?.let { parsed ->
+            return when (parsed[0]) {
+                1 -> Decision.Lock(parsed[1])
+                2 -> Decision.Unlock
+                else -> null
+            }
+        }
+        return parseDecisionFallback(reply)
+    }
+    private fun parseDecisionFallback(reply: String): Decision? {
         // 只认独占一行的标记，引用/举例/代码里写标记不误锁。
         val lines = reply.lines().map { it.trim() }
         val lock = lines.mapNotNull { lockMarker.matchEntire(it) }.lastOrNull()
@@ -182,6 +193,10 @@ internal object PhoneLock {
     }
 
     fun stripMarkers(reply: String): String {
+        AmoreCore.transform(AmoreCore.OP_LOCK_STRIP, reply)?.let { return it }
+        return stripMarkersFallback(reply)
+    }
+    private fun stripMarkersFallback(reply: String): String {
         if (!lockMarker.containsMatchIn(reply) && !unlockMarker.containsMatchIn(reply))
             return reply
         // 只去掉标记本身，段落空行保留（标记独占一行时不留多余空行）。
@@ -195,7 +210,8 @@ internal object PhoneLock {
      * 先藏起来，避免生成中途把标记闪给用户看。原文仍保留供完成时解析决定。
      */
     fun visibleStreamingText(reply: String): String {
-        val text = stripMarkers(reply)
+        AmoreCore.transform(AmoreCore.OP_LOCK_VISIBLE, reply)?.let { return it }
+        val text = stripMarkersFallback(reply)
         val at = text.lastIndexOf('[')
         if (at < 0) return text
         val frag = text.substring(at)

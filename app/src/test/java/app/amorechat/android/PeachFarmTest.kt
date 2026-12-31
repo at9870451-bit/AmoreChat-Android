@@ -2,12 +2,11 @@ package app.amorechat.android
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** fix35 蜜桃农场：桥命令字段与模型决策解析（协议逐项核对）。 */
+/** fix37 蜜桃农场 C+++Kotlin：模型决策解析 + HUD 解码（引擎玩法/存档在 C++ 核心自测 tests/selftest.cpp）。 */
 class PeachFarmTest {
     @Test fun decisionParsesSayAndAction() {
         val decision = parsePeachFarmDecision("""{"say":"来啦","action":"follow"}""")
@@ -53,44 +52,6 @@ class PeachFarmTest {
                 """{"say":"","action":"$action"}""")?.action)
     }
 
-    @Test fun initCommandCarriesNameColorAndSave() {
-        val init = peachFarmInitCommand("小桃", "#E83E7E", """{"coins":42,"day":3}""")
-        assertEquals("init", init.getString("type"))
-        assertEquals("小桃", init.getString("taName"))
-        assertEquals("#E83E7E", init.getString("taColor"))
-        assertEquals(42, init.getJSONObject("save").getInt("coins"))
-        assertEquals(3, init.getJSONObject("save").getInt("day"))
-    }
-
-    @Test fun initCommandSaveNullWhenMissingOrBroken() {
-        assertTrue(peachFarmInitCommand("TA", "#FF5C9A", null).isNull("save"))
-        assertTrue(peachFarmInitCommand("TA", "#FF5C9A", "").isNull("save"))
-        assertTrue(peachFarmInitCommand("TA", "#FF5C9A", "{broken").isNull("save"))
-        // save 是字符串时原样下发字符串。
-        assertEquals("abc", peachFarmInitCommand("TA", "#FF5C9A", "\"abc\"")
-            .getString("save"))
-    }
-
-    @Test fun sayMoveActionVoiceCommandsMatchProtocol() {
-        val say = peachFarmSayCommand("你好")
-        assertEquals("say", say.getString("type"))
-        assertEquals("你好", say.getString("text"))
-
-        val move = peachFarmMoveToCommand(1.5, -2.5)
-        assertEquals("moveTo", move.getString("type"))
-        assertEquals(1.5, move.getDouble("x"), 0.0)
-        assertEquals(-2.5, move.getDouble("z"), 0.0)
-
-        val action = peachFarmActionCommand("farm")
-        assertEquals("action", action.getString("type"))
-        assertEquals("farm", action.getString("action"))
-
-        assertTrue(peachFarmVoiceStateCommand(true).getBoolean("speaking"))
-        assertFalse(peachFarmVoiceStateCommand(false).getBoolean("speaking"))
-        assertEquals("voiceState",
-            peachFarmVoiceStateCommand(true).getString("type"))
-    }
-
     @Test fun decisionPromptCarriesTriggerStateAndDialogue() {
         val messages = peachFarmDecisionMessages(
             trigger = "player", taName = "小桃", near = true,
@@ -104,5 +65,24 @@ class PeachFarmTest {
         assertTrue(messages[1].content.contains("第 4 天"))
         assertTrue(messages[1].content.contains("用户：你在哪"))
         assertTrue(messages[1].content.contains("就在你身边"))
+        val enter = peachFarmDecisionMessages(
+            trigger = "enter", taName = "小桃", near = false,
+            taState = null, dialogue = emptyList())
+        assertTrue(enter[1].content.contains("刚刚来到蜜桃农场"))
+    }
+    @Test fun hudDecodesFromNative() {
+        val floats = floatArrayOf(77f, 2f, 8.5f, 3f, 0.46f, 0.35f, 1f, 1f, 1f, 0f)
+        val hud = farmHudFromNative(floats, "浇水", "草莓", "种下草莓啦", "来啦", false)
+        assertEquals(77, hud.coins)
+        assertEquals(2, hud.day)
+        assertEquals("浇水", hud.actionLabel)
+        assertEquals("草莓", hud.seedLabel)
+        assertEquals("来啦", hud.bubble)
+        assertTrue(hud.bubbleVisible)
+        assertTrue(hud.nearTa)
+        val empty = farmHudFromNative(floats, "", "玉米", "", "", true)
+        assertNull(empty.actionLabel)
+        assertNull(empty.toast)
+        assertTrue(empty.firstPerson)
     }
 }

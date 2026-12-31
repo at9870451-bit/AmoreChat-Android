@@ -15,12 +15,33 @@ object ContextCompactor {
         val coveredSource: List<ChatMessage> = emptyList()) {
         fun request(state: CompactionState) = listOf(ChatMessage(role="user", content=background(state.summary))) + retained
     }
-    fun tokens(text: String): Int {
+    // fix38：估算下沉 amore_core C++（批量一次跨桥），失败回退原实现。
+    fun tokens(text: String): Int =
+        AmoreCore.tokensBatch(listOf(text))?.firstOrNull()?.toInt() ?: tokensFallback(text)
+    private fun tokensFallback(text: String): Int {
         val chinese=text.count { it in '\u4e00'..'\u9fff' }
         return (chinese * 1.5 + (text.length - chinese) * .25).toInt()
     }
-    fun estimate(rows: List<ChatMessage>): Int = rows.sumOf {
-        tokens(it.content).toLong() + 16 + it.attachments.sumOf { a -> tokens(a.text).toLong() + if (a.localOnly) 0 else 2048 }
+    fun estimate(rows: List<ChatMessage>): Int {
+        val costs = rowCosts(rows) ?: return estimateFallback(rows)
+        return costs.sum().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+    /** 每条成本（内容+16+附件），全部文本一次批量估算；native 失败返回 null。 */
+    private fun rowCosts(rows: List<ChatMessage>): LongArray? {
+        val texts = ArrayList<String>(rows.size)
+        rows.forEach { row -> texts += row.content; row.attachments.forEach { texts += it.text } }
+        val estimated = AmoreCore.tokensBatch(texts) ?: return null
+        val costs = LongArray(rows.size)
+        var at = 0
+        rows.forEachIndexed { i, row ->
+            var cost = estimated[at++] + 16
+            row.attachments.forEach { a -> cost += estimated[at++] + if (a.localOnly) 0 else 2048 }
+            costs[i] = cost
+        }
+        return costs
+    }
+    private fun estimateFallback(rows: List<ChatMessage>): Int = rows.sumOf {
+        tokensFallback(it.content).toLong() + 16 + it.attachments.sumOf { a -> tokensFallback(a.text).toLong() + if (a.localOnly) 0 else 2048 }
     }.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     fun shouldGenerateSummary(settings: SummarySettings, currentTokens: Int, userCount: Int): Boolean =
         // 抵达文本上限前自动压缩：有效阈值封顶 85%，用户把阈值填到 1 也不会
@@ -31,6 +52,19 @@ object ContextCompactor {
     /** 硬兜底：估算超容量时保留摘要头+最近消息，丢最旧原文（本机原记录不动），
      *  保证本轮请求不超模型文本上限；最后一条用户消息永远保留。 */
     fun fitToCapacity(rows: List<ChatMessage>, capacity: Int, reserveTokens: Int = 0): List<ChatMessage> {
+        // fix38：保留区间判定下沉 C++，失败回退原实现。
+        val costs = rowCosts(rows)
+        if (costs != null) {
+            val keep = AmoreCore.fitCapacity(costs,
+                BooleanArray(rows.size) { rows[it].role == "assistant" },
+                rows.firstOrNull()?.content?.startsWith(HEADER) == true,
+                capacity, reserveTokens)
+            if (keep != null && keep.size == rows.size)
+                return rows.filterIndexed { i, _ -> keep[i] }
+        }
+        return fitToCapacityFallback(rows, capacity, reserveTokens)
+    }
+    private fun fitToCapacityFallback(rows: List<ChatMessage>, capacity: Int, reserveTokens: Int = 0): List<ChatMessage> {
         if (capacity <= 0 || rows.size <= 2) return rows
         val budget = (capacity - reserveTokens).coerceAtLeast(1024)
         if (estimate(rows) <= budget) return rows

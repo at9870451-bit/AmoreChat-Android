@@ -127,7 +127,9 @@ internal fun MarkdownCodeActions(content: String) {
     val context = LocalContext.current
     val blocks = remember(content) {
         if ("```" !in content) emptyList()
-        else codeFenceRegex.findAll(content).map { it.groupValues[1] to it.groupValues[2] }.toList()
+        // fix39：围栏切分下沉 C++，失败回退原正则。
+        else AmoreCoreJson.markdownCodeBlocks(content)
+            ?: codeFenceRegex.findAll(content).map { it.groupValues[1] to it.groupValues[2] }.toList()
     }
     blocks.forEachIndexed { index, (language, code) ->
         androidx.compose.material3.TextButton(onClick = { copyText(context, code, "code") }) {

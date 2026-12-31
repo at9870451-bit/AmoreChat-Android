@@ -1,71 +1,82 @@
 package app.amorechat.android
 
-import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color as AndroidColor
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.opengl.GLSurfaceView
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.webkit.WebViewAssetLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-import org.json.JSONTokener
-import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
+import javax.microedition.khronos.egl.EGL10
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.egl.EGLDisplay
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /**
- * 蜜桃农场（PeachFarm）：小手机桌面入口，点开全屏 WebView 离线加载
- * assets/PeachFarm.html，TA 由当前人设 + 当前模型真接管（定时/事件决策），
- * say 同时按人设音色朗读。只加农场，不改其他页面。
- *
- * 桥协议（与游戏 HTML 严格一致）：
- * JS -> Native：@JavascriptInterface 对象名 AmoreNative，方法
- * postMessage(jsonString)，事件 {type:'ready'}、{type:'playerMessage',text}、
- * {type:'playerNearTA',near}、{type:'taState',state:{x,z,action,coins,day}}、
- * {type:'save',data}、{type:'exit'}。
- * Native -> JS：evaluateJavascript 调 window.AmoreFarm.receive(obj)，命令
- * {type:'init',taName,taColor,save}、{type:'say',text}、{type:'moveTo',x,z}、
- * {type:'action',action:'farm'|'feed'|'home'|'sit'|'sleep'|'follow'|'idle'}、
- * {type:'voiceState',speaking}。
+ * 蜜桃农场（PeachFarm）：小手机桌面入口，点开原生全屏 3D 游戏。
+ * fix37 起 C++ + Kotlin：游戏逻辑/渲染/几何/动画/碰撞寻路/粒子/
+ * 昼夜/存档序列化/AI 角色状态机/气泡投影排队全在共享 C++17 核心
+ * （app/src/main/cpp/peachfarm，见 PeachFarmNative 桥），Kotlin 只留
+ * 宿主部分。TA 由当前人设 + 当前模型真接管（进农场/玩家消息/走近/
+ * 定时决策），决策走 App 内部管线（vm.personaReply：内部线路切换、
+ * 当前人设与记忆注入、后端下发模型、账号防掉；朗读走
+ * vm.speakRemoteText 人设音色 + 人设语音开关），游戏层不写模型
+ * 请求、不写死接口或密钥。say 头顶气泡 + 按人设音色朗读；
+ * 存档按人设分开，旧存档只继承金币/天数。
  */
 
 internal val PEACH_FARM_ACTIONS = setOf("farm", "feed", "home", "sit", "sleep", "follow", "idle")
@@ -79,7 +90,7 @@ internal data class PeachFarmDecision(
 )
 
 /**
- * 解析模型输出的 JSON {say,action}（容忍代码块/前后废话，action 只认协议
+ * 解析模型输出的 JSON {say,action}（容忍代码块/前后废话，action 只认
  * 七种，可选 x/z 数字表示想走到的位置）。解析不出或全空返回 null，
  * 调用方不下发任何假台词/假动作。
  */
@@ -105,31 +116,7 @@ internal fun parsePeachFarmDecision(raw: String): PeachFarmDecision? {
     return decision.takeIf { it.say.isNotBlank() || it.action != null || it.moveX != null }
 }
 
-internal fun peachFarmColorHex(color: Color): String =
-    String.format(Locale.US, "#%06X", color.toArgb() and 0xFFFFFF)
-
-/** Native -> JS 命令构造（协议字段逐个写死，单测核对）。 */
-internal fun peachFarmInitCommand(taName: String, taColor: String, saveRaw: String?): JSONObject {
-    val save: Any = saveRaw?.takeIf { it.isNotBlank() }?.let { raw ->
-        runCatching { JSONTokener(raw).nextValue() }.getOrNull()
-    } ?: JSONObject.NULL
-    return JSONObject().put("type", "init").put("taName", taName)
-        .put("taColor", taColor).put("save", save)
-}
-
-internal fun peachFarmSayCommand(text: String): JSONObject =
-    JSONObject().put("type", "say").put("text", text)
-
-internal fun peachFarmMoveToCommand(x: Double, z: Double): JSONObject =
-    JSONObject().put("type", "moveTo").put("x", x).put("z", z)
-
-internal fun peachFarmActionCommand(action: String): JSONObject =
-    JSONObject().put("type", "action").put("action", action)
-
-internal fun peachFarmVoiceStateCommand(speaking: Boolean): JSONObject =
-    JSONObject().put("type", "voiceState").put("speaking", speaking)
-
-/** 农场存档：按人设分开存 SharedPreferences，save 事件存、init 下发。 */
+/** 农场存档：按人设分开存 SharedPreferences（原生 JSON，见引擎）。 */
 internal class PeachFarmStore(context: Context) {
     private val prefs = context.getSharedPreferences("amore_peach_farm", Context.MODE_PRIVATE)
 
@@ -160,6 +147,7 @@ internal fun peachFarmDecisionMessages(
         "action 按当下情境选：farm 干农活、feed 喂动物、home 回屋、sit 坐下休息、" +
         "sleep 睡觉、follow 跟着用户、idle 随便待着。"
     val triggerText = when (trigger) {
+        "enter" -> "用户刚刚来到蜜桃农场，你迎上去打个招呼，并决定你接下来做什么。"
         "player" -> "用户刚刚在农场里对你说了一句话（见下面最近对话的最后一句），" +
             "请真回复他，并决定你接下来做什么。"
         "near" -> "用户刚刚走到了你身边。"
@@ -195,62 +183,22 @@ internal fun peachFarmDecisionMessages(
 }
 
 /**
- * JS 桥：postMessage 在 WebView 的 JS 线程被调，只解析 JSON 后转交
- * controller（controller 在主线程处理）；send 走 evaluateJavascript。
- */
-internal class PeachFarmBridge(private val onEvent: (JSONObject) -> Unit) {
-    @Volatile private var webView: WebView? = null
-    @Volatile private var closed = false
-
-    fun attach(view: WebView) { webView = view }
-
-    fun close() { closed = true; webView = null }
-
-    @JavascriptInterface
-    fun postMessage(jsonString: String) {
-        if (closed) return
-        val obj = runCatching { JSONObject(jsonString) }.getOrNull() ?: return
-        onEvent(obj)
-    }
-
-    fun send(command: JSONObject) {
-        val view = webView ?: return
-        if (closed) return
-        val script = "window.AmoreFarm&&window.AmoreFarm.receive($command);"
-        view.post { if (!closed) view.evaluateJavascript(script, null) }
-    }
-
-    fun dispatchResize() {
-        val view = webView ?: return
-        if (closed) return
-        view.post {
-            if (!closed) view.evaluateJavascript(
-                "window.dispatchEvent(new Event('resize'));", null)
-        }
-    }
-}
-
-/**
- * 农场会话控制：桥事件、AI 决策（定时 45-90 秒 + playerMessage /
- * playerNearTA 进入触发）、say 朗读与 voiceState。全部在主线程跑
- * （桥事件经 scope 切回主线程），决策进行中来的玩家消息排队不丢。
+ * 农场会话控制：AI 决策（进农场/玩家消息/走近/定时 45-90 秒）、
+ * say 气泡与朗读。决策结果经命令队列投递到 GL 线程改引擎状态；
+ * 模型失败这一轮什么都不发，不写假台词/假动作。
  */
 internal class PeachFarmController(
     private val vm: AmoreViewModel,
-    private val store: PeachFarmStore,
     private val scope: CoroutineScope,
+    private val handle: Long,
+    private val commands: ConcurrentLinkedQueue<() -> Unit>,
+    private val nearTa: () -> Boolean,
+    private val taState: () -> JSONObject,
     private val persona: () -> PersonaProfile?,
     private val preferences: () -> Preferences,
     private val speech: () -> SpeechController?,
-    private val taColor: () -> String,
-    private val onExit: () -> Unit,
 ) {
-    val bridge = PeachFarmBridge { obj -> scope.launch { handle(obj) } }
-
     private var closed = false
-    private var ready = false
-    private var near = false
-    private var taState: JSONObject? = null
     private var inFlight = false
     private var queuedPlayer = ""
     private var lastDecisionAt = 0L
@@ -259,55 +207,26 @@ internal class PeachFarmController(
     private var voiceKey = ""
     private var voiceSeq = 0
     private var voiceJob: Job? = null
-    private var sentSpeaking = false
 
     private fun taName(): String = persona()?.name?.ifBlank { "TA" } ?: "TA"
 
-    private fun sendInit() {
-        bridge.send(peachFarmInitCommand(
-            taName = taName(),
-            taColor = taColor(),
-            saveRaw = store.loadSave(persona()?.id),
-        ))
+    fun onEnter() = requestDecision("enter")
+
+    fun onNear() = requestDecision("near")
+
+    fun onPlayerMessage(text: String) {
+        val clean = text.trim().take(500)
+        if (clean.isBlank() || closed) return
+        synchronized(dialogue) { dialogue += "用户" to clean }
+        requestDecision("player", clean)
     }
 
-    private fun handle(obj: JSONObject) {
-        if (closed) return
-        when (obj.optString("type")) {
-            "ready" -> { ready = true; sendInit() }
-            "playerMessage" -> {
-                val text = obj.optString("text").trim().take(500)
-                if (text.isBlank()) return
-                // 页面活着但还没发 ready 就先说话：先补 init 再真回复。
-                if (!ready) { ready = true; sendInit() }
-                dialogue += "用户" to text
-                requestDecision("player", text)
-            }
-            "playerNearTA" -> {
-                val nowNear = obj.optBoolean("near")
-                val entered = nowNear && !near
-                near = nowNear
-                if (entered && ready) requestDecision("near")
-            }
-            "taState" -> taState = obj.optJSONObject("state")
-            "save" -> {
-                if (obj.has("data") && !obj.isNull("data")) {
-                    val data = obj.get("data")
-                    val raw = if (data is String) JSONObject.quote(data) else data.toString()
-                    store.save(persona()?.id, raw)
-                }
-            }
-            "exit" -> onExit()
-            else -> Unit // 未知事件忽略，不崩游戏
-        }
-    }
-
-    /** 定时决策：每 45-90 秒一轮；页面没 ready（占位页/未加载）不调模型。 */
+    /** 定时决策：每 45-90 秒一轮。 */
     suspend fun runTimerLoop() {
         while (true) {
             delay(Random.nextLong(45_000L, 90_001L))
             if (closed) return
-            if (ready) requestDecision("timer")
+            requestDecision("timer")
         }
     }
 
@@ -318,14 +237,16 @@ internal class PeachFarmController(
         val now = System.currentTimeMillis()
         // 走近触发带冷却，避免在身边来回进出刷模型；玩家说话不冷却。
         if (trigger == "near" && now - lastDecisionAt < 25_000L) return
-        if (inFlight) {
-            // 决策进行中：玩家消息排队，当前轮结束立刻接着真回复，不丢。
-            if (trigger == "player" && playerText.isNotBlank())
-                queuedPlayer = listOf(queuedPlayer, playerText)
-                    .filter { it.isNotBlank() }.joinToString("\n")
-            return
+        synchronized(this) {
+            if (inFlight) {
+                // 决策进行中：玩家消息排队，当前轮结束立刻接着真回复，不丢。
+                if (trigger == "player" && playerText.isNotBlank())
+                    queuedPlayer = listOf(queuedPlayer, playerText)
+                        .filter { it.isNotBlank() }.joinToString("\n")
+                return
+            }
+            inFlight = true
         }
-        inFlight = true
         lastDecisionAt = now
         scope.launch {
             try {
@@ -336,21 +257,23 @@ internal class PeachFarmController(
             } catch (_: Exception) {
                 // 模型失败：这一轮什么都不发，不写假台词/假动作。
             } finally {
-                inFlight = false
-                if (!closed && queuedPlayer.isNotBlank()) {
-                    val queued = queuedPlayer
+                val queued: String
+                synchronized(this@PeachFarmController) {
+                    inFlight = false
+                    queued = queuedPlayer
                     queuedPlayer = ""
-                    requestDecision("player", queued)
                 }
+                if (!closed && queued.isNotBlank()) requestDecision("player", queued)
             }
         }
     }
 
     private suspend fun fetchDecision(trigger: String): PeachFarmDecision? {
         val persona = persona() ?: return null
+        val snapshot = synchronized(dialogue) { dialogue.toList() }
         val messages = peachFarmDecisionMessages(
-            trigger = trigger, taName = taName(), near = near,
-            taState = taState, dialogue = dialogue.toList(),
+            trigger = trigger, taName = taName(), near = nearTa(),
+            taState = taState(), dialogue = snapshot,
         )
         // 现有管线：当前模型/线路 + 指定人设注入（人设引擎/世界书同主聊天）。
         val raw = vm.personaReply(persona, messages)
@@ -367,20 +290,26 @@ internal class PeachFarmController(
     }
 
     private fun dispatch(decision: PeachFarmDecision) {
-        if (decision.moveX != null && decision.moveZ != null)
-            bridge.send(peachFarmMoveToCommand(decision.moveX, decision.moveZ))
-        decision.action?.let { bridge.send(peachFarmActionCommand(it)) }
+        if (decision.moveX != null && decision.moveZ != null) {
+            val x = decision.moveX; val z = decision.moveZ
+            commands.add { PeachFarmNative.nativeTaMoveTo(handle, x, z) }
+        }
+        decision.action?.let { action ->
+            commands.add { PeachFarmNative.nativeTaAction(handle, action) }
+        }
         if (decision.say.isNotBlank()) {
-            dialogue += taName() to decision.say
-            bridge.send(peachFarmSayCommand(decision.say))
-            speak(decision.say)
+            synchronized(dialogue) { dialogue += taName() to decision.say }
+            val say = decision.say
+            commands.add { PeachFarmNative.nativeTaSay(handle, say) }
+            speak(say)
         }
     }
 
     /**
      * say 同时朗读：人设语音输出关（proactiveVoice 关）或全局静音时只出
-     * 气泡；开着走现有 TTS 管线（人设音色远程 TTS 优先，失败改系统离线
-     * 朗读，同聊天手动朗读）。同时只播一条，新 say 打断旧的。
+     * 气泡，全局开关不能覆盖人设关语音；开着走现有 TTS 管线（人设音色
+     * 远程 TTS 优先，失败改系统离线朗读，同聊天手动朗读）。
+     * 同时只播一条，新 say 打断旧的。
      */
     private fun speak(text: String) {
         stopVoice()
@@ -412,39 +341,57 @@ internal class PeachFarmController(
         voiceKey = ""
         vm.stopRemoteSpeech()
         speech()?.stop()
-        if (sentSpeaking) {
-            sentSpeaking = false
-            bridge.send(peachFarmVoiceStateCommand(false))
-        }
+        commands.add { PeachFarmNative.nativeSetTaSpeaking(handle, false) }
     }
 
-    /** 远程/系统朗读的真实播放状态变化时回 voiceState（合成中不算在说）。 */
+    /** 远程/系统朗读的真实播放状态变化时同步 TA 说话动画。 */
     fun onVoicePlaybackChanged(remoteSpeakingId: String, systemSpeakingId: String?) {
         if (closed) return
         val speaking = voiceKey.isNotBlank() &&
             (remoteSpeakingId == voiceKey || systemSpeakingId == voiceKey)
-        if (speaking != sentSpeaking) {
-            sentSpeaking = speaking
-            if (ready) bridge.send(peachFarmVoiceStateCommand(speaking))
-        }
+        commands.add { PeachFarmNative.nativeSetTaSpeaking(handle, speaking) }
     }
 
     fun close() {
         if (closed) return
         stopVoice()
         closed = true
-        bridge.close()
+    }
+}
+
+/** EGL 配置选择：优先 RGBA8888 + 深度16 + MSAA 4x，无则回退无 MSAA。 */
+internal class PeachFarmEglConfigChooser : GLSurfaceView.EGLConfigChooser {
+    override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
+        val attribs = intArrayOf(
+            EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8,
+            EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
+            EGL10.EGL_DEPTH_SIZE, 16,
+            EGL10.EGL_SAMPLE_BUFFERS, 1, EGL10.EGL_SAMPLES, 4,
+            EGL10.EGL_RENDERABLE_TYPE, 0x40, // EGL_OPENGL_ES3_BIT_KHR
+            EGL10.EGL_NONE,
+        )
+        val configs = arrayOfNulls<EGLConfig>(1)
+        val counts = IntArray(1)
+        if (egl.eglChooseConfig(display, attribs, configs, 1, counts) && counts[0] > 0)
+            return configs[0]!!
+        val fallback = intArrayOf(
+            EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8,
+            EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, 8,
+            EGL10.EGL_DEPTH_SIZE, 16,
+            EGL10.EGL_RENDERABLE_TYPE, 0x40,
+            EGL10.EGL_NONE,
+        )
+        egl.eglChooseConfig(display, fallback, configs, 1, counts)
+        return configs[0]!!
     }
 }
 
 /**
- * 全屏游戏页（小手机子页结构：无顶部切换栏、无边距，WebView 占满）。
- * 横竖屏都支持：MainActivity 已声明 orientation configChanges，旋转不
- * 重建页面，这里补发 resize 让游戏重排；退出走游戏 exit 事件、原生
- * 返回按钮或系统返回键，都回小手机桌面。
+ * 全屏游戏页（小手机子页结构：无顶部切换栏、无边距，GL 占满）。
+ * 横竖屏都支持（MainActivity 已声明 orientation configChanges，旋转
+ * 不重建）；退出走原生返回按钮或系统返回键，回小手机桌面。
  */
 @Composable
-@SuppressLint("JavascriptInterface")
 internal fun PeachFarmPage(
     vm: AmoreViewModel,
     state: AppState,
@@ -459,115 +406,303 @@ internal fun PeachFarmPage(
     val personaState = rememberUpdatedState(persona)
     val preferencesState = rememberUpdatedState(state.preferences)
     val speechState = rememberUpdatedState(speech)
-    val styleState = rememberUpdatedState(style)
-    val onBackState = rememberUpdatedState(onBack)
+    // C++ 核心句柄（按人设重建并读该人设存档；序列化在 C++，落盘在宿主）
+    val handle = remember(persona?.id) {
+        PeachFarmNative.nativeCreate(System.currentTimeMillis()).also {
+            PeachFarmNative.nativeLoadSave(it, store.loadSave(persona?.id))
+        }
+    }
+    val commands = remember(persona?.id) {
+        ConcurrentLinkedQueue<() -> Unit>()
+    }
+    var hud by remember(persona?.id) {
+        mutableStateOf(FarmHud(0, 1, 8.5f, null, "草莓", null, 0, "", 0.5f, 0.3f,
+            false, false, false))
+    }
+    var firstPerson by remember { mutableStateOf(false) }
+    var chatText by remember { mutableStateOf("") }
+    var toastVisible by remember { mutableStateOf<String?>(null) }
+    var joyOffset by remember { mutableStateOf(Offset.Zero) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
+    // 自适应分辨率：帧率不够时降 surface 固定尺寸（仍全屏拉伸显示）。
+    var glViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
+    // controller 在 renderer 之后建（决策要读 renderer 的 TA 状态快照）；
+    // onNearTa 先经引用转发，避免循环依赖。
+    val controllerHolder = remember { arrayOfNulls<PeachFarmController>(1) }
+    val qualityRenderer = remember(persona?.id) {
+        PeachFarmGlRenderer(
+            handle = handle,
+            taColorArgb = (style?.accentText ?: Color(0xFFFF5C9A)).toArgb(),
+            commands = commands,
+            onHud = { hud = it },
+            onNearTa = { mainHandler.post { controllerHolder[0]?.onNear() } },
+            onQualityScale = { scale ->
+                mainHandler.post {
+                    val view = glViewRef ?: return@post
+                    val w = (view.width * scale).roundToInt().coerceAtLeast(320)
+                    val h = (view.height * scale).roundToInt().coerceAtLeast(320)
+                    view.holder.setFixedSize(w, h)
+                }
+            },
+            onSaveSnapshot = { json ->
+                mainHandler.post { store.save(personaState.value?.id, json) }
+            },
+        )
+    }
     val controller = remember(persona?.id) {
         PeachFarmController(
-            vm = vm, store = store, scope = scope,
+            vm = vm, scope = scope, handle = handle, commands = commands,
+            nearTa = { qualityRenderer.nearTa },
+            taState = { qualityRenderer.taStateJson },
             persona = { personaState.value },
             preferences = { preferencesState.value },
             speech = { speechState.value },
-            taColor = {
-                peachFarmColorHex(styleState.value?.accentText ?: Color(0xFFFF5C9A))
-            },
-            onExit = { onBackState.value() },
-        )
+        ).also { controllerHolder[0] = it }
     }
+
     BackHandler { onBack() }
-    LaunchedEffect(controller) { controller.runTimerLoop() }
+    LaunchedEffect(controller) {
+        delay(700)
+        controller.onEnter()
+        controller.runTimerLoop()
+    }
     LaunchedEffect(state.remoteSpeakingId, speech?.speakingId) {
         controller.onVoicePlaybackChanged(state.remoteSpeakingId, speech?.speakingId)
     }
-    val orientation = LocalConfiguration.current.orientation
-    LaunchedEffect(orientation) {
-        delay(150)
-        controller.bridge.dispatchResize()
+    LaunchedEffect(hud.toastSeq) {
+        if (hud.toastSeq > 0) {
+            toastVisible = hud.toast
+            delay(2600)
+            toastVisible = null
+        }
     }
-    DisposableEffect(controller) { onDispose { controller.close() } }
+    // 存档落盘：C++ 脏标记时 GL 线程生成快照经 onSaveSnapshot 落盘；
+    // 离开页面用最近快照兜底，再销毁 C++ 句柄。
+    DisposableEffect(controller, handle) {
+        onDispose {
+            controller.close()
+            glViewRef?.onPause()
+            qualityRenderer.lastSaveJson?.let {
+                store.save(personaState.value?.id, it)
+            }
+            PeachFarmNative.nativeDestroy(handle)
+        }
+    }
 
-    Box(Modifier.fillMaxSize().background(Color.Black).testTag("phone.peachFarm")) {
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(Color.Black).testTag("phone.peachFarm"),
+    ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                val loader = WebViewAssetLoader.Builder()
-                    .addPathHandler(
-                        "/assets/",
-                        WebViewAssetLoader.AssetsPathHandler(ctx),
-                    )
-                    .build()
-                val view = WebView(ctx)
-                view.setBackgroundColor(AndroidColor.BLACK)
-                view.settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    @Suppress("DEPRECATION") allowFileAccessFromFileURLs = false
-                    @Suppress("DEPRECATION") allowUniversalAccessFromFileURLs = false
-                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    javaScriptCanOpenWindowsAutomatically = false
-                    setSupportMultipleWindows(false)
-                    setGeolocationEnabled(false)
-                    mediaPlaybackRequiresUserGesture = false
-                    cacheMode = WebSettings.LOAD_DEFAULT
-                    useWideViewPort = true
-                    loadWithOverviewMode = false
-                    setSupportZoom(false)
-                    builtInZoomControls = false
-                    displayZoomControls = false
-                    textZoom = 100
-                }
-                view.webChromeClient = WebChromeClient()
-                view.webViewClient = object : WebViewClient() {
-                    override fun shouldInterceptRequest(
-                        view: WebView,
-                        request: WebResourceRequest,
-                    ): WebResourceResponse? {
-                        if (request.url.host != "appassets.androidplatform.net") return null
-                        return loader.shouldInterceptRequest(request.url)
-                    }
-
-                    override fun shouldOverrideUrlLoading(
-                        view: WebView,
-                        request: WebResourceRequest,
-                    ): Boolean =
-                        // 游戏页不许导航离开 assets（外链/跳转一律拦下）。
-                        request.url.host != "appassets.androidplatform.net"
-                }
-                view.addJavascriptInterface(controller.bridge, "AmoreNative")
-                controller.bridge.attach(view)
-                view.loadUrl("https://appassets.androidplatform.net/assets/PeachFarm.html")
-                // 首帧布局后补发 resize，CSS viewport 与真实窗口对齐（同小应用页）。
-                view.postDelayed({
-                    if (view.isAttachedToWindow) controller.bridge.dispatchResize()
-                }, 150L)
-                view
-            },
-            update = {},
-            onRelease = { view ->
-                controller.close()
-                runCatching {
-                    view.stopLoading()
-                    view.removeJavascriptInterface("AmoreNative")
-                    view.destroy()
+                GLSurfaceView(ctx).apply {
+                    setEGLContextClientVersion(3)
+                    setEGLConfigChooser(PeachFarmEglConfigChooser())
+                    setRenderer(qualityRenderer)
+                    renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                    glViewRef = this
                 }
             },
+            update = { view -> glViewRef = view },
+            onRelease = { view -> view.onPause() },
         )
-        // 原生返回按钮兜底：游戏内 exit 之外也能回小手机（同小应用页样式）。
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding()
-                .padding(top = 4.dp, start = 8.dp).size(28.dp).clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.86f))
-                .border(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), CircleShape)
-                .testTag("phone.peachFarm.back"),
+
+        // 右半屏拖动转视角（斜45转偏航，第一人称转头）
+        Box(
+            Modifier.fillMaxSize()
+                .pointerInput(firstPerson) {
+                    detectDragGestures { change, drag ->
+                        change.consume()
+                        qualityRenderer.camYaw -= drag.x * 0.005f
+                        if (firstPerson) {
+                            qualityRenderer.camPitch =
+                                (qualityRenderer.camPitch - drag.y * 0.004f)
+                                    .coerceIn(-1.1f, 1.1f)
+                        }
+                    }
+                },
+        )
+
+        // TA 头顶气泡（原生 Compose 渲染，跟随投影坐标）
+        if (hud.bubbleVisible && hud.bubble.isNotBlank()) {
+            val density = LocalDensity.current
+            val bubbleWidthDp = 220.dp
+            val xPx = with(density) { (maxWidth * hud.bubbleX - bubbleWidthDp / 2).toPx() }
+            val yPx = with(density) { (maxHeight * hud.bubbleY).toPx() } -
+                with(density) { 86.dp.toPx() }
+            Box(
+                Modifier.offset { IntOffset(xPx.roundToInt(), yPx.roundToInt()) }
+                    .widthIn(max = bubbleWidthDp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.White.copy(alpha = 0.94f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("phone.peachFarm.bubble"),
+            ) {
+                Text(hud.bubble, color = Color(0xFF4A2A3A), fontSize = 14.sp)
+            }
+        }
+
+        // 顶栏：返回 / 金币·天数·时段 / 视角切换
+        Row(
+            Modifier.align(Alignment.TopStart).safeDrawingPadding()
+                .padding(top = 6.dp, start = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                Icons.Outlined.ChevronLeft,
-                contentDescription = tr("返回小手机"),
-                modifier = Modifier.size(15.dp),
-                tint = MaterialTheme.colorScheme.onSurface,
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.size(34.dp).clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.88f))
+                    .testTag("phone.peachFarm.back"),
+            ) {
+                Icon(Icons.Outlined.ChevronLeft, contentDescription = tr("返回小手机"),
+                    modifier = Modifier.size(18.dp), tint = Color(0xFF4A2A3A))
+            }
+            val hourInt = hud.hour.toInt()
+            val minute = ((hud.hour - hourInt) * 60).toInt()
+            val clock = "%02d:%02d".format(hourInt, minute)
+            Text(
+                "🪙 ${hud.coins} · 第 ${hud.day} 天 · $clock",
+                color = Color(0xFF4A2A3A), fontSize = 14.sp,
+                modifier = Modifier.padding(start = 8.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.88f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
             )
+        }
+        Box(
+            Modifier.align(Alignment.TopEnd).safeDrawingPadding()
+                .padding(top = 6.dp, end = 10.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.White.copy(alpha = 0.88f))
+                .border(0.6.dp, Color(0xFFF2A7C3), RoundedCornerShape(999.dp))
+                .clickable {
+                    firstPerson = !firstPerson
+                    qualityRenderer.firstPerson = firstPerson
+                    if (firstPerson) qualityRenderer.camPitch = 0f
+                }
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .testTag("phone.peachFarm.camera"),
+        ) {
+            Text(if (firstPerson) tr("第一人称") else tr("斜45度"),
+                color = Color(0xFF4A2A3A), fontSize = 14.sp)
+        }
+
+        // Toast
+        toastVisible?.let { toast ->
+            Box(
+                Modifier.align(Alignment.TopCenter).safeDrawingPadding()
+                    .padding(top = 54.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xFF4A2A3A).copy(alpha = 0.82f))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) { Text(toast, color = Color.White, fontSize = 14.sp) }
+        }
+
+        // 左下虚拟摇杆
+        Box(
+            Modifier.align(Alignment.BottomStart).safeDrawingPadding()
+                .padding(start = 22.dp, bottom = 96.dp).size(124.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.22f))
+                .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragEnd = {
+                            joyOffset = Offset.Zero
+                            qualityRenderer.joyX = 0f
+                            qualityRenderer.joyY = 0f
+                        },
+                        onDragCancel = {
+                            joyOffset = Offset.Zero
+                            qualityRenderer.joyX = 0f
+                            qualityRenderer.joyY = 0f
+                        },
+                    ) { change, drag ->
+                        change.consume()
+                        val next = joyOffset + drag
+                        val max = 44.dp.toPx()
+                        val len = hypot(next.x, next.y)
+                        joyOffset = if (len > max) next * (max / len) else next
+                        qualityRenderer.joyX = (joyOffset.x / max).coerceIn(-1f, 1f)
+                        qualityRenderer.joyY = (joyOffset.y / max).coerceIn(-1f, 1f)
+                    }
+                }
+                .testTag("phone.peachFarm.joystick"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.offset { IntOffset(joyOffset.x.roundToInt(), joyOffset.y.roundToInt()) }
+                    .size(54.dp).clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.85f)),
+            )
+        }
+
+        // 右下：种子切换 + 上下文动作大按钮
+        Box(
+            Modifier.align(Alignment.BottomEnd).safeDrawingPadding()
+                .padding(end = 20.dp, bottom = 96.dp),
+        ) {
+            Box(
+                Modifier.align(Alignment.BottomEnd).offset(y = (-92).dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.88f))
+                    .clickable { commands.add { PeachFarmNative.nativeCycleSeed(handle) } }
+                    .padding(horizontal = 14.dp, vertical = 9.dp)
+                    .testTag("phone.peachFarm.seed"),
+            ) {
+                Text("🌱 ${hud.seedLabel}", color = Color(0xFF4A2A3A), fontSize = 14.sp)
+            }
+            hud.actionLabel?.let { label ->
+                Box(
+                    Modifier.align(Alignment.BottomEnd).size(84.dp).clip(CircleShape)
+                        .background(Color(0xFFFF5C9A))
+                        .border(2.dp, Color.White.copy(alpha = 0.8f), CircleShape)
+                        .clickable { commands.add { PeachFarmNative.nativeInteract(handle) } }
+                        .padding(8.dp)
+                        .testTag("phone.peachFarm.action"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(label, color = Color.White, fontSize = 15.sp)
+                }
+            }
+        }
+
+        // 底部跟 TA 说话输入框
+        Row(
+            Modifier.align(Alignment.BottomCenter).safeDrawingPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.White.copy(alpha = 0.94f))
+                .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicTextField(
+                value = chatText,
+                onValueChange = { chatText = it },
+                singleLine = true,
+                textStyle = TextStyle(color = Color(0xFF4A2A3A), fontSize = 15.sp),
+                cursorBrush = SolidColor(Color(0xFFFF5C9A)),
+                modifier = Modifier.weight(1f, fill = false)
+                    .widthIn(min = 180.dp, max = 420.dp)
+                    .testTag("phone.peachFarm.input"),
+                decorationBox = { inner ->
+                    if (chatText.isEmpty())
+                        Text(tr("跟 TA 说话…"), color = Color(0xFFB08A9A), fontSize = 15.sp)
+                    inner()
+                },
+            )
+            Box(
+                Modifier.clip(CircleShape).background(Color(0xFFFF5C9A))
+                    .clickable {
+                        if (chatText.isNotBlank()) {
+                            controller.onPlayerMessage(chatText)
+                            chatText = ""
+                        }
+                    }
+                    .padding(horizontal = 16.dp, vertical = 9.dp)
+                    .testTag("phone.peachFarm.send"),
+            ) { Text(tr("发送"), color = Color.White, fontSize = 14.sp) }
         }
     }
 }

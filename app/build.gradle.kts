@@ -2,7 +2,28 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 android {
     namespace = "app.amorechat.android"
     compileSdk = 35
-    defaultConfig { applicationId = "app.amorechat.android"; minSdk = 26; targetSdk = 35; versionCode = 109; versionName = "0.2.8"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    // 蜜桃农场 C++17 核心（fix37）：NDK r27c，CMake 3.22.1（AGP 8.9 自带兼容版）
+    ndkVersion = "27.2.12479018"
+    defaultConfig {
+        applicationId = "app.amorechat.android"; minSdk = 26; targetSdk = 35
+        versionCode = 113; versionName = "0.3.2"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // arm64 为主 + armeabi-v7a 兼容旧机；STL 用 c++_static 单 .so 自包含
+        // （不打包 libc++_shared.so，避开 STL 版本不一致，见 cpp/CMakeLists.txt）
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        externalNativeBuild {
+            cmake {
+                cppFlags += "-std=c++17"
+                arguments += "-DANDROID_STL=c++_static"
+            }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
     signingConfigs {
         create("release") {
             storeFile = System.getenv("SIGNING_STORE_PATH")?.let(::file)

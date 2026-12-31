@@ -45,6 +45,12 @@ internal object PersonaEngine {
      * 所在句子，去重后保留最新 20 条。纯本地计算，不额外调模型。
      */
     fun memoryItems(sessions: List<ChatSession>): List<String> {
+        // fix39：关键记忆提取下沉 C++，失败回退原实现。
+        AmoreCoreJson.memoryExtractPersona(sessions)?.let { return it }
+        return memoryItemsFallback(sessions)
+    }
+
+    private fun memoryItemsFallback(sessions: List<ChatSession>): List<String> {
         data class Item(val at: Long, val text: String)
         val found = mutableListOf<Item>()
         var scanned = 0
@@ -80,6 +86,12 @@ internal object PersonaEngine {
      * 模型知道还有这些设定、需要时可让主人提及关键词再注入全文）。
      */
     fun worldBookText(books: List<WorldBook>, query: String): String? {
+        // fix39：世界书打分+注入拼装下沉 C++，失败回退原实现。
+        AmoreCoreJson.worldBookText(books, query)?.let { return it.value }
+        return worldBookTextFallback(books, query)
+    }
+
+    private fun worldBookTextFallback(books: List<WorldBook>, query: String): String? {
         val enabled = books.filter { it.enabled && it.content.isNotBlank() }
         if (enabled.isEmpty()) return null
         fun score(book: WorldBook): Int {

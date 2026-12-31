@@ -215,6 +215,12 @@ data class ContextLibrary(
     }
 
     private fun recall(query: String, sessions: List<ChatSession>, currentId: String, count: Int): List<String> {
+        // fix39：长期记忆召回下沉 C++，失败回退原实现。
+        AmoreCoreJson.historyRecall(query, currentId, count, sessions)?.let { return it }
+        return recallFallback(query, sessions, currentId, count)
+    }
+
+    private fun recallFallback(query: String, sessions: List<ChatSession>, currentId: String, count: Int): List<String> {
         val words = tokens(query).ifEmpty { return emptyList() }
         data class Hit(val score: Int, val text: String)
         val hits = ArrayList<Hit>()

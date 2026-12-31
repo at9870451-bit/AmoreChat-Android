@@ -21,6 +21,16 @@ internal object LatexTextSugar {
     private val end = '\uE001'
 
     fun prepare(input: String): Prepared {
+        // fix39：prepare 下沉 C++，失败回退原实现。
+        AmoreCoreJson.latexPrepare(input)?.let { (source, segments) ->
+            return Prepared(source, segments.mapValues { (_, style) ->
+                Style(style.first, style.second, style.third)
+            })
+        }
+        return prepareFallback(input)
+    }
+
+    private fun prepareFallback(input: String): Prepared {
         if ("\\(" !in input) return Prepared(input, emptyMap())
         val segments = LinkedHashMap<String, Style>()
         val output = StringBuilder(input.length)

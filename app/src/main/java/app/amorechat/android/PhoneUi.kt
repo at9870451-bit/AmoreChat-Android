@@ -273,7 +273,7 @@ internal fun PhoneScreen(vm: AmoreViewModel, state: AppState, onOpenPersona: () 
                     onDeleteAiApp = { deleteTarget = it },
                     onLock = { if (mine) unlockedMine = false else { unlockedTa = false; taConsented = false }; route = "home" })
             } else if (route == "peachFarm") {
-                // 蜜桃农场全屏游戏页（无子页顶栏/边距，WebView 占满）。
+                // 蜜桃农场原生全屏游戏页（无子页顶栏/边距，GL 占满）。
                 PeachFarmPage(vm = vm, state = state, persona = persona, style = style,
                     onBack = { route = "home" })
             } else {
