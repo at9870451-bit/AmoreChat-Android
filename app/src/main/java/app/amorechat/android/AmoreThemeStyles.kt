@@ -141,6 +141,37 @@ internal class AmoreStyle(
 }
 
 internal object AmoreStyles {
+    /** DeepSeek · 纯黑（默认）：纯黑背景、深灰卡片、白字、蓝强调，鲸鱼主图。 */
+    val deepseek = AmoreStyle(
+        category = "amore-deepseek", presetId = -17L, dark = true,
+        text = Color(0xFFFFFFFF), muted = Color(0xFFA6A6A6),
+        primary = Color(0xFF4D6BFE), selectedFg = Color.White,
+        accentText = Color(0xFF8FA8FF),
+        sheetBackground = Color(0xFF000000), card = Color(0xFF1A1A1A), cardAlpha = 1f,
+        dash = Color(0xFF2E2E2E),
+        iconCycle = listOf(Color(0xFF2A2A2A), Color(0xFF26315E), Color(0xFF2A2A2A)),
+        iconForegrounds = listOf(Color.White, Color.White, Color.White),
+        gradientStops = listOf(0f to Color(0xFF000000), 1f to Color(0xFF000000)),
+        glow = Color(0xFF000000), glowCenterX = 1f, glowCenterY = 0f, cardShadow = Color.Black.copy(alpha = 0.4f),
+        dotSpacing = 42.dp, dotSmall = 1.dp, dotLarge = 1.dp,
+        dotColor = Color.Transparent,
+        palettePrimary = Color(0xFF4D6BFE), onPalettePrimary = Color.White,
+        primaryContainer = Color(0xFF26315E),
+        secondary = Color(0xFF8FA8FF), onSecondary = Color(0xFF000000),
+        secondaryContainer = Color(0xFF1E2A52),
+        tertiary = Color(0xFF8FA8FF), onTertiary = Color(0xFF000000),
+        tertiaryContainer = Color(0xFF1E2A52), onTertiaryContainer = Color(0xFF8FA8FF),
+        surfaceVariant = Color(0xFF1F1F1F), surfaceContainerHigh = Color(0xFF1F1F1F),
+        outlineVariant = Color(0xFF2E2E2E),
+        headerColor = Color(0xFF000000).copy(alpha = 0.94f), searchCardAlpha = 0.9f,
+        selectedRow = Color(0xFF26315E),
+        scrim = Color(0xFF000000), scrimAlpha = 0.55f,
+        heroRes = R.drawable.amore_whale_fusion, bannerRes = R.drawable.amore_whale_fusion,
+        smallResA = R.drawable.amore_whale_fusion, smallResB = R.drawable.amore_whale_fusion,
+        sideRes = R.drawable.amore_whale_fusion, sideWidth = 48.dp,
+        titleResA = R.drawable.amore_whale_fusion, titleResB = R.drawable.amore_whale_fusion, titleWidthA = 40.dp, titleWidthB = 40.dp, barAlpha = 0.96f,
+    )
+
     val pink = AmoreStyle(
         category = AmorePink.CATEGORY, presetId = AmorePink.PRESET_ID, dark = false,
         text = AmorePink.text, muted = AmorePink.muted,
@@ -616,7 +647,7 @@ internal object AmoreStyles {
         titleResA = R.drawable.esports_boy, titleResB = R.drawable.esports_boy, titleWidthA = 40.dp, titleWidthB = 40.dp, barAlpha = 0.92f,
     )
 
-    val all: List<AmoreStyle> = listOf(pink, yujie, shaonian, guofeng, cyber, senxi, bazong, yangguang, gongzi, cyberboy, knight, vampire, doctor, esports)
+    val all: List<AmoreStyle> = listOf(deepseek, pink, yujie, shaonian, guofeng, cyber, senxi, bazong, yangguang, gongzi, cyberboy, knight, vampire, doctor, esports)
 
     fun forConfig(config: ThemeConfig): AmoreStyle? =
         all.firstOrNull { it.category == config.themeCategory }
@@ -654,6 +685,9 @@ internal class AmoreVisual(
 
 internal val AmoreStyle.visual: AmoreVisual
     get() = when (category) {
+        "amore-deepseek" -> AmoreVisual(AmoreTexture.DOTS, AmoreBorder.THIN,
+            AmoreShapeKind.ROUND, AmoreShapeKind.ROUND, AmoreShapeKind.ROUND,
+            FontFamily.SansSerif, 0.sp, 0.8.dp)
         "amore-yujie" -> AmoreVisual(AmoreTexture.SPARKLE, AmoreBorder.DOUBLE,
             AmoreShapeKind.SOFT_SQUARE, AmoreShapeKind.ROUND, AmoreShapeKind.SOFT_SQUARE,
             FontFamily.Serif, 0.5.sp, 1.2.dp)

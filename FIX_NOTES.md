@@ -1,3 +1,10 @@
+## fix43（0.3.6 / versionCode 117）
+- 会话空状态、设置横幅、主题中心 logo 换 AmoreChat 融合图（蓝鲸+蜜桃爱心，透明底 amore_whale_fusion，WhaleMark 改图片，主题 hero/banner/small/side/title 资源同步换）。未真编译。
+
+## fix42（0.3.5 / versionCode 116）
+- 默认主题改为 DeepSeek · 纯黑（amore-deepseek，-17）：背景纯黑 #000000、卡片 #1A1A1A、输入栏 #1F1F1F、白字、强调蓝 #4D6BFE；蜜桃云朵保留可选。
+- 会话空状态 logo 改蓝色鲸鱼矢量（WhaleMark/amore_whale.xml #4D6BFE，居中）。未真编译。
+
 ## fix41（0.3.4 / versionCode 115，基线 fix40 的 EGL10 编译修正版）
 - 蜜桃农场改用花田长街 V7 建模参数与双端共用的 C++17 核心，80 垄、8 种四期作物、5 种动物、四栋实体建筑、同伴寻路和真实生产、v3 分人设存档。详见 AVENUE.md。
 - Kotlin / JNI 负责传递输入、贴边控件、取景方向、语音和模型管线。加入右半屏双视角转头、底部安全区短输入框、键盘避让、全景按钮、逐帧显示的短气泡和同句语音。保持 EGL 降级、双 ARM 和原签名配置。

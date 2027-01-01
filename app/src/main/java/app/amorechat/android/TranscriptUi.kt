@@ -191,7 +191,9 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
         if (messages.isEmpty()) Column(Modifier.align(if (imeOpen) Alignment.TopCenter else Alignment.Center)
             .padding(top = if (imeOpen) 24.dp else 0.dp, bottom = if (imeOpen) 0.dp else 74.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(22.dp)) {
-            if (imeOpen) Unit else if (amoreYujieActive()) {
+            if (imeOpen) Unit else if (amoreStyle()?.category == "amore-deepseek") {
+                WhaleMark(150.dp)
+            } else if (amoreYujieActive()) {
                 // 聊天空状态（御姐）：主图居中，玫瑰/皇冠/黑猫/口红/珍珠/蝴蝶结环绕，
                 // 全部收进 320x300 容器不靠溢出摆放。
                 Box(Modifier.size(width = 320.dp, height = 300.dp)) {

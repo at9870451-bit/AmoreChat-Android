@@ -230,7 +230,7 @@ object ThemeManager {
      *  chosen anything for this target; any stored document (including the
      *  empty native document written by clearLocal) wins and is never
      *  overwritten by the default. */
-    internal fun defaultConfig(): ThemeConfig = bundled(AmorePink.PRESET_ID) ?: ThemeConfig()
+    internal fun defaultConfig(): ThemeConfig = bundled(-17L) ?: ThemeConfig()
 
     internal fun targetConfig(id: String): ThemeConfig {
         load(targetKey(id))?.let { return it }
