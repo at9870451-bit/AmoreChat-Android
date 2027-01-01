@@ -453,7 +453,7 @@ internal fun UserMessageBubble(content: String, style: ThemeStyle, modifier: Mod
         else ThemeSurface(style, click, MaterialTheme.colorScheme.surfaceContainerHigh, 23f) { body() }
         // 气泡角小挂件：主题小图形贴在右上角外，不挡文字。
         amoreStyle()?.let { AmoreThemeOrnament(it,
-            Modifier.align(Alignment.TopEnd).offset(x = 5.dp, y = (-5).dp)) }
+            Modifier.align(Alignment.TopEnd).offset(x = (-4).dp, y = (-4).dp)) }
     }
 }
 
@@ -471,12 +471,12 @@ internal fun AssistantMessageBubble(content: String, style: ThemeStyle, modifier
         val fallback=if(renderTheme().operit.enabled&&renderTheme().operit.s("chat_style")=="bubble")MaterialTheme.colorScheme.surfaceContainer else Color.Transparent
         Box {
             if (style.present) ThemeSurface(style, capped, fallback, 20f) {
-                MarkdownBody(content, Modifier.padding(start=(style.number("paddingX",0f..64f)?:12f).dp,
+                MarkdownBody(content, Modifier.padding(start=maxOf(style.number("paddingX",0f..64f)?:14f,14f).dp,
                     end=(style.number("paddingRight",0f..64f)?:style.number("paddingX",0f..64f)?:12f).dp,
-                    top=(style.number("paddingY",0f..64f)?:8f).dp,bottom=(style.number("paddingY",0f..64f)?:8f).dp), style)
+                    top=maxOf(style.number("paddingY",0f..64f)?:10f,10f).dp,bottom=maxOf(style.number("paddingY",0f..64f)?:10f,10f).dp), style)
             } else Box(capped) { MarkdownBody(content, theme = style) }
             amoreStyle()?.let { AmoreThemeOrnament(it,
-                Modifier.align(Alignment.TopStart).offset(x = (-5).dp, y = (-5).dp)) }
+                Modifier.align(Alignment.TopStart).offset(x = 4.dp, y = (-4).dp)) }
         }
         MarkdownCodeActions(content)
     }

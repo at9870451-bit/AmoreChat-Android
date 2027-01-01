@@ -225,7 +225,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
             else VoiceButton()
         }
         if (attachments) {
-            Spacer(Modifier.height(15.dp))
+            Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AttachmentTile("拍照", Icons.Outlined.PhotoCamera, Modifier.weight(1f), controls.child("image")) {
                     attachments = false; cameraBusy = true
@@ -264,7 +264,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
       }
     }
     }
-    ComposerStickers(style2, outer)
+    if (!attachments) ComposerStickers(style2, outer)
     }
 }
 
@@ -365,11 +365,11 @@ private fun AttachmentTile(label: String, icon: androidx.compose.ui.graphics.vec
     val look = if (pressed) style.child("pressed").over(style) else style
     val amore = amoreStyle()
     // 附件格跟输入栏一样与主题异形解耦，只留主题边框色，不斜切溢出。
-    val shape = RoundedCornerShape((style.radius ?: 19f).dp)
+    val shape = RoundedCornerShape(minOf(style.radius ?: 18f, 18f).dp)
     val stroke = style.number("borderWidth", 0f..8f) ?: 0f
-    Column(modifier.heightIn(min = maxOf(64f, style.number("minSize", 36f..64f) ?: 64f).dp)
+    Column(modifier.height(76.dp)
         .alpha(look.alpha ?: 1f).clip(shape).background(look.color("bg", fallback))
-        .then(if (amore != null) Modifier.amoreThemedDashed(amore, (style.radius ?: 19f).dp, AmoreShapeKind.ROUND)
+        .then(if (amore != null) Modifier.amoreThemedDashed(amore, minOf(style.radius ?: 18f, 18f).dp, AmoreShapeKind.ROUND)
             else if (stroke > 0f) Modifier.border(stroke.dp, style.color("borderColor", MaterialTheme.colorScheme.outline), shape) else Modifier)
         .clickable(interactionSource = touch, indication = null, onClick = onClick).padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {

@@ -633,6 +633,9 @@ private fun DeskIconCell(label: String, icon: ImageVector, index: Int, style: Am
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Box(Modifier.size(if (dock) 48.dp else 56.dp)
+            // DeepSeek 纯黑：图标底实色 #232946 打底，白图标才看得清。
+            .then(if (style?.category == "amore-deepseek")
+                Modifier.background(Color(0xFF232946), RoundedCornerShape(17.dp)) else Modifier)
             .amoreGlass(tint, 17.dp, dark = style?.dark ?: false, elevation = 5.dp),
             contentAlignment = Alignment.Center) {
             Icon(icon, label, Modifier.size(if (dock) 24.dp else 27.dp), tint = fg)

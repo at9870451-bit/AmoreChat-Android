@@ -231,7 +231,7 @@ internal fun ThemeSurface(style: ThemeStyle, modifier: Modifier, fallback: Color
     // capsule=true（输入栏）与主题形状解耦：任何主题都是完整胶囊，
     // 电竞斜切/赛博切角不再把 placeholder 和图标切出框；特色只留边框颜色/虚线。
     val amore = amoreStyle()
-    val shape = if (capsule) RoundedCornerShape(percent = 50)
+    val shape = if (capsule) RoundedCornerShape(24.dp) // 单行近胶囊，展开附件不随高度变椭圆
         else amore?.amoreShape((style.radius ?: radius).dp)
             ?: RoundedCornerShape((style.radius ?: radius).dp)
     val shadow = (style.number("shadow", 0f..64f) ?: 0f).coerceAtMost(10f)

@@ -213,7 +213,10 @@ fun AmoreApp(vm: AmoreViewModel) {
                     shadowElevation = 14.dp.toPx() * progress
                 }
                 .background(drawerThemeStyle?.sheetBackground
-                    ?: MaterialTheme.colorScheme.background)) {
+                    ?: MaterialTheme.colorScheme.background)
+                // fix59：抽屉打开时右侧聊天卡描边成卡，纯黑主题下不与抽屉糊成一片。
+                .border(1.dp, Color.White.copy(alpha = 0.22f * drawerProgress.value),
+                    RoundedCornerShape(28.dp * drawerProgress.value))) {
             drawerThemeStyle?.let { AmoreThemedBackground(it, Modifier.fillMaxSize(), windowAligned = false) }
             // fix40：农场全屏（横屏沉浸）时去掉根部安全区内边距并隐藏
             // 底部 tab，GL 占满整屏；退出农场自动恢复。
@@ -454,6 +457,7 @@ private fun AmoreBottomTabs(tab: Int, onSelect: (Int) -> Unit) {
             }
             val fg = when {
                 selected -> style?.selectedFg ?: Color.White
+                style?.category == "amore-deepseek" -> Color(0xFFC7D4FF)
                 style != null -> style.accentText
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             }
@@ -669,7 +673,7 @@ private fun HistoryRow(session: ChatSession, active: Boolean, generating: Boolea
             tint = MaterialTheme.colorScheme.primary)
         Text(session.title.ifBlank { tr("新对话") }, Modifier.weight(1f), maxLines = 1,
             overflow = TextOverflow.Ellipsis, fontSize = 17.sp,
-            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+            color = if (active) (if (selectedColor.luminance() < 0.5f) Color.White else MaterialTheme.colorScheme.primary) else MaterialTheme.colorScheme.onSurface)
         if (active || managing) Box {
             IconButton(onClick = { menu = true }, modifier = Modifier.size(44.dp)) {
                 Icon(Icons.Outlined.MoreHoriz, tr("管理对话"), Modifier.size(20.dp),

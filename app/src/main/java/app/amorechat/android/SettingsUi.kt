@@ -89,7 +89,8 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)) {
       // 设置横幅：主题主图独占一行右对齐，不再悬浮挡账号行/卡片。
-      bannerStyle?.let { style ->
+      // DeepSeek 纯黑主题去掉设置顶部 logo 横幅，标题干净居中、顶部不留大空白。
+      bannerStyle?.takeIf { it.category != "amore-deepseek" }?.let { style ->
         item(key = "banner") {
           Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             AmoreSticker(style.bannerRes, stickerWidth(style.bannerRes, 110.dp, 104.dp))
