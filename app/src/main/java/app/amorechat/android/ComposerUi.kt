@@ -56,8 +56,9 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
     var cameraPath by rememberSaveable { mutableStateOf("") }
     var cameraBusy by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    // 角色主题强制浅/深色（见 AmoreTheme），输入栏跟随不串色。
-    val appliedStyle = AmoreStyles.current
+    // 角色主题强制浅/深色（见 AmoreTheme），DeepSeek 按三档选浅/深变体，
+    // 输入栏跟随不串色。
+    val appliedStyle = amoreStyle()
     val dark = appliedStyle?.dark
         ?: when (state.preferences.appearance) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
     // Always keep the input container visible; a theme may override it, but its
@@ -139,7 +140,7 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
         ).toTypedArray())
     }
     val controls = remember(style) { style.child("buttons") }
-    val style2 = AmoreStyles.forConfig(cfg)
+    val style2 = AmoreStyles.forConfig(cfg, LocalAmoreDark.current)
     val compact = style2 != null
     val padX = (style.number("paddingX", 0f..64f) ?: if (compact) 6f else 8f).coerceAtMost(32f).dp
     val padY = style.number("paddingY", 0f..64f)?.coerceAtMost(24f)?.dp
@@ -213,16 +214,40 @@ internal fun Composer(vm: AmoreViewModel, state: AppState, onModels: () -> Unit)
             else ThemeInputField(draftState.value,{ setDraft(it) },style,modifier.testTag("composer.draft").semantics { contentDescription=tr("消息草稿") },
                 focusChanged={focused=it},linesChanged={lines=it},drawInnerBackground=false,minHeightDp=36f)
         }
-        // 单行胶囊：左 +、中间输入、右麦克风（有字/有附件变发送，生成中变停止）。
-        // 深度思考/智能搜索已内置默认开启（发送时强制，见 AmoreViewModel.generate），
-        // 不再放胶囊按钮；模型入口在底部「设置」tab。
-        Row(Modifier.testTag("composer.actions").fillMaxWidth().heightIn(min = 36.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            AttachButton()
-            Box(Modifier.weight(1f)) { DraftField() }
-            if (!voiceMode && (state.generating || typing || state.pendingAttachments.isNotEmpty()))
-                SendButton()
-            else VoiceButton()
+        if (style2?.category == "amore-deepseek") {
+            // DeepSeek 输入框（截图同款）：上行输入，下行左 +、深度思考/
+            // 智能搜索蓝色胶囊（默认开、点按开关并持久化，发送时按开关走，
+            // 见 AmoreViewModel.generate）、右麦克风/发送。
+            Box(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) { DraftField() }
+            Row(Modifier.testTag("composer.actions").fillMaxWidth().heightIn(min = 40.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AttachButton()
+                ThemeModeChip(tr("深度思考"), Icons.Outlined.AutoAwesome,
+                    state.preferences.thinking, ready,
+                    style.child("labels").child("thinking"), controls.child("thinking")) {
+                    vm.preferences { it.copy(thinking = !it.thinking) }
+                }
+                ThemeModeChip(tr("智能搜索"), Icons.Outlined.Language,
+                    state.preferences.search, ready,
+                    style.child("labels").child("search"), controls.child("search")) {
+                    vm.preferences { it.copy(search = !it.search) }
+                }
+                Spacer(Modifier.weight(1f))
+                if (!voiceMode && (state.generating || typing || state.pendingAttachments.isNotEmpty()))
+                    SendButton()
+                else VoiceButton()
+            }
+        } else {
+            // 其余主题单行胶囊：左 +、中间输入、右麦克风（有字/有附件变发送）。
+            Row(Modifier.testTag("composer.actions").fillMaxWidth().heightIn(min = 36.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                AttachButton()
+                Box(Modifier.weight(1f)) { DraftField() }
+                if (!voiceMode && (state.generating || typing || state.pendingAttachments.isNotEmpty()))
+                    SendButton()
+                else VoiceButton()
+            }
         }
         if (attachments) {
             Spacer(Modifier.height(10.dp))

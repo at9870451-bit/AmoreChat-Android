@@ -232,9 +232,16 @@ object ThemeManager {
      *  overwritten by the default. */
     internal fun defaultConfig(): ThemeConfig = bundled(-17L) ?: ThemeConfig()
 
+    /** fix47：已存的 DeepSeek 旧版（纯黑 v1 / 灰黑 #212121 v2）升级为
+     *  深色背景 #111111 v3（浅色走渲染投影，不另存文档）；
+     *  蜜桃等其他已选主题原样保留可选，不被默认覆盖。 */
+    private fun upgraded(cfg: ThemeConfig): ThemeConfig =
+        if (cfg.themeCategory == "amore-deepseek" && (cfg.themeVersion ?: 1) < 3)
+            bundled(-17L) ?: cfg else cfg
+
     internal fun targetConfig(id: String): ThemeConfig {
-        load(targetKey(id))?.let { return it }
-        val global=load(SELECTION) ?: return defaultConfig()
+        load(targetKey(id))?.let { return upgraded(it) }
+        val global=load(SELECTION)?.let(::upgraded) ?: return defaultConfig()
         if(id.isBlank())return global
         // Existing legacy theme is the adapter base; persona Operit values do not cascade.
         return ThemeCodec.parseObject(global.toJson().also { it.remove("operit") })

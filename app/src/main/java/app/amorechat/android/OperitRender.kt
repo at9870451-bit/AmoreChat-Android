@@ -29,7 +29,7 @@ internal val LocalOperitConfig=compositionLocalOf<ThemeConfig?>{null}
     val view=LocalView.current;val o=config.operit
     val activity=view.context as? Activity ?: return
     val foreground=MaterialTheme.colorScheme.onSurface
-    val style=AmoreStyles.forConfig(config)
+    val style=AmoreStyles.forConfig(config, LocalAmoreDark.current)
     DisposableEffect(activity,o,style) {
         if(style != null) {
             // 角色主题 edge-to-edge：状态栏/导航栏全透明，根部渐变透出来；

@@ -6,11 +6,16 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+
+/** 当前有效深浅（AmoreTheme 按外观三档/角色主题算出后下发）；
+ *  amoreStyle() 用它选 DeepSeek 浅/深变体，null = 不在 AmoreTheme 内。 */
+internal val LocalAmoreDark = compositionLocalOf<Boolean?> { null }
 
 private val LightPalette = lightColorScheme(
     primary = Color(0xFF3363D6), onPrimary = Color.White,
@@ -25,12 +30,13 @@ private val LightPalette = lightColorScheme(
 private val DarkPalette = darkColorScheme(
     primary = Color(0xFF4D6BFE), onPrimary = Color.White,
     primaryContainer = Color(0xFF1D2B53), onPrimaryContainer = Color(0xFFD9E2FF),
-    background = Color(0xFF000000), onBackground = Color(0xFFEDEDED),
-    surface = Color(0xFF1A1A1A), onSurface = Color(0xFFEDEDED),
-    surfaceVariant = Color(0xFF242424), onSurfaceVariant = Color(0xFF9B9B9B),
-    surfaceContainer = Color(0xFF1A1A1A), surfaceContainerLow = Color(0xFF0A0A0A),
-    surfaceContainerHigh = Color(0xFF242424), outline = Color(0xFF2E2E2E),
-    outlineVariant = Color(0xFF242424), error = Color(0xFFFFB4AB),
+    // DeepSeek 深色：背景 #111111，卡片/容器逐级略亮。
+    background = Color(0xFF111111), onBackground = Color(0xFFEDEDED),
+    surface = Color(0xFF1E1E1E), onSurface = Color(0xFFEDEDED),
+    surfaceVariant = Color(0xFF242424), onSurfaceVariant = Color(0xFFA6A6A6),
+    surfaceContainer = Color(0xFF1E1E1E), surfaceContainerLow = Color(0xFF161616),
+    surfaceContainerHigh = Color(0xFF2A2A2A), outline = Color(0xFF2E2E2E),
+    outlineVariant = Color(0xFF2E2E2E), error = Color(0xFFFFB4AB),
 )
 
 /** Theme tokens override the stock palette; absent fields keep the original colours.
@@ -38,8 +44,9 @@ private val DarkPalette = darkColorScheme(
  *  ColorScheme identity on every recomposition would invalidate the whole tree. */
 private fun paletteFor(t: ThemeConfig, dark: Boolean): androidx.compose.material3.ColorScheme {
     fun c(hex: String?, fallback: Color) = parseThemeColor(hex) ?: fallback
-    AmoreStyles.forConfig(t)?.let { style ->
-        // 角色主题强制浅/深色（style.dark），不跟随系统深色模式，避免深色
+    AmoreStyles.forConfig(t, dark)?.let { style ->
+        // 角色主题强制浅/深色（style.dark；DeepSeek 变体已按有效深浅选好），
+        // 不跟随系统深色模式，避免深色
         // 表面压在浅色渐变上（或反之）。JSON 字段优先，容器/tint 取 token 表；
         // palettePrimary 驱动开关、滑杆、单选与链接 tint。
         val basePalette = if (style.dark) DarkPalette else LightPalette
@@ -100,22 +107,33 @@ private fun paletteFor(t: ThemeConfig, dark: Boolean): androidx.compose.material
 fun AmoreTheme(preferences: Preferences, content: @Composable () -> Unit) {
     val theme = renderTheme()
     val o = theme.operit
-    val mode = theme.appearanceMode(preferences.appearance)
+    val baseStyle = AmoreStyles.forConfig(theme)
+    val isDeepSeek = baseStyle?.category == "amore-deepseek"
+    // DeepSeek 外观三档以 preferences.appearance 为准（浅色/深色/跟随系统），
+    // 不被主题文档里的 Operit 显式模式盖掉；其余主题保持原口径。
+    val mode = if (isDeepSeek) preferences.appearance
+        else theme.appearanceMode(preferences.appearance)
     // Read Configuration on every composition so system mode follows uiMode changes.
-    // 角色主题强制浅/深色（蜜桃/少年/国风/森系浅，御姐/赛博深），
-    // 都不跟随系统/外观偏好，防深浅污染。
-    val dark = AmoreStyles.forConfig(theme)?.dark
-        ?: appearanceIsDark(mode, isSystemInDarkTheme())
+    // 其余角色主题强制浅/深色（蜜桃/少年/国风/森系浅，御姐/赛博深），
+    // 不跟随系统/外观偏好，防深浅污染；DeepSeek 按三档切浅/深变体。
+    val dark = if (isDeepSeek) appearanceIsDark(mode, isSystemInDarkTheme())
+        else baseStyle?.dark ?: appearanceIsDark(mode, isSystemInDarkTheme())
+    // 浅色时把已存深色文档投影成白底浅蓝一套下发（renderTheme 全局生效），
+    // 已存文档不改写，切回深色/系统深色即原样 #111111。
+    val effectiveTheme = remember(theme, dark) {
+        if (isDeepSeek && !dark) deepSeekLightConfig(theme) else theme
+    }
     val density = LocalDensity.current
     val fontScale = density.fontScale * (if(o.enabled&&o.b("use_custom_font"))o.f("font_scale",1f).coerceIn(.8f,1.5f) else preferences.fontScale.coerceIn(0.85f, 1.5f))
     // The app preference multiplies, rather than replaces, Android's accessibility size.
     val scaledDensity = remember(density.density, fontScale) { Density(density.density, fontScale) }
-    CompositionLocalProvider(LocalDensity provides scaledDensity) {
+    CompositionLocalProvider(LocalDensity provides scaledDensity,
+        LocalAmoreDark provides dark, LocalOperitConfig provides effectiveTheme) {
         val context=androidx.compose.ui.platform.LocalContext.current
         val typeface=androidx.compose.runtime.remember(o,context) { operitTypeface(context,o) }
         val family=remember(typeface) { typeface?.let { androidx.compose.ui.text.font.FontFamily(it) } }
-        val scheme=remember(theme,dark) { paletteFor(theme,dark) }
-        val amoreVisual=AmoreStyles.forConfig(theme)?.visual
+        val scheme=remember(effectiveTheme,dark) { paletteFor(effectiveTheme,dark) }
+        val amoreVisual=AmoreStyles.forConfig(effectiveTheme,dark)?.visual
         val typography=remember(family,theme.themeCategory) { val base=androidx.compose.material3.Typography()
             // 角色主题标题字体：御姐/国风/骑士/血族/霸总衬线、赛博电竞等宽、
             // 阳光手写体；霸总大字距。正文保持易读字体不跟随。
@@ -139,7 +157,7 @@ fun AmoreTheme(preferences: Preferences, content: @Composable () -> Unit) {
             labelLarge=base.labelLarge.copy(fontFamily=family),labelMedium=base.labelMedium.copy(fontFamily=family),labelSmall=base.labelSmall.copy(fontFamily=family)) }
         // 角色主题弹窗/菜单圆角：DropdownMenu 用 extraSmall、AlertDialog 用
         // large，粉主题时统一大圆角，不再是纯白直角矩形。
-        val amoreStyleForShapes = AmoreStyles.forConfig(theme)
+        val amoreStyleForShapes = AmoreStyles.forConfig(effectiveTheme,dark)
         // 弹窗/菜单形状跟随主题视觉语言（切角/叶形/盾形/尖拱…），不再统一大圆角。
         val shapes=remember(amoreStyleForShapes?.category) { if(amoreStyleForShapes!=null) androidx.compose.material3.Shapes(
             extraSmall=amoreStyleForShapes.amoreCornerShape(20.dp),

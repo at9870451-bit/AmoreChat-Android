@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
 import java.lang.reflect.Proxy
+import androidx.compose.ui.graphics.toArgb
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -94,6 +95,35 @@ class AppearanceModeRegressionTest {
         assertEquals(42, reset.toJson().getJSONObject("future").getInt("keep"))
         session.discard()
         assertEquals(legacy, session.draft)
+    }
+
+    @Test fun deepSeekLightProjectionAndVariantSelection() {
+        val dark = ThemeCodec.parseObject(JSONObject(
+            """{"theme_name":"DeepSeek","theme_version":3,"theme_category":"amore-deepseek",""" +
+            """"background":{"color":"#111111","colors":["#111111","#111111"]},""" +
+            """"user_bubble":{"bg":"#26315E","fg":"#FFFFFF"},""" +
+            """"input_bar":{"bg":"#1F1F1F","fg":"#FFFFFF","labels":{"thinking":{"bg":"#262626"}}},""" +
+            """"typography":{"fg":"#FFFFFF","muted":"#A6A6A6"}}"""))
+        val light = deepSeekLightConfig(dark)
+        assertEquals("amore-deepseek", light.themeCategory)
+        assertEquals("#FFFFFF", light.background)
+        assertEquals("#E3EBFF", light.userBubble.bg)
+        assertEquals("#171717", light.userBubble.fg)
+        assertEquals("#F5F5F5", light.inputBar.bg)
+        assertEquals("#171717", light.typography.hex("fg"))
+        // Stored document is not rewritten by the render projection.
+        assertEquals("#111111", dark.background)
+        assertEquals("#26315E", dark.userBubble.bg)
+        // Variant selection: light only when effective dark is explicitly false.
+        assertFalse(AmoreStyles.forConfig(dark, false)!!.dark)
+        assertTrue(AmoreStyles.forConfig(dark, true)!!.dark)
+        assertTrue(AmoreStyles.forConfig(dark)!!.dark)
+        assertEquals(0xFF111111.toInt(), AmoreStyles.deepSeek(true).sheetBackground.toArgb())
+        assertEquals(0xFFFFFFFF.toInt(), AmoreStyles.deepSeek(false).sheetBackground.toArgb())
+        assertEquals(0xFFE3EBFF.toInt(), AmoreStyles.deepSeek(false).selectedRow.toArgb())
+        // Non-DeepSeek configs pass through untouched.
+        val other = ThemeCodec.parseObject(JSONObject("""{"theme_category":"amore-pink"}"""))
+        assertSame(other, deepSeekLightConfig(other))
     }
 
     /** Proxy only the storage interface; ContextWrapper is supplied by AGP's mockable android.jar. */

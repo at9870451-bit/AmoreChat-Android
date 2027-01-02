@@ -42,7 +42,8 @@ import kotlinx.coroutines.launch
 internal fun LegacyThemeGallery(vm: AmoreViewModel, onClose: () -> Unit,
                                 onEditCustom: (() -> Unit)? = null) {
     val scope = rememberCoroutineScope()
-    val account = vm.state.collectAsStateWithLifecycle().value.account?.id
+    val appState = vm.state.collectAsStateWithLifecycle().value
+    val account = appState.account?.id
     var draft by remember(account) { mutableStateOf<ThemeConfig?>(null) }
     var notice by remember(account) { mutableStateOf<String?>(null) }
     var refreshGeneration by remember { mutableIntStateOf(0) }
@@ -115,16 +116,51 @@ internal fun LegacyThemeGallery(vm: AmoreViewModel, onClose: () -> Unit,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Outlined.Palette, null, Modifier.size(20.dp),
                             tint = amoreStyle()?.accentText ?: MaterialTheme.colorScheme.primary)
-                        Text(current.themeName ?: tr("默认主题"),
+                        Text(renderTheme().themeName ?: tr("默认主题"),
                             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                             color = amoreStyle()?.text ?: MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+                // DeepSeek 外观三档：浅色 / 深色 / 跟随系统，与设置页同一
+                // preferences.appearance 持久化，只切深浅不卸主题。
+                if (current.themeCategory == "amore-deepseek") item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(tr("外观"), style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = amoreStyle()?.text ?: MaterialTheme.colorScheme.onSurface)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("light", "dark", "system").forEach { mode ->
+                                val selected = appState.preferences.appearance == mode
+                                Box(Modifier.weight(1f).clip(RoundedCornerShape(50))
+                                    .background(if (selected) Color(0xFF4D6BFE)
+                                        else amoreStyle()?.card ?: MaterialTheme.colorScheme.surfaceContainer)
+                                    .border(1.dp, if (selected) Color(0xFF4D6BFE)
+                                        else amoreStyle()?.dash ?: MaterialTheme.colorScheme.outline,
+                                        RoundedCornerShape(50))
+                                    .clickable { vm.selectAppearance(mode) }
+                                    .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center) {
+                                    Text(tr(appearanceName(mode)),
+                                        color = if (selected) Color.White
+                                            else amoreStyle()?.text ?: MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.SemiBold,
+                                        style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                        }
                     }
                 }
                 // ---- 一区：主题（内置十四套网格） ----
                 item { ThemeSectionTitle(tr("主题"), tr("内置主题"), "${AmoreStyles.all.size} 个") }
                 items(AmoreStyles.all.chunked(2), key = { row -> row.first().category }) { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        row.forEach { style ->
+                        row.forEach { baseStyle ->
+                            // DeepSeek 预览跟当前三档走：浅色白底、深色 #111111。
+                            val style = if (baseStyle.category == "amore-deepseek")
+                                AmoreStyles.deepSeek(appearanceIsDark(
+                                    appState.preferences.appearance,
+                                    androidx.compose.foundation.isSystemInDarkTheme()))
+                                else baseStyle
                             val name = ThemeManager.gallery.firstOrNull { it.id == style.presetId }?.name
                                 ?: categoryLabel(style.category)
                             val selected = !customActive && current.themeCategory == style.category
@@ -327,8 +363,8 @@ private fun CustomThemeRow(name: String, detail: String, selected: Boolean, onCl
 @Composable
 private fun ThemeSummaryCard(theme: ThemeSummary, selected: Boolean, favorite: Boolean,
                              onApply: () -> Unit, onFavorite: () -> Unit) {
-    ThemeSurface(ThemeManager.config.cards, Modifier.fillMaxWidth(), MaterialTheme.colorScheme.surfaceContainer, 16f,
-        dashed = AmoreStyles.forConfig(ThemeManager.config) != null) {
+    ThemeSurface(renderTheme().cards, Modifier.fillMaxWidth(), MaterialTheme.colorScheme.surfaceContainer, 16f,
+        dashed = amoreStyle() != null) {
         Column(Modifier.fillMaxWidth()) {
             theme.previewUrl?.let { reference ->
                 ThemeImage(reference, Modifier.fillMaxWidth().height(116.dp))
@@ -351,7 +387,10 @@ private fun ThemeSummaryCard(theme: ThemeSummary, selected: Boolean, favorite: B
 }
 
 @Composable
-internal fun ThemeChatPreview(config: ThemeConfig, mode: String) {
+internal fun ThemeChatPreview(rawConfig: ThemeConfig, mode: String) {
+    // DeepSeek 浅色预览走同一投影：白底 + 浅蓝用户气泡。
+    val config = if (rawConfig.themeCategory == "amore-deepseek" &&
+        LocalAmoreDark.current == false) deepSeekLightConfig(rawConfig) else rawConfig
     val palette = MaterialTheme.colorScheme
     val input = config.input(mode)
     var draft by remember { mutableStateOf("") }
@@ -370,8 +409,24 @@ internal fun ThemeChatPreview(config: ThemeConfig, mode: String) {
             ThemeSurface(input, Modifier.fillMaxWidth(), palette.surface, 23f, palette.outline, 0.7f, capsule = true) {
                 Column(Modifier.padding(horizontal = (input.number("paddingX", 0f..64f) ?: 10f).coerceAtMost(22f).dp,
                     vertical = (input.number("paddingY", 0f..64f) ?: 6f).coerceAtMost(20f).dp)) {
-                    // 单行胶囊预览：左 +、中间输入、右麦克风/发送（深度思考/智能搜索已内置，无胶囊按钮）。
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (config.themeCategory == "amore-deepseek") {
+                        // DeepSeek 输入框：上输入、下 + / 深度思考 / 智能搜索蓝胶囊 / 麦克风。
+                        ThemeInputField(draft, { draft = it }, input)
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ThemeControlButton(buttons.child("attach"), Icons.Outlined.Add, tr("附件预览"), true, {})
+                            ThemeModeChip(tr("深度思考"), Icons.Outlined.AutoAwesome, true, true,
+                                input.child("labels").child("thinking"), buttons.child("thinking")) {}
+                            ThemeModeChip(tr("智能搜索"), Icons.Outlined.Language, true, true,
+                                input.child("labels").child("search"), buttons.child("search")) {}
+                            Spacer(Modifier.weight(1f))
+                            if (draft.isBlank())
+                                ThemeControlButton(buttons.child("voice"), Icons.Outlined.Mic, tr("语音预览"), true, {})
+                            else
+                                ThemeControlButton(buttons.child("send"), Icons.Outlined.ArrowUpward, tr("发送外观预览"), true, {},
+                                    input.color("sendBg", palette.primary), input.color("sendFg", palette.onPrimary), 0f)
+                        }
+                    } else Row(verticalAlignment = Alignment.CenterVertically) {
                         ThemeControlButton(buttons.child("attach"), Icons.Outlined.Add, tr("附件预览"), true, {})
                         Box(Modifier.weight(1f)) { ThemeInputField(draft, { draft = it }, input) }
                         if (draft.isBlank())

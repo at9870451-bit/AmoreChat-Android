@@ -42,11 +42,11 @@ import kotlin.math.sin
  * scrolling. Disabled entirely when the theme does not ask for it.
  */
 @Composable
-fun ThemeAmbient(modifier: Modifier = Modifier, config: ThemeConfig = ThemeManager.config,
+fun ThemeAmbient(modifier: Modifier = Modifier, config: ThemeConfig = renderTheme(),
                  themedEnabled: Boolean = true) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val anim = config.animations
-    val style = AmoreStyles.forConfig(config)
+    val style = AmoreStyles.forConfig(config, LocalAmoreDark.current)
     // AI 自定义主题无 AmoreStyle，靠 amore_ai.particle 点名粒子类型。
     val aiKind = if (style == null) config.aiParticle?.let { particleKindForAi(it) } else null
     val themed = themedEnabled && (style != null || aiKind != null) && !anim.snow && !anim.fireworks

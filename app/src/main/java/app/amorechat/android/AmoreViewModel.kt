@@ -35,6 +35,9 @@ class AmoreViewModel private constructor(application: Application,
     private var accountGeneration = 0L
     private var chatJob: Job? = null
     private var liveGeneration = 0L
+    /** fix47 语音通话：下一条回复强制语音形态（仍受人设语音总闸约束，
+     *  人设关语音只回文字）；generate 消费后清掉，不影响普通聊天。 */
+    private var forceVoiceNext = false
     private var accountJob: Job? = null
     private var archiveReady = false
     private var lastForeground = 0L
@@ -753,6 +756,30 @@ class AmoreViewModel private constructor(application: Application,
         return true
     }
 
+    /**
+     * fix47 语音通话发送：识别/输入的文字走与主聊天同一条管线
+     * （当前会话、当前模型、人设/记忆注入、线路切换），回复强制语音
+     * 形态由 proactiveAfterReply 按人设音色 TTS 合成并播放；人设关
+     * 语音输出时只回文字（通话页显示字幕）。返回 false 时原因已 notice。
+     */
+    fun sendCallText(text: String): Boolean {
+        val s = mutable.value.current ?: run { notice("还没有会话，先新建对话再打电话。"); return false }
+        val clean = text.trim()
+        if (clean.isEmpty()) return false
+        if (mutable.value.generating) { notice("对方正在回复，请稍后再说。"); return false }
+        if (mutable.value.selectedModel == null) {
+            notice("请先在设置中添加模型，或登录并选择服务器模型。"); return false
+        }
+        val user = ChatMessage(role = "user", content = clean)
+        val history = s.messages + user
+        updateSession(s.id) { it.copy(messages = history,
+            personaId = it.personaId.ifBlank { contextLibrary().selectedPersonaId },
+            title = if (it.messages.isEmpty()) clean.take(36) else it.title) }
+        forceVoiceNext = true
+        generate(s.id, history)
+        return true
+    }
+
     /** 语音条转文字重试：走后端 STT，成功写回附件 text 并返回，失败抛错由 UI 提示。 */
     suspend fun transcribeAttachment(sessionId: String, messageId: String,
                                      attachment: Attachment): String {
@@ -889,12 +916,15 @@ class AmoreViewModel private constructor(application: Application,
     internal suspend fun saveCustomTheme(config: ThemeConfig): Boolean =
         ThemeManager.applyLocal(config.custom(config.themeName))
 
-    /** Choosing a native mode also leaves the applied DIY/Operit appearance for this target. */
+    /** 外观三档（浅色/深色/跟随系统），持久化到 preferences.appearance。
+     *  当前是 DeepSeek 主题时只切深浅、不卸主题（浅/深变体由 AmoreTheme
+     *  按三档渲染）；其余主题保持旧口径：选原生模式即离开 DIY/角色主题。 */
     fun selectAppearance(mode: String) {
         if (mode !in setOf("system", "light", "dark")) return
         val target = contextLibrary().selectedPersonaId
         ThemeManager.selectTarget(target)
-        if (!ThemeManager.clearLocal(target)) {
+        if (ThemeManager.config.themeCategory != "amore-deepseek" &&
+            !ThemeManager.clearLocal(target)) {
             notice(ThemeManager.lastError.orEmpty()); return
         }
         preferences { it.copy(appearance = mode) }
@@ -1184,7 +1214,10 @@ class AmoreViewModel private constructor(application: Application,
         // 人设「主动语音」关闭 = 该人设只回文字，全局 AI语音回复开着也不输出；
         // 生成开始时按人设+全局+频率定死本条形态（继续生成也按当前开关重定）。
         val generationPersona = contextLibrary().selectedPersona
-        val voiceMode = personaVoiceHit(generationPersona,
+        val voiceMode = if (forceVoiceNext) {
+            forceVoiceNext = false
+            personaVoiceOutputAllowed(generationPersona)
+        } else personaVoiceHit(generationPersona,
             stateNow.preferences.aiVoiceReply, kotlin.random.Random.nextDouble())
         val answer = replacement?.copy(voiceReply = voiceMode)
             ?: resume?.copy(status = "streaming", failure = "", voiceReply = voiceMode)
@@ -1192,9 +1225,8 @@ class AmoreViewModel private constructor(application: Application,
         if (resume == null) updateSession(sessionId) { it.copy(messages = history + answer, updatedAt = System.currentTimeMillis()) }
         else message(sessionId, answer.id) { answer }
         val ticket=++liveGeneration
-        // 深度思考/智能搜索内置默认开启：发送（含重新生成/继续）时强制开，
-        // 不再读 preferences.thinking/search 开关；模型不支持时由下方
-        // model.thinking/search 为假时原样降级为关。
+        // 深度思考/智能搜索默认开启，输入框蓝色胶囊可开关
+        // （preferences.thinking/search 持久化）；模型不支持时降级为关。
         mutable.update { it.copy(generating=true) }
         leaseBegin { stop() }
         chatJob=viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -1255,7 +1287,9 @@ class AmoreViewModel private constructor(application: Application,
                 val requestHistory = outgoing + listOfNotNull(
                     if (resume == null) null else ChatMessage(role="user", content="请从上一条未完成回复的末尾继续，不要重复已有内容。"),
                     hiddenTrigger)
-                val request=ChatRequest(model,requestHistory,model.thinking,model.search,marketPrompt,libraryPrompt,
+                val request=ChatRequest(model,requestHistory,
+                    stateNow.preferences.thinking && model.thinking,
+                    stateNow.preferences.search && model.search,marketPrompt,libraryPrompt,
                     personaEngine = engineOnNow, maxTokens = if (engineOnNow) 2048 else null)
                 engine.stream(request,credential) { event ->
                     currentCoroutineContext().ensureActive()

@@ -252,7 +252,7 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
         } else LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(scroll),
             // 不用固定行距：间距只加在每条消息首行上方，关掉思考/网页等控件后
             // 对应行消失、布局立即收缩，不留固定空白。
-            contentPadding = PaddingValues(start = 23.dp, end = 20.dp, top = 6.dp, bottom = 22.dp)) {
+            contentPadding = PaddingValues(start = 23.dp, end = 20.dp, top = 64.dp, bottom = 22.dp)) // fix47 顶栏悬浮：首条在毛玻璃顶栏下，滚动时从其下透出 {
             if (windowStart > 0) item(key = "previous-window") {
                 TextButton(onClick = {
                     follow = false; start = (windowStart - 20).coerceAtLeast(0)
@@ -294,7 +294,7 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
             item(key = "transcript-bottom") { Spacer(Modifier.height(1.dp)) }
         }
         if (!latest && messages.isNotEmpty()) {
-            val style = ThemeManager.config.buttons.child("floating")
+            val style = renderTheme().buttons.child("floating")
             Box(Modifier.align(Alignment.BottomEnd).padding(12.dp)) {
                 FilledIconButton(onClick = { follow = true; located = null }, modifier = Modifier.size(44.dp),
                     shape = amoreStyle()?.let { it.amoreShape(22.dp, it.visual.iconShape) }
@@ -671,9 +671,9 @@ private fun EditMessageDialog(message: ChatMessage, canEdit: Boolean, hasModel: 
 @Composable
 private fun CompactAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
                           tint: Color, enabled: Boolean = true, onClick: () -> Unit) {
-    val style = ThemeManager.config.cards.child("actionBar")
+    val style = renderTheme().cards.child("actionBar")
     ThemeSurface(style, Modifier.size(32.dp).clickable(enabled = enabled, onClick = onClick), Color.Transparent, 8f) {
-        val icons = ThemeManager.config.icons
+        val icons = renderTheme().icons
         val paint = style.color("fg", icons.color("tint", tint))
         Icon(icon, label, Modifier.align(Alignment.Center).size((icons.number("size", 10f..32f) ?: 20f).dp),
             tint = if (enabled) paint else paint.copy(alpha = .35f))

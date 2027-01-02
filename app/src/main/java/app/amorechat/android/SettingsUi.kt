@@ -89,7 +89,7 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)) {
       // 设置横幅：主题主图独占一行右对齐，不再悬浮挡账号行/卡片。
-      // DeepSeek 纯黑主题去掉设置顶部 logo 横幅，标题干净居中、顶部不留大空白。
+      // DeepSeek 灰黑主题去掉设置顶部 logo 横幅，标题干净居中、顶部不留大空白。
       bannerStyle?.takeIf { it.category != "amore-deepseek" }?.let { style ->
         item(key = "banner") {
           Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -150,23 +150,26 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
             IosSettingsRow(Icons.Outlined.Language, "语言", languageName(state.preferences.language), index = 2, onClick = { open(SettingsPage.Language) })
             // 与 iOS 一致：外观在本行弹出菜单里直接选，不进二级页。
             var appearanceMenu by remember { mutableStateOf(false) }
-            val mode = ThemeManager.config.appearanceMode(state.preferences.appearance)
+            // DeepSeek 三档以 preferences 为准；其余主题保持 Operit 显式模式口径。
+            val mode = if (ThemeManager.config.themeCategory == "amore-deepseek")
+                state.preferences.appearance
+                else ThemeManager.config.appearanceMode(state.preferences.appearance)
             Box {
                 IosSettingsRow(Icons.Outlined.DarkMode, "外观", tr(appearanceName(mode)), index = 1,
                     onClick = { appearanceMenu = true })
                 AmoreDropdownMenu(appearanceMenu, { appearanceMenu = false }) {
-                    listOf("system", "dark", "light").forEach { option ->
+                    listOf("light", "dark", "system").forEach { option ->
                         DropdownMenuItem(text = { Text(tr(appearanceName(option))) },
                             trailingIcon = { if (option == mode) Icon(Icons.Outlined.Check, null) },
                             onClick = { appearanceMenu = false
-                                // 点已选中的项不动作：selectAppearance 会卸下当前主题。
+                                // 点已选中的项不动作（DeepSeek 只切深浅、不卸主题）。
                                 if (option != mode) vm.selectAppearance(option) })
                     }
                 }
             }
             IosSettingsRow(Icons.Outlined.TextFields, "字体大小", index = 0, onClick = { open(SettingsPage.Font) })
             IosSettingsRow(Icons.Outlined.Palette, "主题中心",
-                ThemeManager.config.themeName ?: "", index = 0, onClick = { open(SettingsPage.ThemeCenter) })
+                renderTheme().themeName ?: "", index = 0, onClick = { open(SettingsPage.ThemeCenter) })
             IosSettingsRow(Icons.Outlined.AutoAwesome, "个性化", index = 2, onClick = { open(SettingsPage.Personalization) })
             IosSettingsRow(Icons.Outlined.Refresh, "后台 App 刷新", tr("系统控制"),
                 index = 1, onClick = { open(SettingsPage.Background) })
@@ -191,22 +194,25 @@ internal fun SettingsHome(vm: AmoreViewModel, state: AppState, open: (SettingsPa
     }
 }
 
-private fun appearanceName(mode: String) = when (mode) { "light" -> "浅色"; "dark" -> "深色"; else -> "系统" }
+internal fun appearanceName(mode: String) = when (mode) { "light" -> "浅色"; "dark" -> "深色"; else -> "跟随系统" }
 
 @Composable
 private fun AppearanceUi(vm: AmoreViewModel, state: AppState) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         SectionCard(tr("主题")) {
-            listOf("system", "light", "dark").forEach { mode ->
+            val currentMode = if (ThemeManager.config.themeCategory == "amore-deepseek")
+                state.preferences.appearance
+                else ThemeManager.config.appearanceMode(state.preferences.appearance)
+            listOf("light", "dark", "system").forEach { mode ->
                 Row(Modifier.fillMaxWidth().clickable { vm.selectAppearance(mode) }
                     .heightIn(min = 58.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(tr(appearanceName(mode)), Modifier.weight(1f))
-                    RadioButton(selected = ThemeManager.config.appearanceMode(state.preferences.appearance) == mode, onClick = null)
+                    RadioButton(selected = currentMode == mode, onClick = null)
                 }
             }
         }
-        MutedNote(tr("跟随系统时，外观随 Android 的深色模式设置变化。角色主题会强制自己的浅/深色。"))
+        MutedNote(tr("跟随系统时，外观随 Android 的深色模式设置变化。DeepSeek 主题按浅色/深色/跟随系统切换，其余角色主题强制自己的浅/深色。"))
         SectionCard(tr("主题动态背景")) {
             Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically) {

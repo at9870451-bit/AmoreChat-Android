@@ -191,7 +191,7 @@ internal fun ThemeBackground(style: ThemeStyle, modifier: Modifier, fallback: Co
     // app root (edge-to-edge, under the system bars). Repainting it here inside
     // the safe-drawing area would restart the gradient and seam against the
     // status/navigation bar strips, so only studio draft previews paint locally.
-    AmoreStyles.forConfig(config)?.let { style ->
+    AmoreStyles.forConfig(config, LocalAmoreDark.current)?.let { style ->
         if (config !== ThemeManager.config) AmoreThemedBackground(style, modifier, windowAligned = false)
         return
     }

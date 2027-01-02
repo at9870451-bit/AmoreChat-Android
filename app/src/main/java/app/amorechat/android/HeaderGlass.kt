@@ -33,19 +33,19 @@ internal fun HeaderGlassSurface(backdrop: OperitBackdrop, dark: Boolean, tint: C
                                 modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     val amore = amoreStyle()
     val shape = amore?.amoreShape(22.dp, amore.visual.tabShape) ?: RoundedCornerShape(22.dp)
-    amore?.let { style ->
-        // 顶部实心胶囊：角色主题用主题卡底 + 主题边框/形状（切角/叶形/盾形…），
-        // 不采样/模糊背景（也省 GPU）。
-        Box(modifier.clip(shape).background(style.headerColor, shape)
-            .amoreThemedDashed(style, 22.dp, style.visual.tabShape), content = content)
-        return
-    }
+    // fix47 顶栏毛玻璃：所有主题（含 DeepSeek 灰黑/蜜桃）都采样顶栏下方
+    // 滚动的消息做模糊 + 半透明主题色，消息滚到顶栏下仍隐约可见；
+    // 主题只保留形状与虚线边，不再实心盖住。API<31 无 RenderEffect 时
+    // 退化为同等半透明底（仍透出下方消息，只是无模糊）。
+    val glassTint = amore?.headerColor ?: tint
     var position by remember { mutableStateOf(Offset.Zero) }
     val effect = remember {
         if (Build.VERSION.SDK_INT >= 31) runCatching { HeaderBlur31.create() }.getOrNull() else null
     }
-    Box(modifier.clip(shape).border(0.65.dp,
-        if (dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f), shape)) {
+    Box(modifier.clip(shape)
+        .then(amore?.let { Modifier.amoreThemedDashed(it, 22.dp, it.visual.tabShape) }
+            ?: Modifier.border(0.65.dp,
+                if (dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f), shape))) {
         // Android 12+ blurs only this sampled background, never icons or content.
         // Older releases retain the same translucent fill without GPU blur.
         Canvas(Modifier.matchParentSize().onGloballyPositioned { position = it.positionInRoot() }
@@ -58,10 +58,12 @@ internal fun HeaderGlassSurface(backdrop: OperitBackdrop, dark: Boolean, tint: C
             }
         }
         Canvas(Modifier.matchParentSize()) {
-            drawRect(if (dark) Color.White.copy(alpha = 0.075f) else Color.Black.copy(alpha = 0.025f))
+            // 半透明主题底：alpha 封顶 0.55，下方消息透出；顶部高光保留玻璃感。
+            if (glassTint.alpha > 0f) drawRect(glassTint.copy(
+                alpha = glassTint.alpha.coerceAtMost(0.55f)))
+            else drawRect(if (dark) Color.White.copy(alpha = 0.075f) else Color.Black.copy(alpha = 0.025f))
             drawRect(Brush.verticalGradient(listOf(
-                Color.White.copy(alpha = if (dark) 0.045f else 0.18f), Color.Transparent)))
-            if (tint.alpha > 0f) drawRect(tint.copy(alpha = tint.alpha * 0.08f))
+                Color.White.copy(alpha = if (dark) 0.06f else 0.18f), Color.Transparent)))
         }
         content()
     }

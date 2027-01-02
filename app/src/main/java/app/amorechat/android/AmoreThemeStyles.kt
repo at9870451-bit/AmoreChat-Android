@@ -141,31 +141,67 @@ internal class AmoreStyle(
 }
 
 internal object AmoreStyles {
-    /** DeepSeek · 纯黑（默认）：纯黑背景、深灰卡片、白字、蓝强调，鲸鱼主图。 */
+    /** DeepSeek 深色（默认主题）：背景 #111111、深灰卡片、白字、蓝强调，鲸鱼主图。
+     *  与 deepseekLight 同 category，外观三档（浅色/深色/跟随系统）按有效深浅二选一，
+     *  见 forConfig(config, dark) 与 AmoreTheme 的 LocalAmoreDark。 */
     val deepseek = AmoreStyle(
         category = "amore-deepseek", presetId = -17L, dark = true,
         text = Color(0xFFFFFFFF), muted = Color(0xFFA6A6A6),
         primary = Color(0xFF4D6BFE), selectedFg = Color.White,
         accentText = Color(0xFFB9C8FF),
-        sheetBackground = Color(0xFF000000), card = Color(0xFF1A1A1A), cardAlpha = 1f,
+        sheetBackground = Color(0xFF111111), card = Color(0xFF1E1E1E), cardAlpha = 1f,
         dash = Color(0xFF2E2E2E),
         iconCycle = listOf(Color(0xFF232946), Color(0xFF2B3560), Color(0xFF232946)),
         iconForegrounds = listOf(Color.White, Color.White, Color.White),
-        gradientStops = listOf(0f to Color(0xFF000000), 1f to Color(0xFF000000)),
-        glow = Color(0xFF000000), glowCenterX = 1f, glowCenterY = 0f, cardShadow = Color.Black.copy(alpha = 0.4f),
+        gradientStops = listOf(0f to Color(0xFF111111), 1f to Color(0xFF111111)),
+        glow = Color(0xFF111111), glowCenterX = 1f, glowCenterY = 0f, cardShadow = Color.Black.copy(alpha = 0.4f),
         dotSpacing = 42.dp, dotSmall = 1.dp, dotLarge = 1.dp,
         dotColor = Color.Transparent,
         palettePrimary = Color(0xFF4D6BFE), onPalettePrimary = Color.White,
         primaryContainer = Color(0xFF26315E),
-        secondary = Color(0xFF8FA8FF), onSecondary = Color(0xFF000000),
+        secondary = Color(0xFF8FA8FF), onSecondary = Color(0xFF111111),
         secondaryContainer = Color(0xFF1E2A52),
-        tertiary = Color(0xFF8FA8FF), onTertiary = Color(0xFF000000),
+        tertiary = Color(0xFF8FA8FF), onTertiary = Color(0xFF111111),
         tertiaryContainer = Color(0xFF1E2A52), onTertiaryContainer = Color(0xFF8FA8FF),
-        surfaceVariant = Color(0xFF1F1F1F), surfaceContainerHigh = Color(0xFF1F1F1F),
+        surfaceVariant = Color(0xFF242424), surfaceContainerHigh = Color(0xFF2A2A2A),
         outlineVariant = Color(0xFF2E2E2E),
-        headerColor = Color(0xFF000000).copy(alpha = 0.94f), searchCardAlpha = 0.9f,
-        selectedRow = Color(0xFF26315E),
+        headerColor = Color(0xFF1E1E1E).copy(alpha = 0.55f), searchCardAlpha = 0.9f,
+        // 抽屉选中行：DeepSeek 蓝色胶囊底（白字由 HistoryRow 按亮度选）。
+        selectedRow = Color(0xFF2B3A6B),
         scrim = Color(0xFF000000), scrimAlpha = 0.55f,
+        heroRes = R.drawable.amore_whale_fusion, bannerRes = R.drawable.amore_whale_fusion,
+        smallResA = R.drawable.amore_whale_fusion, smallResB = R.drawable.amore_whale_fusion,
+        sideRes = R.drawable.amore_whale_fusion, sideWidth = 48.dp,
+        titleResA = R.drawable.amore_whale_fusion, titleResB = R.drawable.amore_whale_fusion, titleWidthA = 40.dp, titleWidthB = 40.dp, barAlpha = 0.96f,
+    )
+
+    /** DeepSeek 浅色：白底、浅灰卡片、浅蓝用户气泡（JSON 投影见
+     *  deepSeekLightConfig）、深字、蓝强调，鲸鱼主图与深色同一套。 */
+    val deepseekLight = AmoreStyle(
+        category = "amore-deepseek", presetId = -17L, dark = false,
+        text = Color(0xFF171717), muted = Color(0xFF737373),
+        primary = Color(0xFF4D6BFE), selectedFg = Color.White,
+        accentText = Color(0xFF4D6BFE),
+        sheetBackground = Color(0xFFFFFFFF), card = Color(0xFFF7F7F7), cardAlpha = 1f,
+        dash = Color(0xFFE5E5E5),
+        iconCycle = listOf(Color(0xFFE3EBFF), Color(0xFFE8F0FF), Color(0xFFE3EBFF)),
+        iconForegrounds = listOf(Color(0xFF4D6BFE), Color(0xFF4D6BFE), Color(0xFF4D6BFE)),
+        gradientStops = listOf(0f to Color(0xFFFFFFFF), 1f to Color(0xFFFFFFFF)),
+        glow = Color(0xFFFFFFFF), glowCenterX = 1f, glowCenterY = 0f, cardShadow = Color.Black.copy(alpha = 0.08f),
+        dotSpacing = 42.dp, dotSmall = 1.dp, dotLarge = 1.dp,
+        dotColor = Color.Transparent,
+        palettePrimary = Color(0xFF4D6BFE), onPalettePrimary = Color.White,
+        primaryContainer = Color(0xFFE3EBFF),
+        secondary = Color(0xFF4D6BFE), onSecondary = Color.White,
+        secondaryContainer = Color(0xFFE3EBFF),
+        tertiary = Color(0xFF4D6BFE), onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFE3EBFF), onTertiaryContainer = Color(0xFF244CA8),
+        surfaceVariant = Color(0xFFF5F5F5), surfaceContainerHigh = Color(0xFFEDEDED),
+        outlineVariant = Color(0xFFEDEDED),
+        headerColor = Color(0xFFFFFFFF).copy(alpha = 0.55f), searchCardAlpha = 0.9f,
+        // 抽屉选中行：浅蓝底 + 蓝字（HistoryRow 按亮度选 primary）。
+        selectedRow = Color(0xFFE3EBFF),
+        scrim = Color(0xFF000000), scrimAlpha = 0.30f,
         heroRes = R.drawable.amore_whale_fusion, bannerRes = R.drawable.amore_whale_fusion,
         smallResA = R.drawable.amore_whale_fusion, smallResB = R.drawable.amore_whale_fusion,
         sideRes = R.drawable.amore_whale_fusion, sideWidth = 48.dp,
@@ -649,16 +685,23 @@ internal object AmoreStyles {
 
     val all: List<AmoreStyle> = listOf(deepseek, pink, yujie, shaonian, guofeng, cyber, senxi, bazong, yangguang, gongzi, cyberboy, knight, vampire, doctor, esports)
 
-    fun forConfig(config: ThemeConfig): AmoreStyle? =
-        all.firstOrNull { it.category == config.themeCategory }
+    /** DeepSeek 按有效深浅选变体（dark=null 时默认深色，兼容非组合调用方）；
+     *  其余角色主题仍强制自身浅/深色，不受外观三档影响。 */
+    fun forConfig(config: ThemeConfig, dark: Boolean? = null): AmoreStyle? =
+        if (config.themeCategory == "amore-deepseek") deepSeek(dark != false)
+        else all.firstOrNull { it.category == config.themeCategory }
 
-    /** Applied theme (not a studio draft preview). */
+    fun deepSeek(dark: Boolean): AmoreStyle = if (dark) deepseek else deepseekLight
+
+    /** Applied theme (not a studio draft preview); DeepSeek 为深色变体，
+     *  组合内请用 amoreStyle() 拿当前有效变体。 */
     val current: AmoreStyle? get() = forConfig(ThemeManager.config)
 }
 
 /** Rendered theme style, including a studio draft preview. Null = 非角色主题。 */
 @Composable
-internal fun amoreStyle(): AmoreStyle? = AmoreStyles.forConfig(renderTheme())
+internal fun amoreStyle(): AmoreStyle? =
+    AmoreStyles.forConfig(renderTheme(), LocalAmoreDark.current)
 
 /**
  * 每套主题的独立视觉语言（不再是同一张虚线卡换色）：背景纹理 / 卡片边框 /

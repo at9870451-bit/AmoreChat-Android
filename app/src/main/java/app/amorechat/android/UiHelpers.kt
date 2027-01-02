@@ -72,7 +72,7 @@ internal fun SectionCard(title: String, content: @Composable ColumnScope.() -> U
             Text(title, style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        ThemeSurface(ThemeManager.config.cards, Modifier.fillMaxWidth(), MaterialTheme.colorScheme.surfaceContainer, 22f,
+        ThemeSurface(renderTheme().cards, Modifier.fillMaxWidth(), MaterialTheme.colorScheme.surfaceContainer, 22f,
             dashed = style != null) {
             Column(Modifier.fillMaxWidth(), content = content)
         }
@@ -162,7 +162,7 @@ internal fun LocalAvatar(path: String, size: Dp = 34.dp, shape: androidx.compose
             }.getOrNull()
         }
     }
-    val avatar = ThemeManager.config.cards.child("avatar")
+    val avatar = renderTheme().cards.child("avatar")
     Box(Modifier.size(size).clip(shape ?: avatar.radius?.let { RoundedCornerShape(it.dp) } ?: CircleShape)
         .background(avatar.color("bg", MaterialTheme.colorScheme.primaryContainer)),
         contentAlignment = Alignment.Center) {

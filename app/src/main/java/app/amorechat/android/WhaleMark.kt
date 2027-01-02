@@ -10,7 +10,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/** AmoreChat 融合 logo：蓝鲸 + 蜜桃爱心（透明底，纯黑主题下无缝）。size 为高度。 */
+/** AmoreChat 融合 logo：蓝鲸 + 蜜桃爱心（透明底，灰黑主题下无缝）。size 为高度。 */
 @Composable
 internal fun WhaleMark(size: Dp = 36.dp) {
     Image(
