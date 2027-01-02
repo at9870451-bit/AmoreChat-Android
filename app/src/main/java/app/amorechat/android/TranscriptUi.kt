@@ -252,7 +252,7 @@ internal fun Transcript(vm: AmoreViewModel, state: AppState, modifier: Modifier 
         } else LazyColumn(state = list, modifier = Modifier.fillMaxSize().nestedScroll(scroll),
             // 不用固定行距：间距只加在每条消息首行上方，关掉思考/网页等控件后
             // 对应行消失、布局立即收缩，不留固定空白。
-            contentPadding = PaddingValues(start = 23.dp, end = 20.dp, top = 64.dp, bottom = 22.dp)) // fix47 顶栏悬浮：首条在毛玻璃顶栏下，滚动时从其下透出 {
+            contentPadding = PaddingValues(start = 23.dp, end = 20.dp, top = 64.dp, bottom = 22.dp)) { // fix47 顶栏悬浮：首条在毛玻璃顶栏下，滚动时从其下透出
             if (windowStart > 0) item(key = "previous-window") {
                 TextButton(onClick = {
                     follow = false; start = (windowStart - 20).coerceAtLeast(0)
